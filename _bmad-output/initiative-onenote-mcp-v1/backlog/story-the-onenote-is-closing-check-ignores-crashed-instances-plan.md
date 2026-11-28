@@ -28,9 +28,9 @@ context: []
 
 - A crash with a WER window was not produced (it can't be, safely). No unit tests and no code change.
 - Failing open stays, as the ticket's boundary says.
-- The spine half of the branch is not done: the proposed AD-3 wording and Deferred row are in `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`, "Proposed spine and memlog wording", and wait for Phill.
+- The spine half of the branch is not done: the proposed AD-3 wording and Deferred row are in `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`, "Proposed spine and memlog wording". Phill accepted on 2026-11-28 that the crash part is not measurable today; they go in after backlog 31's branch merges.
 - Out of this branch and still open: an old OneNote still closing beside a new one with a window.
 
 ## Review Triage Log
 
-No review lens has run on this plan's documents. The Fable final review runs before the findings docs are final.
+No review lens ran on this plan. The Fable review of the findings docs, where the wording is, was run by the main session; its items are fixed there.

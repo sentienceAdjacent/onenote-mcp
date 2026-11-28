@@ -28,9 +28,9 @@ context: []
 
 - The deliverable is `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`. The sitting also covered backlog 29; its wording is there.
 - The facts came from the sitting record; nothing was measured while writing.
-- Not met yet, by design: the ticket's dated memlog line per answer. The proposed lines are in the doc and wait for Phill.
-- The follow-up bug (`MediaFile pathCache`) is a draft in the doc, not filed. Phill decides.
+- Not met yet, by design: the ticket's dated memlog line per answer. The proposed lines are in the doc and go in after backlog 31's branch merges.
+- The follow-up bug (`MediaFile pathCache`) is filed as backlog 34 (Phill, 2026-11-28).
 
 ## Review Triage Log
 
-No review lens has run on this plan's documents. The Fable final review runs before the findings docs are final.
+The Fable review of the findings docs, run by the main session, raised five items over the two docs; Phill chose to fix all five (2026-11-28), and they are fixed.

@@ -10,7 +10,7 @@ evidence: 'One sitting on 2026-11-28 with Phill, on throwaway notebooks; times a
 
 # Findings: do the grant dialogs work when Claude Code negotiates MCP 2026-07-28?
 
-**Draft.** Phill's decision that no change is needed has not been made. The Fable final review hasn't run.
+**Draft.** Phill decided on 2026-11-28 that no product change is needed. The Fable review ran and its items are fixed here.
 
 ## Short answer
 
@@ -50,20 +50,20 @@ The read grant given was "This section, for 5 minutes" (lifetime `once`) both ti
 
 Spike 30 left unverified whether our dialogs work when Claude Code negotiates 2026-07-28. They did here, through `inputRequests` in the tool result rather than a server-to-client `elicitation/create` request. Inferred, not checked: that the SDK turns our `ElicitAsync` call into this; the code path wasn't inspected.
 
-## Decision for Phill
+## Decision (Phill, Inbox, 2026-11-28)
 
-Is a product change needed? No failure was seen, so no fix option is recorded. **Waiting for Phill.** Recommended: none needed; leave the code and the SDK pin as they are.
+No product change is needed. No failure was seen, so no fix option is recorded.
 
 ## Proposed spine and memlog wording (not applied)
 
-Nothing in the spine or the memlog has been edited. Everything in this section is a proposal.
+Nothing in the spine or the memlog has been edited. Everything in this section is a proposal, applied after backlog 31's branch merges, because it changes the same places.
 
 **Deferred row (new):**
 
-> | Grant dialogs under MCP 2026-07-28 (AD-6, AD-21) | Seen working (backlog 32 sitting, 2026-11-28, Claude Code 2.1.332, server 0.11.0-rc.1): on 2026-07-28 both the write-grant and the read-grant dialog appeared and were honoured, as `inputRequests` in the tool result, and on 2025-11-25 both worked as server-to-client `elicitation/create` requests. Accept only, one sample each; the read dialog on 2026-07-28 was with `MCP_PROTOCOL_NEGOTIATION` unset. Decline, cancel and a wrong typed name are untried there |
+> | Grant dialogs under MCP 2026-07-28 (AD-6, AD-21) | Seen working (backlog 32 sitting, 2026-11-28, Claude Code 2.1.332, server 0.11.0-rc.1): on 2026-07-28 both the write-grant and the read-grant dialog appeared and were honoured, as `inputRequests` in the tool result, and on 2025-11-25 both worked as server-to-client `elicitation/create` requests. Accept only, one sample each; the read dialog on 2026-07-28 was with `MCP_PROTOCOL_NEGOTIATION` unset. Decline, cancel and a wrong typed name are untried on both revisions |
 
 **AD-6 and AD-21:** no wording change proposed. AD-3 has nothing to add from this spike.
 
 **Proposed memlog line:**
 
-> - (proposed finding) 2026-11-28, backlog 32: the write-grant and read-grant dialogs appeared and were honoured on MCP 2026-07-28 and on 2025-11-25, Claude Code 2.1.332, server 0.11.0-rc.1 (accept only, single samples). Proposed by the build session; "no change needed" waits for Phill. Spine AD-6, AD-21, Deferred.
+> - (proposed line; decision by Phill, Inbox, 2026-11-28) backlog 32: the write-grant and read-grant dialogs appeared and were honoured on MCP 2026-07-28 and on 2025-11-25, Claude Code 2.1.332, server 0.11.0-rc.1 (accept only, single samples). No product change is needed. Spine AD-6, AD-21, Deferred.

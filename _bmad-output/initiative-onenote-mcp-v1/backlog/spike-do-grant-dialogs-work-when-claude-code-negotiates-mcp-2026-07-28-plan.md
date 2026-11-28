@@ -27,9 +27,9 @@ context: []
 ## Implementation Notes
 
 - The deliverable is `spike-do-grant-dialogs-work-when-claude-code-negotiates-mcp-2026-07-28-findings.md`.
-- Not met yet, by design: the decision (no failure was seen) and its memlog line wait for Phill. The proposed line is in the doc.
+- Not met yet, by design: the memlog line. Phill decided on 2026-11-28 that no product change is needed; the proposed line is in the doc and goes in after backlog 31's branch merges.
 - Only accept was tried; the read dialog on 2026-07-28 was seen with the variable unset, not `auto`.
 
 ## Review Triage Log
 
-No review lens has run on this plan's documents. The Fable final review runs before the findings docs are final.
+The Fable review of the findings docs, run by the main session, raised five items over the two docs; Phill chose to fix all five (2026-11-28), and they are fixed.
