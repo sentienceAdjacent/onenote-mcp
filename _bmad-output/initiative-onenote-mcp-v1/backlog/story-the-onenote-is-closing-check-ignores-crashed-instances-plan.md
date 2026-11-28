@@ -28,7 +28,8 @@ context: []
 
 - A crash with a WER window was not produced (it can't be, safely). No unit tests and no code change.
 - Failing open stays, as the ticket's boundary says.
-- The spine half of the branch is not done: the proposed AD-3 wording and Deferred row are in `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`, "Proposed spine and memlog wording". Phill accepted on 2026-11-28 that the crash part is not measurable today; they go in after backlog 31's branch merges.
+- The spine half of the branch is done: Phill accepted on 2026-11-28 that the crash part is not measurable today, and AD-3 and the Deferred row say why no filter is added. Applied after backlog 31 merged.
+- Spine Deferred rows closed: none. "The no-window check with two `ONENOTE.EXE` processes" has its crash part recorded as not measurable; the closing-instance part stays open.
 - Out of this branch and still open: an old OneNote still closing beside a new one with a window.
 
 ## Review Triage Log

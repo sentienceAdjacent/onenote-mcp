@@ -12,7 +12,7 @@ evidence: 'One sitting on 2026-11-28 with Phill, on throwaway notebooks; times a
 
 **Draft.** Phill's decisions (Inbox, 2026-11-28) are below; one question stays open for backlog 34. The Fable review ran and its five items are fixed here. Labels: **measured** is from the sitting; **read** is from the spine or the code at `a7570c9`, not from the build that ran; **inferred** is reasoned from those.
 
-This doc also holds the AD-3 wording proposed for backlog 29, whose question came out of the same part of the sitting.
+This doc also covers backlog 29's AD-3 wording, whose question came out of the same part of the sitting.
 
 ## Short answer
 
@@ -96,7 +96,7 @@ Not measured. A crash with a WER window was not produced (it can't be, safely), 
 
 ## What each answer means for the spine's Deferred rows
 
-| Item | Deferred row | Proposed state |
+| Item | Deferred row | State in the spine |
 |---|---|---|
 | D82 | None today | A new row, partly settled: a real crash and a reconnect that reaches activation are still open |
 | D183 | "Whether a file placed directly on a page has an `objectID`" | Partly settled, one sample: the loose case is still open |
@@ -110,7 +110,7 @@ Not measured. A crash with a WER window was not produced (it can't be, safely), 
 - **The Fable review's five items:** all fixed.
 - **Still open, in backlog 34:** whether a page-level `one:MediaFile` then gets an element hash. The 2026-11-19 departure (it isn't hashed) is still pending Phill's confirmation.
 
-The spine and memlog edits below are applied after backlog 31's branch merges, because it changes the same places.
+The spine and memlog edits were applied after backlog 31 merged (below).
 
 ## Not probed
 
@@ -122,44 +122,15 @@ The spine and memlog edits below are applied after backlog 31's branch merges, b
   - `324d6cb` 4.10: app-state recipes, README section, navigate_to focus wording, harness tidy, coverage test
   - `a7b5a72` Merge origin/main (story 4.7) into story 4.9
 
-## Proposed spine and memlog wording (not applied)
+## Spine and memlog (applied 2026-11-28)
 
-Nothing in the spine or the memlog has been edited. Everything in this section is a proposal.
+Applied on this branch after backlog 31 merged. In the spine (`architecture-onenote-mcp.md`):
 
-**New Deferred row (D82):**
+- AD-3, Activation: the not-running bullet (D82) and the no-window check's bullet on why there is no WER filter (backlog 29).
+- AD-17, page-level objects: the sentence on why a `one:MediaFile` isn't hashed (D184).
+- Deferred rows: "A reconnect after OneNote ends, and a hidden `-Embedding` OneNote" (new, D82); "Whether a file placed directly on a page has an `objectID`" (D183); "`one:MediaFile@pathCache` in the hash" (D184); "The no-window check with two `ONENOTE.EXE` processes" (29).
 
-> | A reconnect after OneNote ends, and a hidden `-Embedding` OneNote (AD-3) | Partly settled (backlog 24 sitting, 2026-11-28, one sample): after `ONENOTE.EXE` was ended in Task Manager, every later read answered `OneNoteNotRunning`, the process samplers logged no `ONENOTE.EXE` in the stretches they covered positively, and reads worked again on the same server process once the user reopened OneNote. By AD-3 that answer means the server refused before any activation (inferred), so the run shows the guard holding. Still open: a reconnect that reaches activation, a real crash, a call in flight, a write. `allowSilentActivation` was not inspected, and no sampler gave a positive log for about 19 minutes (about 21:39 to 21:57:56 UTC) |
-
-**D183 row, replacing the text:**
-
-> | Whether a file placed directly on a page has an `objectID` | Partly settled (backlog 24 sitting, 2026-11-28, one sample): a .txt dropped on empty page space was put in a `one:Outline` by OneNote; its `one:InsertedFile` has no `objectID`, and the OE holding it has one and a hash, the same in three reads. A loose file was not produced, so it stays unknown for that case; without an `objectID` it would get no element hash. A dropped .wav landed as a page-level `one:MediaFile` with its own `objectID` and no hash (row below) |
-
-**D184 row, replacing the text:**
-
-> | `one:MediaFile@pathCache` in the hash | Measured (backlog 24 sitting, 2026-11-28; dev build 0.10.0-rc.1): three reads with no edit gave a new `pathCache` each time and nothing else different; a recording's OE and Outline hashes and the `pageHash` changed on each read, and a write to that Outline on a fresh basis was `StaleWrite`. A page-level `one:MediaFile` has no hash to compare. Excluding it is a hash-rule change (AD-17), filed as backlog 34 (Phill, 2026-11-28) |
-
-**AD-17, page-level objects.** Replace exactly these words:
-
-> That reason is inferred from the schema (`MediaFile` extends `InsertedFile`), not measured (Deferred).
-
-with:
-
-> That a `MediaFile`'s `pathCache` changes on every read, a page-level one's included, was measured (backlog 24 sitting, 2026-11-28); that this would move a page-level one's hash is inferred, since it has none today (Deferred).
-
-**AD-3, after "The check covers the whole session…" (backlog 29):**
-
-> The check isn't filtered for crashed (WER) instances. Which process COM binds to while a crashed instance's window is present couldn't be measured safely, so no filter is added and the check keeps failing open (Phill, 2026-11-28, backlog 29).
-
-**Row "The no-window check with two `ONENOTE.EXE` processes", replacing "Which process COM binds to is unprobed…" up to the alternative:**
-
-> Which process COM binds to is unprobed. For a crashed instance's window it is recorded as not measurable, since a crash with a WER window can't be produced safely; no WER filter is added (Phill, 2026-11-28, backlog 29). For an old instance still closing it stays open (backlog 3 plan, manual check 3).
-
-**Proposed memlog lines:**
-
-> - (proposed finding) 2026-11-28, backlog 24, D82: after OneNote was ended in Task Manager no hidden `-Embedding` OneNote was seen and reads recovered on reopen without a server restart. One sample, not a crash, no call in flight, read-only, `allowSilentActivation` not inspected. `OneNoteNotRunning` means the server refused before any activation (inferred from AD-3), so the run shows the guard holding; a reconnect that reaches activation is still open. Proposed by the build session. Spine AD-3, Deferred.
-> - (proposed finding) 2026-11-28, backlog 24, D183: a dropped .txt was wrapped in an Outline by OneNote; its `InsertedFile` has no `objectID`, its OE has one and a stable hash. One sample; a loose file was not produced. Proposed by the build session. Spine AD-17, Deferred.
-> - (proposed finding) 2026-11-28, backlog 24, D184: `pathCache` changed on every read; a `MediaFile` in an OE changes that OE's, its Outline's and the page's hash with no edit, and a write to that Outline was `StaleWrite`. Proposed by the build session; the follow-up is backlog 34 (Phill, 2026-11-28). Spine AD-17, Deferred.
-> - (proposed decision line; decision by Phill, Inbox, 2026-11-28) backlog 29: the crash part is accepted as not measurable today, the WER filter is not added, and the no-window check keeps failing open. Spine AD-3, Deferred.
+In the memlog: the lines dated 2026-11-28 for backlog 24 and 29.
 
 ## Follow-up bug ticket
 

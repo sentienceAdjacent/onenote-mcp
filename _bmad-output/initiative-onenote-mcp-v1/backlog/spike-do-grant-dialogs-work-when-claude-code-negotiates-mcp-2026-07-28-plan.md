@@ -27,7 +27,8 @@ context: []
 ## Implementation Notes
 
 - The deliverable is `spike-do-grant-dialogs-work-when-claude-code-negotiates-mcp-2026-07-28-findings.md`.
-- Not met yet, by design: the memlog line. Phill decided on 2026-11-28 that no product change is needed; the proposed line is in the doc and goes in after backlog 31's branch merges.
+- Phill decided on 2026-11-28 that no product change is needed; the memlog lines and the Deferred row were applied after backlog 31 merged.
+- Spine Deferred rows closed: none. Added: "Grant dialogs under MCP 2026-07-28 (AD-6, AD-21)", seen working, with decline, cancel and wrong text untried.
 - Only accept was tried; the read dialog on 2026-07-28 was seen with the variable unset, not `auto`.
 
 ## Review Triage Log

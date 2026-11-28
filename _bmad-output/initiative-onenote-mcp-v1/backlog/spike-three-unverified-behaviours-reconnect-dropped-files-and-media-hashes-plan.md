@@ -28,7 +28,8 @@ context: []
 
 - The deliverable is `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`. The sitting also covered backlog 29; its wording is there.
 - The facts came from the sitting record; nothing was measured while writing.
-- Not met yet, by design: the ticket's dated memlog line per answer. The proposed lines are in the doc and go in after backlog 31's branch merges.
+- The ticket's dated memlog line per answer is in the memlog (2026-11-28), applied after backlog 31 merged, with the spine wording.
+- Spine Deferred rows closed: none fully. Partly settled: "Whether a file placed directly on a page has an `objectID`" (D183) and the new "A reconnect after OneNote ends, and a hidden `-Embedding` OneNote" (D82). "`one:MediaFile@pathCache` in the hash" (D184) is measured and stays until backlog 34.
 - The follow-up bug (`MediaFile pathCache`) is filed as backlog 34 (Phill, 2026-11-28).
 
 ## Review Triage Log
