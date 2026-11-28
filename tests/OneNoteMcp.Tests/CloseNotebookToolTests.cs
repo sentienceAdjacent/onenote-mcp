@@ -197,6 +197,25 @@ public sealed class CloseNotebookToolTests
         Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock));
     }
 
+    [Fact]
+    public async Task AnotherProcesssPendingWrite_IsComBusy_Retryable_NothingReadOrSent_AndTheLockIsReleased()
+    {
+        // Backlog 31: two instances on one folder stand for two server processes.
+        using var temp = new TempDirectory();
+        using var record = new PendingWrites(temp.Path).Begin();
+        var gateway = Gateway();
+        var writeLock = AppStatePipelineTests.TestLock();
+
+        var error = Error(await Tool(gateway, writeLock, pendingWrites: new PendingWrites(temp.Path)).CloseNotebook(LocalId, Ct), "ComBusy");
+
+        Assert.True(error.GetProperty("retryable").GetBoolean());
+        Assert.False(error.TryGetProperty("outcomeUnknown", out _));
+        Assert.Contains("at the latest in about 15 minutes", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.Empty(gateway.Calls);
+        Assert.Empty(gateway.AppStateLog);
+        Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock));
+    }
+
     public static readonly TheoryData<ErrorCode, int?> SyncFailures = new()
     {
         { ErrorCode.Timeout, null },
@@ -458,9 +477,10 @@ public sealed class CloseNotebookToolTests
         FakeGateway gateway,
         WriteLock? writeLock = null,
         TimeSpan? deadline = null,
-        Func<TimeSpan, CancellationToken, Task>? settle = null)
+        Func<TimeSpan, CancellationToken, Task>? settle = null,
+        PendingWrites? pendingWrites = null)
     {
-        var pipeline = new AppStatePipeline(gateway, deadline: deadline, writeLock: writeLock ?? AppStatePipelineTests.TestLock());
+        var pipeline = new AppStatePipeline(gateway, deadline: deadline, writeLock: writeLock ?? AppStatePipelineTests.TestLock(), pendingWrites: pendingWrites);
         return new CloseNotebookTool(
             new ToolRunner(NullLogger<ToolRunner>.Instance),
             new CloseNotebookUseCase(gateway, pipeline, settle ?? ((time, _) =>

@@ -389,11 +389,13 @@ public sealed class RestoreFromJournalUseCase : IUseCase
 
         /// <summary>
         /// Q2's retry condition: a definite failure (not AD-9's ambiguous ones) that isn't about the page or OneNote's state
-        /// (<c>ModalDialogOpen</c>, <c>ComBusy</c>, <c>SectionLocked</c>, <c>StaleWrite</c>).
+        /// (<c>ModalDialogOpen</c>, <c>ComBusy</c>, <c>SectionLocked</c>, <c>StaleWrite</c>), nor the server's own <c>Internal</c>
+        /// with no HRESULT (a write whose pending-write record couldn't be created, AD-18): that one never reached OneNote.
         /// </summary>
         private static bool OneNoteMayHaveRefusedFiles(OneNoteException ex) =>
             !WritePipeline.IsAmbiguous(ex)
-            && ex.Code is not (ErrorCode.ModalDialogOpen or ErrorCode.ComBusy or ErrorCode.SectionLocked or ErrorCode.StaleWrite);
+            && ex.Code is not (ErrorCode.ModalDialogOpen or ErrorCode.ComBusy or ErrorCode.SectionLocked or ErrorCode.StaleWrite)
+            && ex is not { Code: ErrorCode.Internal, ComHResult: null };
 
         private List<ToolWarning> Warnings(RestoredPageXml sent, int refused)
         {

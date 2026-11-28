@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using OneNoteMcp.Com;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using Xunit;
 using InteropPageInfo = OneNoteMcp.Com.Interop.PageInfo;
 using IWindow = OneNoteMcp.Com.Interop.IWindow;
@@ -2190,6 +2191,197 @@ public sealed class ComGatewayLifecycleTests
         Assert.Equal(1, app.Activations);
     }
 
+    // --- Pending-write records (backlog 31) -----------------------------------------------------------------------
+
+    [Fact]
+    public async Task AWrite_HasARecordWhileItsComCallRuns_AndNoneAfterAResultOrAnError_AReadNeverHasOne()
+    {
+        using var temp = new TempDirectory();
+        var during = new List<(string Method, int Records)>();
+        Exception? failure = null;
+        var app = new FakeApplication();
+        app.OnCall = c =>
+        {
+            during.Add((c.Method, Directory.GetFiles(temp.Path).Length));
+            return failure is null ? "<ok/>" : throw failure;
+        };
+        using var gateway = Gateway(app, Settings(), pendingWrites: new PendingWrites(temp.Path));
+
+        await gateway.UpdatePageContentAsync("<one:Page/>", "2026-11-11T10:20:30.000Z", Ct);
+        Assert.Empty(Directory.GetFiles(temp.Path));
+        await gateway.CloseNotebookAsync("{n}", Ct);
+        Assert.Empty(Directory.GetFiles(temp.Path));
+        await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct);
+        await gateway.SyncHierarchyAsync("{n}", Ct);
+
+        foreach (var hresult in new[] { NotYetSynchronized, RpcCallFailed, RpcServerUnavailable })
+        {
+            failure = new COMException("m", hresult);
+            await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdatePageContentAsync("<one:Page/>", "2026-11-11T10:20:30.000Z", Ct));
+            Assert.Empty(Directory.GetFiles(temp.Path));
+        }
+
+        Assert.Equal(
+            [("UpdatePageContent", 1), ("CloseNotebook", 1), ("GetHierarchy", 0), ("SyncHierarchy", 0), ("UpdatePageContent", 1), ("UpdatePageContent", 1), ("UpdatePageContent", 1)],
+            during);
+    }
+
+    [Fact]
+    public async Task ABusyWrite_IsRecordedAtEachSend()
+    {
+        using var temp = new TempDirectory();
+        var busy = 2;
+        var during = new List<int>();
+        var app = new FakeApplication();
+        app.OnCall = _ =>
+        {
+            during.Add(Directory.GetFiles(temp.Path).Length);
+            return Interlocked.Decrement(ref busy) >= 0 ? throw new COMException("busy", RpcCallRejected) : "<ok/>";
+        };
+        using var gateway = Gateway(app, Settings(), pendingWrites: new PendingWrites(temp.Path));
+
+        await gateway.UpdatePageContentAsync("<one:Page/>", "2026-11-11T10:20:30.000Z", Ct);
+
+        Assert.Equal([1, 1, 1], during);
+        Assert.Empty(Directory.GetFiles(temp.Path));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AnAbandonedWrite_KeepsItsRecord_UntilTheLateReturn_AndSettlesOnlyAfterItIsGone(bool cancelled, bool lateError)
+    {
+        using var temp = new TempDirectory();
+        using var gate = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var app = new FakeApplication();
+        app.OnCall = c =>
+        {
+            if (c.Method != "UpdatePageContent")
+            {
+                return "<ok/>";
+            }
+
+            entered.Set();
+            gate.Wait();
+            return lateError ? throw new COMException("late", RpcCallFailed) : string.Empty;
+        };
+        using var gateway = Gateway(app, Settings(callMs: cancelled ? 5000 : 300), pendingWrites: new PendingWrites(temp.Path));
+        var otherProcess = new PendingWrites(temp.Path);
+
+        try
+        {
+            var write = gateway.UpdatePageContentAsync("<one:Page/>", "2026-11-11T10:20:30.000Z", cancel.Token);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct));
+            if (cancelled)
+            {
+                await cancel.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
+            }
+            else
+            {
+                Assert.Equal(ErrorCode.Timeout, (await Assert.ThrowsAsync<OneNoteException>(() => write)).Code);
+            }
+
+            Assert.Single(Directory.GetFiles(temp.Path));
+            Assert.NotNull(otherProcess.BlockedFor());
+
+            // Reads are never refused, and leave it alone.
+            if (!cancelled)
+            {
+                Assert.Equal("<ok/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+                Assert.Single(Directory.GetFiles(temp.Path));
+            }
+
+            // Counted as the wait completes, on the thread that completes it: the record is already gone.
+            var settled = gateway.WaitForAbandonedWritesAsync(CancellationToken.None).ContinueWith(
+                _ => Directory.GetFiles(temp.Path).Length,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            Assert.False(settled.IsCompleted);
+
+            gate.Set();
+            Assert.Equal(0, await settled.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            Assert.Null(otherProcess.BlockedFor());
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task AWriteAbandonedWhileQueued_NeverHadARecord()
+    {
+        using var temp = new TempDirectory();
+        using var gate = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = c =>
+        {
+            if (c.Method == "GetHierarchy")
+            {
+                entered.Set();
+                return Hang(gate);
+            }
+
+            return string.Empty;
+        };
+
+        // Any record would make the folder.
+        var folder = temp.Combine("pending-writes");
+        using var gateway = Gateway(app, Settings(callMs: 5000), pendingWrites: new PendingWrites(folder));
+
+        var hung = gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var queued = gateway.UpdatePageContentAsync("<one:Page/>", "2026-11-11T10:20:30.000Z", cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);
+        gate.Set();
+        await hung;
+
+        Assert.False(Directory.Exists(folder));
+        Assert.DoesNotContain(app.Calls, c => c.Method == "UpdatePageContent");
+    }
+
+    [Fact]
+    public async Task AWriteThatCantBeRecorded_IsInternal_Retryable_AndNeverReachesCom_ReadsStillRun()
+    {
+        using var temp = new TempDirectory();
+        var folder = temp.Combine("pending-writes");
+        File.WriteAllText(folder, "a file, not a folder");
+        var app = new FakeApplication { OnCall = _ => "<ok/>" };
+        using var gateway = Gateway(app, Settings(), pendingWrites: new PendingWrites(folder));
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdatePageContentAsync("<one:Page/>", "2026-11-11T10:20:30.000Z", Ct));
+
+        Assert.Equal(ErrorCode.Internal, ex.Code);
+        Assert.True(ex.Retryable);
+        Assert.False(ex.OutcomeUnknown);
+        Assert.False(WritePipeline.IsAmbiguous(ex)); // so no pipeline makes it outcomeUnknown
+        Assert.Empty(app.Calls);
+        Assert.Equal(0, gateway.AbandonedWritesTracked);
+        Assert.Equal("<ok/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+    }
+
+    [Fact]
+    public async Task ReadsAndLockFreeCalls_GoThrough_WithAnotherProcesssRecord()
+    {
+        using var temp = new TempDirectory();
+        using var record = new PendingWrites(temp.Path).Begin();
+        var app = new FakeApplication { OnCall = _ => "<ok/>" };
+        using var gateway = Gateway(app, Settings(), pendingWrites: new PendingWrites(temp.Path));
+
+        Assert.Equal("<ok/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+        await gateway.SyncHierarchyAsync("{n}", Ct);
+        Assert.Single(Directory.GetFiles(temp.Path));
+    }
+
     // --- QuickFiling (story 4.9) ------------------------------------------------------------------------------------
 
     [Fact]
@@ -2517,8 +2709,8 @@ public sealed class ComGatewayLifecycleTests
         return string.Empty;
     }
 
-    private static ComGateway Gateway(FakeApplication app, GatewaySettings settings, TestProbe? probe = null) =>
-        new(probe ?? new TestProbe(), () => settings, app.Factory);
+    private static ComGateway Gateway(FakeApplication app, GatewaySettings settings, TestProbe? probe = null, PendingWrites? pendingWrites = null) =>
+        new(probe ?? new TestProbe(), () => settings, app.Factory, pendingWrites);
 
     private static GatewaySettings Settings(int callMs = 5000, int activationMs = 5000, int idleMs = 60_000, bool silent = false) =>
         new(

@@ -330,8 +330,9 @@ What purge removes, and nothing else:
 - the `onenote-mcp-*.log` files in `%LOCALAPPDATA%\OneNoteMcp\logs`;
 - journal entries (files named like `20261107T101112123-<pid>-<guid>.json.gz`, and the same names with a leading `.` and a trailing `.tmp` that an interrupted write leaves) in the journal folder: `journal.path` from `settings.json`, or `%LOCALAPPDATA%\OneNoteMcp\journal`. If `settings.json` can't be read, it uses that default and says so. It refuses a journal folder that is a drive or share root, your profile, `%APPDATA%` or `%LOCALAPPDATA%` themselves, Desktop, Documents, Windows or Program Files, or fewer than two folders below its root, and then removes nothing from it;
 - section backups (files named like `20261107T101112123-<pid>-<guid>.one`) in that journal folder's `backups` folder, unless the journal folder was refused;
+- pending-write records (files named like `20261107T101112123-<pid>-<guid>.pending`) in `%LOCALAPPDATA%\OneNoteMcp\pending-writes`;
 - the copies `open_package` made, in `%LOCALAPPDATA%\OneNoteMcp\opened`: each folder holding the `.onenote-mcp-opened` marker, with everything in it. It skips any copy OneNote still has open, and says which; close those in OneNote and run it again. To know what is open it asks OneNote, but only if OneNote is already running (it never starts it); if OneNote isn't running it can't tell, since OneNote reopens its notebooks when it starts, so it skips every copy and lists them. Start OneNote, close the copies, and run it again. A folder there without the marker is left alone;
-- then each of those folders (`backups` before the journal folder, and the `opened` folder), and the `OneNoteMcp` folder above the logs and journal, but only once nothing else is left in it. It looks inside no other subfolder.
+- then each of those folders (`backups` before the journal folder, and the `pending-writes` and `opened` folders), and the `OneNoteMcp` folder above the logs and journal, but only once nothing else is left in it. It looks inside no other subfolder.
 
 It prints every path it removed, kept or refused. It exits with 0 when done, 1 when something was refused or couldn't be removed (usually a log still in use: quit the client and run it again), and 2 on bad usage. It never removes `OneNoteMcp.exe` or the plugin's install folder (that's step 3), and it never starts OneNote.
 
@@ -360,6 +361,7 @@ Follow these steps in order, and stop to report to the user if any check fails:
 | `%LOCALAPPDATA%\OneNoteMcp\journal\`, or `journal.path` | the [recovery journal](#recovery-journal): compressed page snapshots and hierarchy records, and in its `backups` folder the [section backups](#backups) of permanent deletes (`.one` files); copies of your note content |
 | `Documents\OneNote Exports\`, or your `exportRoots` | [exports](#export-folders): files `publish` wrote |
 | `%LOCALAPPDATA%\OneNoteMcp\opened\` | [opened packages](#opened-packages): the copies `open_package` unpacked |
+| `%LOCALAPPDATA%\OneNoteMcp\pending-writes\` | one small record per write while OneNote makes it: start times, a process ID and a random ID, never note content. While another server process's record is under 15 minutes old, writes are refused with `ComBusy`, because OneNote may still be making that write |
 
 ## How it works
 

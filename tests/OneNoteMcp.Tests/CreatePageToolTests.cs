@@ -495,6 +495,34 @@ public sealed class CreatePageToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AnotherProcesssPendingWrite_AfterStep2_IsComBusy_NothingIsRead_AndTheLockIsReleased_UntilItClears()
+    {
+        // Backlog 31: two instances on one folder stand for two server processes.
+        Grant();
+        using var records = new TempDirectory();
+        var record = new PendingWrites(records.Path).Begin();
+        var tool = new CreatePageTool(
+            new ToolRunner(NullLogger<ToolRunner>.Instance),
+            new CreatePageUseCase(
+                gateway,
+                new WriteAccess(gateway, Store.Read),
+                new WritePipeline(writeLock, gateway, cache, Store.Read, TimeProvider.System, pendingWrites: new PendingWrites(records.Path))));
+        gateway.Calls.Clear();
+
+        var error = Error(await tool.CreatePage(LockedId, cancellationToken: Ct), "ComBusy");
+
+        Assert.True(error.GetProperty("retryable").GetBoolean());
+        Assert.False(error.TryGetProperty("outcomeUnknown", out _));
+        Assert.Contains("at the latest in about 15 minutes", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain((LockedId, HierarchyScope.Self), gateway.Calls);
+        await AssertLockFreeAsync();
+        AssertNoWrite();
+
+        record.Dispose();
+        Error(await tool.CreatePage(LockedId, cancellationToken: Ct), "SectionLocked");
+    }
+
+    [Fact]
     public async Task AfterAStep7Timeout_TheWrittenPages_AreDroppedFromTheCacheAgain_WhenTheAbandonedWriteSettles()
     {
         // create_page names no page when its call fails, so a page write that names one drives the pipeline directly.
