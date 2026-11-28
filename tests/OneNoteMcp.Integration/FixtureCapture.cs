@@ -605,7 +605,7 @@ public sealed class FixtureCapture : IDisposable
         var path = Path.Combine(settingsDir, "settings.json");
         File.WriteAllText(path, """{ "schemaVersion": 1 }""");
         Assert.True(new ProcessProbe().IsOneNoteRunning(), "OneNote desktop must already be running.");
-        return new ComGateway(new ProcessProbe(), new SettingsStore(path));
+        return LivePendingWrites.Gateway(new ProcessProbe(), new SettingsStore(path));
     }
 
     private static void RequireScenario(string name)

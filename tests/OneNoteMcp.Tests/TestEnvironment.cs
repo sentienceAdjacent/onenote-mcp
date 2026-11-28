@@ -3,12 +3,13 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Server.Logging;
 
 namespace OneNoteMcp.Tests;
 
 /// <summary>
-/// Points every default location the server resolves from its environment (settings, journal, logs) at a temporary folder
+/// Points every default location the server resolves from its environment (settings, journal, pending-write records, logs) at a temporary folder
 /// for this test process, before any test runs, so no unit test can reach the user's real <c>%APPDATA%\OneNoteMcp</c> or
 /// <c>%LOCALAPPDATA%\OneNoteMcp</c> (2026-11-13: a <c>SettingsStore(path)</c> with no journal folder fell back to the real
 /// journal and wrote test entries there). A test that needs a specific location still passes its own.
@@ -25,6 +26,7 @@ internal static class TestEnvironment
     {
         Environment.SetEnvironmentVariable(SettingsStore.PathOverrideVariable, Path.Combine(Root, "settings.json"));
         Environment.SetEnvironmentVariable(JournalFiles.DirectoryOverrideVariable, Path.Combine(Root, "journal"));
+        Environment.SetEnvironmentVariable(PendingWrites.DirectoryOverrideVariable, Path.Combine(Root, PendingWrites.FolderName));
         Environment.SetEnvironmentVariable(FileLog.DirectoryOverrideVariable, Path.Combine(Root, "logs"));
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {

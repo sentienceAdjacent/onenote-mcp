@@ -197,7 +197,7 @@ public sealed partial class CreatePageIntegrationTests(ITestOutputHelper output)
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = Store(settingsPath);
-        var gateway = new ComGateway(new ProcessProbe(), store);
+        var gateway = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(gateway, Ct);
@@ -243,7 +243,7 @@ public sealed partial class CreatePageIntegrationTests(ITestOutputHelper output)
         var useCase = new CreatePageUseCase(
             run.Gateway,
             new WriteAccess(run.Gateway, store.Read),
-            new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), store.Read));
+            new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Of(run.Gateway)));
         return new CreatePageTool(new ToolRunner(NullLogger<ToolRunner>.Instance), useCase);
     }
 
@@ -284,6 +284,7 @@ public sealed partial class CreatePageIntegrationTests(ITestOutputHelper output)
             {
                 [SettingsStore.PathOverrideVariable] = settingsPath,
                 [FileLog.DirectoryOverrideVariable] = logDir,
+                [PendingWrites.DirectoryOverrideVariable] = LivePendingWrites.Folder,
             },
             StandardErrorLines = stderr.Enqueue,
         });

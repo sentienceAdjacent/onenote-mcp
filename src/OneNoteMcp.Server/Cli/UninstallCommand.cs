@@ -19,14 +19,17 @@ namespace OneNoteMcp.Server.Cli;
 /// (story 2.8 decision Q1), so the journal and settings test overrides apply here as in the server.
 /// </param>
 /// <param name="SystemFolders">Folders a journal path must never be: the profile, AppData, Desktop, Documents, Windows, Program Files.</param>
-public sealed record UninstallPaths(string SettingsPath, string LogDirectory, string DefaultJournalPath, IReadOnlyList<string> SystemFolders, string? OpenedCopiesPath = null)
+/// <param name="OpenedCopiesPath">The opened-copies folder, from <see cref="OpenedCopies.DefaultFolder"/>.</param>
+/// <param name="PendingWritesPath">The pending-write records' folder, from <see cref="PendingWrites.DefaultFolder"/>.</param>
+public sealed record UninstallPaths(string SettingsPath, string LogDirectory, string DefaultJournalPath, IReadOnlyList<string> SystemFolders, string? OpenedCopiesPath = null, string? PendingWritesPath = null)
 {
     public static UninstallPaths Resolve(Func<string, string?> getEnvironmentVariable) => new(
         SettingsStore.ResolvePath(getEnvironmentVariable),
         FileLog.ResolveDirectory(getEnvironmentVariable),
         JournalFiles.DefaultFolder(getEnvironmentVariable),
         DefaultSystemFolders(),
-        OpenedCopies.DefaultFolder(getEnvironmentVariable));
+        OpenedCopies.DefaultFolder(getEnvironmentVariable),
+        PendingWrites.DefaultFolder(getEnvironmentVariable));
 
     public static IReadOnlyList<string> DefaultSystemFolders() =>
         new[]
@@ -51,7 +54,7 @@ public sealed record UninstallPaths(string SettingsPath, string LogDirectory, st
 /// settings file and its <c>.settings.*.tmp</c> leftovers, the <c>onenote-mcp-*.log</c> files, and journal-named files
 /// (<c>{yyyyMMddTHHmmssfff}-{pid}-{guid}.json.gz</c> and their <c>.{name}.tmp</c> leftovers, <see cref="JournalFiles"/>), and
 /// the backup-named <c>.one</c> files at the top of the journal's <c>backups</c> folder (story 5.6), then that folder when
-/// empty. It never recurses further, removes a folder only when nothing is left in
+/// empty, and the pending-write records (<see cref="PendingWrites"/>, by exact name; backlog 31). It never recurses further, removes a folder only when nothing is left in
 /// it, and refuses a journal folder that looks like a root or system folder. It never removes the exe, the plugin, or
 /// Claude Code's own <c>tool-results</c> files. It starts no OneNote.
 /// <para>Story 3.8 (Phill's purge answer (b), 2026-11-18): it also deletes the copies <c>open_package</c> made, the
@@ -70,7 +73,7 @@ public sealed partial class UninstallCommand
 {
     public const string Usage =
         "Usage:\n"
-        + "  OneNoteMcp uninstall --purge [--yes]   remove OneNoteMcp's settings (read grants included), logs, journal and opened copies\n"
+        + "  OneNoteMcp uninstall --purge [--yes]   remove OneNoteMcp's settings (read grants included), logs, journal, pending-write records and opened copies\n"
         + "It asks you to type 'purge' first; --yes skips that, and is required when it can't ask.\n"
         + "It doesn't remove OneNoteMcp.exe or the plugin: do that with /plugin uninstall, or delete the exe.";
 
@@ -366,11 +369,23 @@ public sealed partial class UninstallCommand
             }
         }
 
+        // Pending-write records (AD-18, backlog 31): by exact name, at that folder's top level.
+        var pendingFolder = paths.PendingWritesPath is { } pending ? Path.GetFullPath(pending) : null;
+        if (pendingFolder is not null && RootLikeReason(pendingFolder, paths.SystemFolders) is null)
+        {
+            AddMatching(plan, pendingFolder, PendingWrites.IsRecord);
+        }
+
         // OneNoteMcp's own folders, in removal order: children before the OneNoteMcp folders that hold them.
         var candidates = new List<string>();
         if (openedFolder is not null)
         {
             candidates.Add(openedFolder);
+        }
+
+        if (pendingFolder is not null)
+        {
+            candidates.Add(pendingFolder);
         }
 
         if (settingsFolder is not null)

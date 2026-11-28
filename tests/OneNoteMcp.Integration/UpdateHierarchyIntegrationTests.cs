@@ -393,7 +393,7 @@ public sealed class UpdateHierarchyIntegrationTests(ITestOutputHelper output) : 
         var journal = Path.Combine(tempDir, "journal");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, journal);
-        var gateway = new ComGateway(new ProcessProbe(), store);
+        var gateway = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(gateway, Ct);
@@ -429,7 +429,7 @@ public sealed class UpdateHierarchyIntegrationTests(ITestOutputHelper output) : 
             new WriteAccess(gateway, run.Store.Read),
             new ReadAccess(gateway, run.Store.Read, new SettingsWriter(run.Store, TimeProvider.System), TimeProvider.System),
             new HierarchySnapshot(gateway, new JournalStore(run.Store.Read)));
-        return new UpdateHierarchyUseCase(services, new WritePipeline(new WriteLock(), gateway, PageTextCache.WithDefaults(), run.Store.Read));
+        return new UpdateHierarchyUseCase(services, new WritePipeline(new WriteLock(), gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Of(run.Gateway)));
     }
 
     private RenameHierarchyObjectTool RenameTool(Run run) => new(Runner(), UseCase(run));
@@ -456,7 +456,7 @@ public sealed class UpdateHierarchyIntegrationTests(ITestOutputHelper output) : 
     private static CreateHierarchyUseCase CreateUseCase(Run run) => new(
         run.Gateway,
         new WriteAccess(run.Gateway, run.Store.Read),
-        new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read),
+        new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Of(run.Gateway)),
         run.Store.Read,
         new SettingsWriter(run.Store, TimeProvider.System),
         TimeProvider.System);

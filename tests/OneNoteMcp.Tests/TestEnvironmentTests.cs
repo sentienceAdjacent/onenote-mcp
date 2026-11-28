@@ -1,5 +1,6 @@
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Server.Logging;
 using Xunit;
 
@@ -32,6 +33,7 @@ public sealed class TestEnvironmentTests
 
         Assert.StartsWith(TestEnvironment.Root, settings, StringComparison.OrdinalIgnoreCase);
         Assert.StartsWith(TestEnvironment.Root, logs, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(TestEnvironment.Root, PendingWrites.DefaultFolder(Environment.GetEnvironmentVariable), StringComparison.OrdinalIgnoreCase);
         Assert.False(settings.StartsWith(Path.Combine(AppData, "OneNoteMcp"), StringComparison.OrdinalIgnoreCase));
         Assert.False(JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable).StartsWith(Path.Combine(LocalAppData, "OneNoteMcp"), StringComparison.OrdinalIgnoreCase));
     }

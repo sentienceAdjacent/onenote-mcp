@@ -341,6 +341,25 @@ public sealed class OpenNotebookToolTests
         Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock));
     }
 
+    [Fact]
+    public async Task AnotherProcesssPendingWrite_IsComBusy_Retryable_NothingReadOrSent_AndTheLockIsReleased()
+    {
+        // Backlog 31: two instances on one folder stand for two server processes.
+        using var temp = new TempDirectory();
+        using var record = new PendingWrites(temp.Path).Begin();
+        var gateway = Gateway();
+        var writeLock = AppStatePipelineTests.TestLock();
+
+        var error = Error(await Tool(gateway, Folders().Notebook(ClosedPath), writeLock: writeLock, pendingWrites: new PendingWrites(temp.Path)).OpenNotebook(ClosedPath, Ct), "ComBusy");
+
+        Assert.True(error.GetProperty("retryable").GetBoolean());
+        Assert.False(error.TryGetProperty("outcomeUnknown", out _));
+        Assert.Contains("at the latest in about 15 minutes", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.Empty(gateway.Calls);
+        Assert.Empty(gateway.OpenHierarchyCalls);
+        Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock));
+    }
+
     public static readonly TheoryData<ErrorCode, int?> AmbiguousOpenFailures = new()
     {
         { ErrorCode.Timeout, null },
@@ -498,9 +517,10 @@ public sealed class OpenNotebookToolTests
         FakeLinks? links = null,
         WriteLock? writeLock = null,
         Func<OneDriveFolders>? oneDrive = null,
-        List<OpenNotebookLogEntry>? log = null)
+        List<OpenNotebookLogEntry>? log = null,
+        PendingWrites? pendingWrites = null)
     {
-        var pipeline = new AppStatePipeline(gateway, writeLock: writeLock ?? AppStatePipelineTests.TestLock());
+        var pipeline = new AppStatePipeline(gateway, writeLock: writeLock ?? AppStatePipelineTests.TestLock(), pendingWrites: pendingWrites);
         var known = new OneDriveFolders([new OneDriveAccount(OneDriveFolder)]);
         return new OpenNotebookTool(
             new ToolRunner(NullLogger<ToolRunner>.Instance),
