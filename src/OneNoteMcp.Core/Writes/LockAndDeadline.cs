@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace OneNoteMcp.Core.Writes;
 
 /// <summary>
@@ -49,12 +51,32 @@ internal static class LockAndDeadline
         }
     }
 
-    /// <summary>While the gateway reports an abandoned write still outstanding: <see cref="ErrorCode.ComBusy"/>, retryable, with <paramref name="message"/> (AD-3).</summary>
-    public static void ThrowIfAbandonedWriteOutstanding(IOneNoteGateway gateway, string message)
+    /// <summary>
+    /// <see cref="ErrorCode.ComBusy"/>, retryable, while an abandoned write may still be changing OneNote: first this process's
+    /// own, as the gateway reports it (AD-3), then, with <paramref name="pendingWrites"/>, another process's, as its
+    /// pending-write record says (AD-18; backlog 31). Pass records only while holding the write lock: without it, another
+    /// process's record may be a normal write in progress. <paramref name="consequence"/> ends the message's "so ...".
+    /// </summary>
+    public static void ThrowIfAbandonedWriteOutstanding(IOneNoteGateway gateway, string consequence, PendingWrites? pendingWrites = null)
     {
         if (!AbandonedWrites(gateway).IsCompleted)
         {
-            throw new OneNoteException(ErrorCode.ComBusy, message, retryable: true);
+            throw new OneNoteException(
+                ErrorCode.ComBusy,
+                $"An earlier write that OneNote may still be making hasn't finished, so {consequence}.",
+                retryable: true);
+        }
+
+        if (pendingWrites?.BlockedFor() is { } left)
+        {
+            var minutes = Math.Max(1, (int)Math.Ceiling(left.TotalMinutes));
+            throw new OneNoteException(
+                ErrorCode.ComBusy,
+                $"Another OneNoteMcp server process (another session) started a write that OneNote may still be making, so {consequence}.",
+                userAction: string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Wait, then retry: it goes through once that write has finished, or at the latest in about {minutes} {(minutes == 1 ? "minute" : "minutes")}. Re-read what that session was changing before redoing it."),
+                retryable: true);
         }
     }
 

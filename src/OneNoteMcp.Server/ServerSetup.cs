@@ -62,8 +62,21 @@ public static class ServerSetup
         services.AddSingleton(_ => OneDriveAccounts.ForThisUser());
         services.AddSingleton(_ => new SettingsStore());
         services.AddSingleton<IProcessProbe, ProcessProbe>();
+        // AD-18 (backlog 31): one set of pending-write records, shared by the gateway, which records each write it sends, and
+        // both pipelines, which check other processes' records after taking the write lock.
+        services.AddSingleton(sp =>
+        {
+            var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("OneNoteMcp.Server.PendingWrites");
+            return new PendingWrites(
+                PendingWrites.DefaultFolder(Environment.GetEnvironmentVariable),
+                TimeProvider.System,
+                problem => PendingWritesLog.Problem(logger, problem));
+        });
         // The gateway re-reads timeouts and allowSilentActivation from settings.json at every activation (AD-3).
-        services.AddSingleton<IOneNoteGateway>(sp => new ComGateway(sp.GetRequiredService<IProcessProbe>(), sp.GetRequiredService<SettingsStore>()));
+        services.AddSingleton<IOneNoteGateway>(sp => new ComGateway(
+            sp.GetRequiredService<IProcessProbe>(),
+            sp.GetRequiredService<SettingsStore>(),
+            sp.GetRequiredService<PendingWrites>()));
         // The result store (AD-20) is in this process's memory only, and re-reads results{} from settings.json when used.
         services.AddSingleton(sp =>
         {
@@ -106,7 +119,8 @@ public static class ServerSetup
             sp.GetRequiredService<IOneNoteGateway>(),
             TimeProvider.System,
             writeLock: sp.GetRequiredService<WriteLock>(),
-            lockWait: () => sp.GetRequiredService<SettingsStore>().Read().Timeouts.Call));
+            lockWait: () => sp.GetRequiredService<SettingsStore>().Read().Timeouts.Call,
+            pendingWrites: sp.GetRequiredService<PendingWrites>()));
         services.AddSingleton<NavigateToUseCase>();
         services.AddSingleton<SyncHierarchyUseCase>();
         services.AddSingleton<GetWindowsUseCase>();
@@ -164,7 +178,8 @@ public static class ServerSetup
             sp.GetRequiredService<SettingsStore>().Read,
             TimeProvider.System,
             dialog: sp.GetRequiredService<WriteGrantDialog>(),
-            guard: sp.GetRequiredService<ExportRootGuard>()));
+            guard: sp.GetRequiredService<ExportRootGuard>(),
+            pendingWrites: sp.GetRequiredService<PendingWrites>()));
         // Story 3.14: with parentPageId, create_page checks a protected section's read grant and takes a hierarchy entry.
         services.AddSingleton(sp => new CreatePageUseCase(
             sp.GetRequiredService<IOneNoteGateway>(),

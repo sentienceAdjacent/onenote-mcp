@@ -36,7 +36,7 @@ public sealed class ProtectedSectionIntegrationTests(ITestOutputHelper output) :
         var settingsPath = Path.Combine(settingsDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath);
-        using var gateway = new ComGateway(new ProcessProbe(), store);
+        using var gateway = LivePendingWrites.Gateway(new ProcessProbe(), store);
         this.gateway = gateway;
         var notebook = await TestNotebook.EnsureAsync(gateway, Ct);
 

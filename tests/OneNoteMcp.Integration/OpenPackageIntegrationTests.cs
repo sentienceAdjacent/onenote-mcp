@@ -65,7 +65,7 @@ public sealed class OpenPackageIntegrationTests(ITestOutputHelper output) : IDis
         }));
         // The run's temp root is also its opened-copies folder (3.8 Q3), so the copy never lands in the user's AppData.
         var store = new SettingsStore(settingsPath, Path.Combine(tempDir, "journal"), Root);
-        using var com = new ComGateway(new ProcessProbe(), store);
+        using var com = LivePendingWrites.Gateway(new ProcessProbe(), store);
 
         var throwaway = await TestNotebook.AdoptThrowawayNotebookAsync(com, Round2.LocalThrowawayName, Ct);
         Assert.SkipWhen(throwaway is null, $"Open the throwaway notebook \"{Round2.LocalThrowawayName}\" in OneNote first.");
@@ -74,7 +74,7 @@ public sealed class OpenPackageIntegrationTests(ITestOutputHelper output) : IDis
         await TestNotebook.PublishAsync(com, throwaway!, package, PublishFormat.pfOneNotePackage, Root, new Dictionary<string, IReadOnlySet<string>> { [throwaway!] = new HashSet<string>([Round2.LocalThrowawayName]) }, Ct);
         await WaitForFileAsync(package);
 
-        var pipeline = new WritePipeline(new WriteLock(), com, PageTextCache.WithDefaults(), store.Read);
+        var pipeline = new WritePipeline(new WriteLock(), com, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Of(com));
         var tool = new OpenPackageTool(new ToolRunner(NullLogger<ToolRunner>.Instance), new OpenPackageUseCase(com, store.Read, pipeline));
         var result = Ok(await tool.OpenPackage(package, "opened", Ct));
         var folder = result.GetProperty("meta").GetProperty("outputPath").GetString()!;

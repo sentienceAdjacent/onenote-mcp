@@ -15,8 +15,10 @@ namespace OneNoteMcp.Core.AppState;
 /// <item>Step 2, only for an operation that takes it (<see cref="AppStateOperation{TResult}.TakesWriteLock"/>; AD-18): the write
 /// lock, waiting up to the lock wait (<c>timeouts.callSeconds</c>), capped by what is left of the deadline. A wait that
 /// expires is <see cref="ErrorCode.ComBusy"/>, retryable (or <see cref="ErrorCode.Timeout"/> when the deadline is what ended
-/// it). Then, while the gateway reports an abandoned write still outstanding, <see cref="ErrorCode.ComBusy"/>, retryable,
-/// before anything is read (AD-3).</item>
+/// it). Then, while the gateway reports an abandoned write still outstanding, or another server process's pending-write record
+/// is under 15 minutes old (<see cref="PendingWrites"/>, AD-18), <see cref="ErrorCode.ComBusy"/>, retryable, before anything
+/// is read (AD-3). The lock-free operations never check the records: without the lock they can't tell a write in progress
+/// from an abandoned one.</item>
 /// <item>Steps 3 and 4: the tool's own reads and checks (<see cref="AppStateOperation{TResult}.ReadAsync"/>).</item>
 /// <item value="7">The COM call. For a call that changes OneNote's state, a failure here with
 /// <see cref="ErrorCode.Timeout"/>, <see cref="ErrorCode.ComUnavailable"/> or <see cref="ErrorCode.Cancelled"/>, or with
@@ -41,13 +43,15 @@ public sealed class AppStatePipeline
     private readonly TimeProvider clock;
     private readonly WriteLock? writeLock;
     private readonly Func<TimeSpan> lockWait;
+    private readonly PendingWrites? pendingWrites;
 
     /// <param name="gateway">The gateway asked whether an abandoned write is outstanding.</param>
     /// <param name="clock">The clock the deadline runs on.</param>
     /// <param name="deadline">The deadline, a test's override; when null, <see cref="DefaultDeadline"/>.</param>
     /// <param name="writeLock">The write lock (AD-18) the operations that take it wait on; null when none may run here.</param>
     /// <param name="lockWait">How long step 2 waits for the lock (<c>timeouts.callSeconds</c>), read once per call; when null, the default 30 s.</param>
-    public AppStatePipeline(IOneNoteGateway gateway, TimeProvider? clock = null, TimeSpan? deadline = null, WriteLock? writeLock = null, Func<TimeSpan>? lockWait = null)
+    /// <param name="pendingWrites">The pending-write records step 2 checks for other processes' writes (AD-18), or null for none.</param>
+    public AppStatePipeline(IOneNoteGateway gateway, TimeProvider? clock = null, TimeSpan? deadline = null, WriteLock? writeLock = null, Func<TimeSpan>? lockWait = null, PendingWrites? pendingWrites = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         this.gateway = gateway;
@@ -55,6 +59,7 @@ public sealed class AppStatePipeline
         Deadline = deadline ?? DefaultDeadline;
         this.writeLock = writeLock;
         this.lockWait = lockWait ?? (() => Settings.Timeouts.Default.Call);
+        this.pendingWrites = pendingWrites;
     }
 
     /// <summary>The deadline every call runs under.</summary>
@@ -81,7 +86,7 @@ public sealed class AppStatePipeline
             // for the lock-free ones, right after step 2 for the two that take the lock (AD-7 AppState pipeline, AD-18).
             if (!operation.TakesWriteLock)
             {
-                ThrowIfAbandonedWriteOutstanding("nothing was sent to OneNote");
+                LockAndDeadline.ThrowIfAbandonedWriteOutstanding(gateway, "nothing was sent to OneNote");
             }
 
             // 1. The tool's argument checks.
@@ -91,7 +96,7 @@ public sealed class AppStatePipeline
             if (operation.TakesWriteLock)
             {
                 hold = await AcquireAsync(correlationId, start, token).ConfigureAwait(false);
-                ThrowIfAbandonedWriteOutstanding("nothing was read or sent to OneNote");
+                LockAndDeadline.ThrowIfAbandonedWriteOutstanding(gateway, "nothing was read or sent to OneNote", pendingWrites);
             }
 
             // 3–4. The tool's own reads and checks.
@@ -162,9 +167,6 @@ public sealed class AppStatePipeline
             ex => DeadlineExpired("; nothing was sent to OneNote.", unknown: false, ex),
             token).ConfigureAwait(false);
     }
-
-    private void ThrowIfAbandonedWriteOutstanding(string what) =>
-        LockAndDeadline.ThrowIfAbandonedWriteOutstanding(gateway, $"An earlier write that OneNote may still be making hasn't finished, so {what}.");
 
     private OneNoteException DeadlineExpired(string tail, bool unknown, Exception inner) => LockAndDeadline.Timeout(
         string.Create(CultureInfo.InvariantCulture, $"The call didn't finish within its {Deadline.TotalSeconds:0.###} s deadline") + tail,

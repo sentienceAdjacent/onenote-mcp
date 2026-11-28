@@ -729,6 +729,31 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AWriteThatCouldntBeRecorded_IsNotTakenForARefusedAttachment_NoSecondWrite()
+    {
+        // Backlog 31 review: it never reached OneNote, so the files must not be dropped and sent again without them.
+        var cacheFile = TempCopy();
+        try
+        {
+            using var temp = new TempDirectory();
+            var folder = temp.Combine("pending-writes");
+            File.WriteAllText(folder, "a file, not a folder");
+            var entryId = WriteEntry(Plain() with { Xml = WithInsertedFile("C:\\x\\a.docx", cacheFile) });
+            gateway.UpdateFailures.Enqueue(Assert.Throws<OneNoteException>(() => new PendingWrites(folder).Begin()));
+
+            var error = Error(await Tool().RestoreFromJournal(entryId, Ct), "Internal");
+
+            Assert.Single(gateway.UpdateCalls);
+            Assert.Contains("pending-writes folder", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+            await AssertLockFreeAsync();
+        }
+        finally
+        {
+            File.Delete(cacheFile);
+        }
+    }
+
+    [Fact]
     public async Task AttachmentRefused_ButThePageHoldsContent_FailsWithTheCode_NamingThePage_NoSecondWrite()
     {
         var cacheFile = TempCopy();

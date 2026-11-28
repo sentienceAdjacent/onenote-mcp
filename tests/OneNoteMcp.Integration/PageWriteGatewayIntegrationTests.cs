@@ -74,7 +74,7 @@ public sealed class PageWriteGatewayIntegrationTests(ITestOutputHelper output)
     {
         Assert.SkipUnless(VtableSmokeTests.OneNoteFixture.Enabled, "Set ONENOTE_MCP_INTEGRATION=1 to run against a real OneNote.");
         Assert.True(new ProcessProbe().IsOneNoteRunning(), "OneNote desktop must already be running.");
-        return new ComGateway(new ProcessProbe(), new SettingsStore());
+        return LivePendingWrites.Gateway(new ProcessProbe(), new SettingsStore());
     }
 
     /// <summary>A new page in MCP Test's Seed section, created through the guarded write. It stays there afterwards.</summary>

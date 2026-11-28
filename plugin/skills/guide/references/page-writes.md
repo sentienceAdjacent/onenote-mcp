@@ -135,7 +135,7 @@ Each `create_page` call adds another page. If one fails with `outcomeUnknown: tr
 
 - **`outcomeUnknown: true`:** the write may or may not have happened. Before anything else, re-read: the page with `mcp__plugin_onenote_desktop__get_page_content` after `update_page_content` or `delete_page_content`, the section's pages (`mcp__plugin_onenote_desktop__get_hierarchy`, `scope: pages`) after `create_page` or `restore_from_journal`; after a hierarchy write, what `references/hierarchy-writes.md` (When a hierarchy write fails) names. Tell the user what you found, and redo the change only if it's absent and they still want it. Never retry a write blindly.
 - **Without `outcomeUnknown`:** nothing was written, except that a failed restore may name a new page it created (recipe 6). Follow the error rows in `SKILL.md`.
-- **`ComBusy`:** another write held the lock, or OneNote was busy; nothing was written. Retry once. If it's busy again, tell the user and wait for them.
+- **`ComBusy`:** another write held the lock, or OneNote was busy; nothing was written. Retry once. If it's busy again, tell the user and wait for them. If the message says another session's write may still be running in OneNote, don't retry at once: wait as `userAction` says, and re-read what that session was changing before redoing it.
 
 ## What this release can't do
 

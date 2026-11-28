@@ -20,7 +20,9 @@ namespace OneNoteMcp.Core.Writes;
 /// (<see cref="PermanentDeleteDialog"/>; 5.6 plan Q1 c) the same way, at most once, and runs step 1 again.</item>
 /// <item>Take the write lock (AD-18), waiting up to <c>timeouts.callSeconds</c>, capped by what is left of the deadline.
 /// A wait that expires is <see cref="ErrorCode.ComBusy"/>, retryable. Then, while the gateway reports an abandoned write
-/// still outstanding, the pipeline is <see cref="ErrorCode.ComBusy"/>, retryable, before anything is read (AD-3). Then every
+/// still outstanding, or another server process's pending-write record is under 15 minutes old
+/// (<see cref="PendingWrites"/>, AD-18), the pipeline is <see cref="ErrorCode.ComBusy"/>, retryable, before anything is read
+/// (AD-3). Then every
 /// notebook whose write grant step 1 checked is walked to again (<see cref="WriteAccess.ReResolveAsync"/>): one that changed
 /// is <see cref="ErrorCode.WriteNotGranted"/>, retryable, before step 3 (AD-7; story 3.12), unless the operation re-resolves
 /// its own (<see cref="WriteOperation{TResult}.ReResolvesNotebooks"/>).</item>
@@ -63,6 +65,7 @@ public sealed class WritePipeline
     private readonly TimeSpan? deadlineOverride;
     private readonly WriteGrantDialog? dialog;
     private readonly ExportRootGuard? guard;
+    private readonly PendingWrites? pendingWrites;
 
     /// <param name="writeLock">The write lock (AD-18).</param>
     /// <param name="gateway">The gateway the operations call, asked after a step-7 failure whether an abandoned write is still running.</param>
@@ -72,7 +75,8 @@ public sealed class WritePipeline
     /// <param name="deadline">The pipeline deadline for every class, a test's override; when null, each class's own (<see cref="DeadlineFor"/>).</param>
     /// <param name="dialog">The write-grant dialog step 1 raises (AD-6), or null for none.</param>
     /// <param name="guard">The export-root guard (entry 15 Q1): step 1 refuses every write with <c>SettingsInvalid</c> while it reports a problem; null for none.</param>
-    public WritePipeline(WriteLock writeLock, IOneNoteGateway gateway, PageTextCache? cache, Func<SettingsSnapshot> settings, TimeProvider? clock = null, TimeSpan? deadline = null, WriteGrantDialog? dialog = null, ExportRootGuard? guard = null)
+    /// <param name="pendingWrites">The pending-write records step 2 checks for other processes' writes (AD-18), or null for none.</param>
+    public WritePipeline(WriteLock writeLock, IOneNoteGateway gateway, PageTextCache? cache, Func<SettingsSnapshot> settings, TimeProvider? clock = null, TimeSpan? deadline = null, WriteGrantDialog? dialog = null, ExportRootGuard? guard = null, PendingWrites? pendingWrites = null)
     {
         ArgumentNullException.ThrowIfNull(writeLock);
         ArgumentNullException.ThrowIfNull(gateway);
@@ -85,6 +89,7 @@ public sealed class WritePipeline
         deadlineOverride = deadline;
         this.dialog = dialog;
         this.guard = guard;
+        this.pendingWrites = pendingWrites;
     }
 
     /// <summary>The deadline for a class that doesn't publish: the constructor's, else <see cref="DefaultDeadline"/>.</summary>
@@ -195,11 +200,9 @@ public sealed class WritePipeline
                 ex => DeadlineExpired(deadline, written: false, ex),
                 token).ConfigureAwait(false);
 
-            // AD-3: while an abandoned write is still outstanding in this process, a new write is ComBusy, before it
-            // reads anything (story 2.9; the 2.7 forward note).
-            LockAndDeadline.ThrowIfAbandonedWriteOutstanding(
-                gateway,
-                "An earlier write that OneNote may still be making hasn't finished, so nothing was read or written.");
+            // AD-3: while an abandoned write is still outstanding in this process, or recorded by another one (backlog 31), a
+            // new write is ComBusy, before it reads anything (story 2.9; the 2.7 forward note).
+            LockAndDeadline.ThrowIfAbandonedWriteOutstanding(gateway, "nothing was read or written", pendingWrites);
 
             // AD-7: every notebook step 1 granted is re-resolved under the lock, so a section moved to another notebook
             // since can't take that grant (story 3.12; epic 2's create-page race). The moves and the permanent delete do

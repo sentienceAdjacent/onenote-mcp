@@ -276,7 +276,7 @@ public sealed class PublishIntegrationTests(ITestOutputHelper output) : IDisposa
             ["journal"] = new Dictionary<string, object> { ["path"] = Path.Combine(tempDir, "journal") },
         }));
         var store = new SettingsStore(settingsPath, Path.Combine(tempDir, "journal"));
-        var com = new ComGateway(new ProcessProbe(), store);
+        var com = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(com, Ct);
@@ -295,7 +295,7 @@ public sealed class PublishIntegrationTests(ITestOutputHelper output) : IDisposa
             run.Gateway,
             new ReadAccess(run.Gateway, run.Store.Read, null, TimeProvider.System),
             run.Store.Read,
-            new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read)));
+            new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Of(run.Gateway.Inner))));
 
     /// <summary>
     /// The probes' hitl pause (<see cref="ProbeSession.PauseAsync"/>'s file and protocol): writes the instruction to the

@@ -360,7 +360,7 @@ public sealed class MoveHierarchyObjectIntegrationTests(ITestOutputHelper output
         var journal = Path.Combine(tempDir, "journal");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, journal);
-        var com = new ComGateway(new ProcessProbe(), store);
+        var com = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(com, Ct);
@@ -387,7 +387,7 @@ public sealed class MoveHierarchyObjectIntegrationTests(ITestOutputHelper output
             new HierarchySnapshot(run.Gateway, new JournalStore(run.Store.Read)));
         return new MoveHierarchyObjectTool(
             new ToolRunner(NullLogger<ToolRunner>.Instance),
-            new MoveHierarchyObjectUseCase(services, new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read)));
+            new MoveHierarchyObjectUseCase(services, new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Of(run.Com))));
     }
 
     /// <summary>A section under <paramref name="parentId"/> through the guarded raw write (test or adopted throwaway notebook only), recorded as this run's.</summary>

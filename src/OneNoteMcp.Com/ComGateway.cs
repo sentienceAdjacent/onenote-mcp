@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using OneNoteMcp.Com.Interop;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Xml;
 using CoreNewPageStyle = OneNoteMcp.Core.NewPageStyle;
 using CorePageInfo = OneNoteMcp.Core.PageInfo;
@@ -29,6 +30,8 @@ namespace OneNoteMcp.Com;
 /// until it returns. Meanwhile every call but a read (writes, <c>NavigateTo</c>) returns <see cref="ErrorCode.ComBusy"/>
 /// without touching COM, and <see cref="WaitForAbandonedWritesAsync"/> stays pending. A write abandoned while still
 /// queued never ran and isn't tracked.</item>
+/// <item>A write's pending-write record (<see cref="PendingWrites"/>, AD-18) is on disk from just before its COM call until
+/// that call returns, so other server processes see one that was abandoned. A write that can't be recorded isn't sent.</item>
 /// <item>A disconnect drops the reference, re-runs every activation rule and retries a read once; never a write or
 /// <c>NavigateTo</c>.</item>
 /// <item>Busy is retried with backoff until just before the deadline, then returns <see cref="ErrorCode.ComBusy"/>, so
@@ -59,6 +62,7 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     private readonly IProcessProbe probe;
     private readonly Func<GatewaySettings> readSettings;
     private readonly Func<object> createApplication;
+    private readonly PendingWrites? pendingWrites;
     private readonly Lock gate = new();
     private readonly SemaphoreSlim activationLock = new(1, 1);
     private readonly Timer idleTimer;
@@ -75,8 +79,9 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     private int pickerHolds;
     private TaskCompletionSource? writesSettled;
 
-    public ComGateway(IProcessProbe probe, SettingsStore settings)
-        : this(probe, () => GatewaySettings.From(settings.Read()), CreateApplication)
+    /// <param name="pendingWrites">Where each write is recorded while it runs in OneNote (AD-18), or null for no records.</param>
+    public ComGateway(IProcessProbe probe, SettingsStore settings, PendingWrites? pendingWrites = null)
+        : this(probe, () => GatewaySettings.From(settings.Read()), CreateApplication, pendingWrites)
     {
         ArgumentNullException.ThrowIfNull(settings);
     }
@@ -88,7 +93,7 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     }
 
     /// <summary>Test seam: <paramref name="readSettings"/> is read at every activation, like <see cref="SettingsStore"/>.</summary>
-    internal ComGateway(IProcessProbe probe, Func<GatewaySettings> readSettings, Func<object> createApplication)
+    internal ComGateway(IProcessProbe probe, Func<GatewaySettings> readSettings, Func<object> createApplication, PendingWrites? pendingWrites = null)
     {
         ArgumentNullException.ThrowIfNull(probe);
         ArgumentNullException.ThrowIfNull(readSettings);
@@ -96,6 +101,7 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
         this.probe = probe;
         this.readSettings = readSettings;
         this.createApplication = createApplication;
+        this.pendingWrites = pendingWrites;
         idleTimer = new Timer(_ => OnIdle(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -287,9 +293,16 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
                 () =>
                 {
                     var app = worker.Application ?? throw new ReconnectRequiredException(null);
+
+                    // On the STA, around the COM call: a write abandoned while queued never has a record, a hung one keeps
+                    // its own, and a late return clears it before the abandoned-write tracking settles (AD-18).
+                    var record = kind == CallKind.Write ? pendingWrites?.Begin() : null;
                     try
                     {
-                        return call(app);
+                        using (record)
+                        {
+                            return call(app);
+                        }
                     }
                     catch (Exception ex) when (IsReconnectTrigger(ex))
                     {

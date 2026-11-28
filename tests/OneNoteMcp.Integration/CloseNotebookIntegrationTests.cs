@@ -114,14 +114,14 @@ public sealed class CloseNotebookIntegrationTests(ITestOutputHelper output) : ID
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, Path.Combine(tempDir, "journal"));
-        return (new ComGateway(new ProcessProbe(), store), store);
+        return (LivePendingWrites.Gateway(new ProcessProbe(), store), store);
     }
 
     /// <summary>The use case over <see cref="GuardedGateway"/> and a pipeline with a write lock of its own, the real 10 s settle.</summary>
     private static CloseNotebookUseCase UseCase(ComGateway com) => UseCase(new GuardedGateway(com));
 
     private static CloseNotebookUseCase UseCase(GuardedGateway gateway) =>
-        new(gateway, new AppStatePipeline(gateway, writeLock: new WriteLock(@"Local\OneNoteMcp.Test." + Guid.NewGuid().ToString("N"))));
+        new(gateway, new AppStatePipeline(gateway, writeLock: new WriteLock(@"Local\OneNoteMcp.Test." + Guid.NewGuid().ToString("N")), pendingWrites: LivePendingWrites.Of(gateway.Com)));
 
     private static async Task<string?> GrantStatusAsync(ComGateway com, SettingsStore store, string key)
     {
@@ -136,6 +136,9 @@ public sealed class CloseNotebookIntegrationTests(ITestOutputHelper output) : ID
     /// </summary>
     private sealed class GuardedGateway(ComGateway inner) : IOneNoteGateway
     {
+        /// <summary>The gateway below, for its pending-write records.</summary>
+        public ComGateway Com => inner;
+
         private int sent;
 
         /// <summary>How many <c>SyncHierarchy</c> and <c>CloseNotebook</c> calls passed the guard.</summary>

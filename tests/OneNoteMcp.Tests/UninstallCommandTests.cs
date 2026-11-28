@@ -2,6 +2,7 @@ using System.Text.Json;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Server.Cli;
 using OneNoteMcp.Server.Logging;
 using Xunit;
@@ -38,6 +39,9 @@ public sealed class UninstallCommandTests : IDisposable
     /// <summary>The opened-copies folder (3.8 Q3), beside the journal, as the server's default puts it.</summary>
     private string OpenedFolder => Path.Combine(LocalFolder, "opened");
 
+    /// <summary>The pending-write records' folder (backlog 31), beside the journal, as the server's default puts it.</summary>
+    private string PendingFolder => Path.Combine(LocalFolder, "pending-writes");
+
     /// <summary>What the purge is told is open in OneNote: null for "couldn't tell".</summary>
     private IReadOnlyList<string>? openNotebooks = [];
 
@@ -61,7 +65,7 @@ public sealed class UninstallCommandTests : IDisposable
             new StringReader(input),
             output,
             interactive,
-            new UninstallPaths(SettingsPath, LogFolder, JournalFolder, systemFolders ?? [], OpenedFolder),
+            new UninstallPaths(SettingsPath, LogFolder, JournalFolder, systemFolders ?? [], OpenedFolder, PendingFolder),
             () => running ?? [],
             settingsLock ?? RecordingLock,
             () => openNotebooks);
@@ -602,6 +606,49 @@ public sealed class UninstallCommandTests : IDisposable
 
         Assert.False(File.Exists(leftover));
         Assert.True(File.Exists(foreign), "only the writer's .{name}.tmp form is ours");
+    }
+
+    // --- Backlog 31: pending-write records ----------------------------------------------------------------------------
+
+    private const string PendingName = "20261128T115900000-4242-0123456789abcdef0123456789abcdef.pending";
+
+    [Fact]
+    public void Purge_RemovesPendingWriteRecords_AndTheirEmptyFolder()
+    {
+        SeedEverything();
+        var record = Touch(PendingFolder, PendingName);
+
+        Assert.Equal(0, Command().Run(["--purge", "--yes"]));
+
+        Assert.False(File.Exists(record));
+        Assert.False(Directory.Exists(PendingFolder));
+        Assert.False(Directory.Exists(LocalFolder));
+        Assert.Contains($"Removed {record}", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Purge_KeepsForeignFilesBesidePendingWriteRecords_WithTheFolder()
+    {
+        var record = Touch(PendingFolder, PendingName);
+        var foreign = Touch(PendingFolder, "x" + PendingName);
+        var nested = Touch(Path.Combine(PendingFolder, "sub"), PendingName);
+
+        Command().Run(["--purge", "--yes"]);
+
+        Assert.False(File.Exists(record));
+        Assert.True(File.Exists(foreign));
+        Assert.True(File.Exists(nested));
+    }
+
+    [Fact]
+    public void Resolve_PendingWritesFollowTheTestOverrides()
+    {
+        var pendingDir = temp.Combine("p");
+        string? SettingsOnly(string name) => name == SettingsStore.PathOverrideVariable ? SettingsPath : null;
+        string? Both(string name) => name == PendingWrites.DirectoryOverrideVariable ? pendingDir : SettingsOnly(name);
+
+        Assert.Equal(Path.Combine(SettingsFolder, "pending-writes"), UninstallPaths.Resolve(SettingsOnly).PendingWritesPath);
+        Assert.Equal(pendingDir, UninstallPaths.Resolve(Both).PendingWritesPath);
     }
 
     // --- Story 5.6: PermanentDelete backups -----------------------------------------------------------------------------
