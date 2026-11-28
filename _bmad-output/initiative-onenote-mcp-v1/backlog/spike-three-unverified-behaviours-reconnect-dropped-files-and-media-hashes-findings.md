@@ -68,16 +68,24 @@ Steps and observations, all on the same dev server in the session:
 | 21:18:48 | Phill ended `ONENOTE.EXE` (a normal window, not `-Embedding`) in Task Manager |
 | 21:18:48.828 | The next read answered `OneNoteNotRunning` |
 | until 21:36:32 | Every read answered `OneNoteNotRunning` |
-| 21:37:15 to 21:57 | Every read answered `OneNoteNotRunning` |
+| 21:37:15 to 21:57 | Every read answered `OneNoteNotRunning`, the last one included |
+| 21:57 to about 22:31:33 | No reads were sent |
 | 22:30:24 | OneNote returned as a normal windowed process (parent explorer, not `-Embedding`); Phill says it opened normally |
-| about 22:31 | The next read worked, on the same server process |
+| about 22:31:33 | The next read worked, on the same server process |
 
-A process sampler (300 ms) logged no `ONENOTE.EXE` and no WerFault from 21:18:48 to 21:39 (this first sampler logged changes only) and again from 21:57:56.
+Three process samplers ran; the first sampled every 300 ms:
+
+| Sampler | Window (UTC) | What it gives |
+|---|---|---|
+| First (changes only) | 21:14:17 to about 21:39 | A positive log: no `ONENOTE.EXE` and no WerFault from 21:18:48 |
+| Second | 21:37, due to stop about 22:02 | Weak evidence: it wrote nothing, because it logs only changes from an empty start and there was never a process in its window. Not a positive log of "none" |
+| Third | 21:57:56 on | A positive log: "(none)" until 22:30:24 |
 
 Limits:
 - Ended by Task Manager, not a crash. One sample. No call was in flight at the moment of the end. The calls were read-only.
-- Between about 21:39 and 21:57:56 there was no sampler, only the reads. Inferred from AD-3's no-window rule: a windowless OneNote also answers `OneNoteNotRunning`, so in that stretch the reads alone don't rule out a hidden instance.
-- The sitting record gives the second read loop's end as 21:57, to the minute, so there may be up to about a minute before 21:57:56 that neither covers. It doesn't say when the second sampler ended, or whether any read was sent between 21:57 and about 22:31.
+- Between about 21:39 and 21:57:56 there is no positive sampler log, only the second sampler's silence and the reads. Inferred from AD-3's no-window rule: a windowless OneNote also answers `OneNoteNotRunning`, so in that stretch the reads alone don't rule out a hidden instance.
+- The second read loop's end is given as 21:57, to the minute, so for up to about a minute before 21:57:56 only the second sampler's silence covers.
+- From 21:57 to about 22:31:33 no read was sent, so that stretch tests no reconnect.
 - A process shorter-lived than the 300 ms sample could be missed.
 - `allowSilentActivation` was not inspected, so the result isn't tied to a known value of it.
 
@@ -104,7 +112,7 @@ Not measured. A crash with a WER window was not produced (it can't be, safely), 
 
 - A real crash, with or without a WER window; a call in flight when OneNote ends; a write when OneNote ends.
 - A file loose on the page with no Outline; file types other than .txt and .wav; a page-level `one:MediaFile`'s hash (it has none).
-- Whether main's ElementHash gives the same results as the 0.10.0-rc.1 build that ran.
+- Whether main's ElementHash gives the same results as the 0.10.0-rc.1 build that ran (built before 2026-11-27). A git log of `src/OneNoteMcp.Xml` and `src/OneNoteMcp.Com` since 2026-11-24 shows only refactor and merge commits by title; the diffs were not read.
 
 ## Proposed spine and memlog wording (not applied)
 
@@ -112,7 +120,7 @@ Nothing in the spine or the memlog has been edited. Everything in this section i
 
 **New Deferred row (D82):**
 
-> | A reconnect after OneNote ends, and a hidden `-Embedding` OneNote (AD-3) | Partly settled (backlog 24 sitting, 2026-11-28, one sample): after `ONENOTE.EXE` was ended in Task Manager, every later read answered `OneNoteNotRunning`, the process sampler saw no `ONENOTE.EXE` in the stretches it covered, and reads worked again on the same server process once the user reopened OneNote. Still open: a real crash, a call in flight, a write. `allowSilentActivation` was not inspected, and the sampler had a gap of about 19 minutes |
+> | A reconnect after OneNote ends, and a hidden `-Embedding` OneNote (AD-3) | Partly settled (backlog 24 sitting, 2026-11-28, one sample): after `ONENOTE.EXE` was ended in Task Manager, every later read answered `OneNoteNotRunning`, the process samplers logged no `ONENOTE.EXE` in the stretches they covered positively, and reads worked again on the same server process once the user reopened OneNote. Still open: a real crash, a call in flight, a write. `allowSilentActivation` was not inspected, and no sampler gave a positive log for about 19 minutes (about 21:39 to 21:57:56 UTC) |
 
 **D183 row, replacing the text:**
 
