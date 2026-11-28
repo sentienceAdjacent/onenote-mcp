@@ -149,5 +149,7 @@ Status: built
 - `scripts/clean-install-check.ps1` knows both pending-writes folders. Rehearsed on temporary stand-in folders with the files removed by hand (the exe wasn't run): PASS in both places, FAIL with the old script.
 - `PendingWrites` is disposable and retries a failed delete on a timer. The new test fails with the timer off.
 - `PendingWritesEndToEndTests`: two real `ComGateway`s over fake COM, both pipelines. It fails with the gateway's record off.
-- Integration tests share one `LivePendingWrites` on the live servers' folder; compiled only, not run. `close_notebook` and `open_notebook` tests keep their own test mutex, so a live session's write in progress can refuse them.
+- Integration tests record in the live servers' folder, each gateway with its own `PendingWrites` that its pipelines share (second review: one shared instance hid a write whose gateway was gone); compiled only, not run. `close_notebook` and `open_notebook` tests keep their own test mutex, so a live session's write in progress can refuse them.
 - Verification: build 0 warnings, 0 errors; unit tests Failed:     0, Passed:  4367, Skipped:     3, Total:  4370.
+- Left as is, accepted by review, not by Phill: test and probe writes that don't take the real mutex still record, so a live session can be refused during them. That is protective.
+- The end-to-end test's lock deadline runs on a clock moved by hand, so no real-time race decides it.

@@ -227,7 +227,7 @@ public sealed class LifecycleScenarioTests : IDisposable
         Directory.CreateDirectory(settingsDir);
         var path = Path.Combine(settingsDir, "settings.json");
         File.WriteAllText(path, settingsJson);
-        return new ComGateway(new ProcessProbe(), new SettingsStore(path), LivePendingWrites.Shared);
+        return LivePendingWrites.Gateway(new ProcessProbe(), new SettingsStore(path));
     }
 
     private static void RequireRunningOneNote()

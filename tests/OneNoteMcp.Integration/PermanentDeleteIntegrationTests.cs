@@ -333,7 +333,7 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
 
         public WriteAccess WriteAccess => new(Gateway, Store.Read);
 
-        public WritePipeline Pipeline() => new(new WriteLock(), Gateway, PageTextCache.WithDefaults(), Store.Read, pendingWrites: LivePendingWrites.Shared);
+        public WritePipeline Pipeline() => new(new WriteLock(), Gateway, PageTextCache.WithDefaults(), Store.Read, pendingWrites: LivePendingWrites.Of(Gateway.Inner));
 
         public ValueTask DisposeAsync()
         {
@@ -351,7 +351,7 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, JsonSerializer.Serialize(new Dictionary<string, object> { ["schemaVersion"] = 1, ["journal"] = new Dictionary<string, object> { ["path"] = Journal } }));
         var store = new SettingsStore(settingsPath, Journal);
-        var com = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
+        var com = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebookId = cloud

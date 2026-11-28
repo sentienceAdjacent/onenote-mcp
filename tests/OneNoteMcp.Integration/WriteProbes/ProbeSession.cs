@@ -77,7 +77,7 @@ internal sealed class ProbeSession : IDisposable
         File.WriteAllText(settings, $$"""{ "schemaVersion": 1, "allowSilentActivation": false, "timeouts": { {{call}}"idleReleaseSeconds": 86400 } }""");
         Probe = new PinnedOneNoteProbe();
         Assert.True(Probe.HasOneNote, "OneNote desktop must already be running.");
-        Gateway = new ComGateway(Probe, new SettingsStore(settings), LivePendingWrites.Shared);
+        Gateway = LivePendingWrites.Gateway(Probe, new SettingsStore(settings));
         Recorder = new ProbeRecorder(scenario, Echo);
 
         var filter = Environment.GetEnvironmentVariable("ONENOTE_MCP_PROBE_STEPS");
@@ -821,7 +821,7 @@ internal sealed class ProbeSession : IDisposable
     {
         var settings = Path.Combine(settingsDir, string.Create(CultureInfo.InvariantCulture, $"settings-side-{sideGateways.Count}.json"));
         File.WriteAllText(settings, string.Create(CultureInfo.InvariantCulture, $$"""{ "schemaVersion": 1, "allowSilentActivation": false, "timeouts": { "callSeconds": {{callSeconds}}, "idleReleaseSeconds": 86400 } }"""));
-        var gateway = new ComGateway(new PinnedOneNoteProbe(), new SettingsStore(settings), LivePendingWrites.Shared);
+        var gateway = LivePendingWrites.Gateway(new PinnedOneNoteProbe(), new SettingsStore(settings));
         sideGateways.Add(gateway);
         sideLimits[gateway] = callSeconds;
         return gateway;

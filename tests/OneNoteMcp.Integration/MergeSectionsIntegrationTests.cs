@@ -274,7 +274,7 @@ public sealed class MergeSectionsIntegrationTests(ITestOutputHelper output) : ID
         var journal = Path.Combine(tempDir, "journal");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, journal);
-        var com = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
+        var com = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(com, Ct);
@@ -301,7 +301,7 @@ public sealed class MergeSectionsIntegrationTests(ITestOutputHelper output) : ID
             new HierarchySnapshot(run.Gateway, new JournalStore(run.Store.Read)));
         return new MergeSectionsTool(
             new ToolRunner(NullLogger<ToolRunner>.Instance),
-            new MergeSectionsUseCase(services, new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Shared)));
+            new MergeSectionsUseCase(services, new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Of(run.Com))));
     }
 
     /// <summary>A section under <paramref name="parentId"/> through the guarded raw write (test or adopted throwaway notebook only), recorded as this run's.</summary>

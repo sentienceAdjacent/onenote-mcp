@@ -33,8 +33,9 @@ public sealed class PendingWritesEndToEndTests : IDisposable
     {
         using var gate = new ManualResetEventSlim(false);
         var writeLock = AppStatePipelineTests.TestLock();
-        using var a = new Process(this, writeLock, TimeSpan.FromSeconds(6), gate);
-        using var b = new Process(this, writeLock, TimeSpan.FromSeconds(30));
+        var pipelineClock = new ManualClock();
+        using var a = new Process(this, writeLock, pipelineClock, gate);
+        using var b = new Process(this, writeLock);
         try
         {
             // A's call hangs in COM past its timeout: outcomeUnknown, its record stays, its pipeline keeps the lock.
@@ -50,6 +51,7 @@ public sealed class PendingWritesEndToEndTests : IDisposable
             await AssertRefusedAsync(b.WriteAsync, LockWaitMessage);
 
             // A's deadline runs out: its lock goes, its call is still in COM.
+            pipelineClock.Advance(WritePipeline.DefaultDeadline);
             Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock, TimeSpan.FromSeconds(20)));
             Assert.Equal(1, a.Gateway.OutstandingWrites);
             await AssertRefusedAsync(b.WriteAsync, RecordMessage);
@@ -80,11 +82,13 @@ public sealed class PendingWritesEndToEndTests : IDisposable
     {
         using var gate = new ManualResetEventSlim(false);
         var writeLock = AppStatePipelineTests.TestLock();
-        using var a = new Process(this, writeLock, TimeSpan.FromSeconds(1), gate);
-        using var b = new Process(this, writeLock, TimeSpan.FromSeconds(30));
+        var pipelineClock = new ManualClock();
+        using var a = new Process(this, writeLock, pipelineClock, gate);
+        using var b = new Process(this, writeLock);
         try
         {
             await Assert.ThrowsAsync<OneNoteException>(a.WriteAsync);
+            pipelineClock.Advance(WritePipeline.DefaultDeadline);
             Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock, TimeSpan.FromSeconds(20)));
             await AssertRefusedAsync(b.WriteAsync, RecordMessage);
 
@@ -107,20 +111,21 @@ public sealed class PendingWritesEndToEndTests : IDisposable
         Assert.StartsWith(message, busy.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>One "server process". With a gate, its COM calls hang until it is set, and time out after 300 ms.</summary>
+    /// <summary>One "server process". With a gate, its COM calls hang until it is set, and time out. A pipeline
+    /// clock moves only by hand, so the test decides when the deadline that frees the lock runs out, not the machine's speed.</summary>
     private sealed class Process : IDisposable
     {
         private readonly PendingWrites records;
         private readonly WritePipeline writes;
         private readonly AppStatePipeline appStates;
 
-        public Process(PendingWritesEndToEndTests test, WriteLock writeLock, TimeSpan deadline, ManualResetEventSlim? gate = null)
+        public Process(PendingWritesEndToEndTests test, WriteLock writeLock, TimeProvider? pipelineClock = null, ManualResetEventSlim? gate = null)
         {
             var settingsPath = test.temp.Combine("settings.json");
             File.WriteAllText(settingsPath, """{ "schemaVersion": 1, "timeouts": { "callSeconds": 1 } }""");
             var store = new SettingsStore(settingsPath, test.temp.Combine("journal"));
-            var call = TimeSpan.FromMilliseconds(gate is null ? 10_000 : 300);
-            var settings = new GatewaySettings(new Timeouts(call, call, TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1)), AllowSilentActivation: false);
+            var call = TimeSpan.FromMilliseconds(gate is null ? 30_000 : 1500);
+            var settings = new GatewaySettings(new Timeouts(call, call, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1)), AllowSilentActivation: false);
             App.OnCall = _ =>
             {
                 gate?.Wait();
@@ -128,8 +133,8 @@ public sealed class PendingWritesEndToEndTests : IDisposable
             };
             records = new PendingWrites(test.Folder, test.clock);
             Gateway = new ComGateway(new ComGatewayLifecycleTests.TestProbe(), () => settings, App.Factory, records);
-            writes = new WritePipeline(writeLock, Gateway, null, store.Read, deadline: deadline, pendingWrites: records);
-            appStates = new AppStatePipeline(Gateway, deadline: deadline, writeLock: writeLock, lockWait: () => TimeSpan.FromMilliseconds(200), pendingWrites: records);
+            writes = new WritePipeline(writeLock, Gateway, null, store.Read, pipelineClock, pendingWrites: records);
+            appStates = new AppStatePipeline(Gateway, pipelineClock, writeLock: writeLock, lockWait: () => TimeSpan.FromMilliseconds(200), pendingWrites: records);
         }
 
         public FakeApplication App { get; } = new();
@@ -182,6 +187,71 @@ public sealed class PendingWritesEndToEndTests : IDisposable
         {
             await gateway.CloseNotebookAsync("{n}", ct);
             return true;
+        }
+    }
+
+    /// <summary>A clock whose time and timers move only with <see cref="Advance"/>.</summary>
+    private sealed class ManualClock : TimeProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<ManualTimer> timers = [];
+        private long now;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Read(ref now);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, () => callback(state));
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            List<ManualTimer> due;
+            lock (gate)
+            {
+                now += by.Ticks;
+                due = [.. timers.Where(t => t.Due <= now)];
+                timers.RemoveAll(due.Contains);
+            }
+
+            foreach (var timer in due)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(ManualClock clock, Action fire) : ITimer
+        {
+            public long Due { get; private set; }
+
+            public void Fire() => fire();
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (clock.gate)
+                {
+                    clock.timers.Remove(this);
+                    if (dueTime != Timeout.InfiniteTimeSpan)
+                    {
+                        Due = clock.now + dueTime.Ticks;
+                        clock.timers.Add(this);
+                    }
+                }
+
+                return true;
+            }
+
+            public void Dispose() => Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

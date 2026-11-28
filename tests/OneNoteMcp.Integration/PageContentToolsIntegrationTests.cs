@@ -126,7 +126,7 @@ public sealed class PageContentToolsIntegrationTests : IDisposable
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "settings.json");
         File.WriteAllText(path, """{ "schemaVersion": 1 }""");
-        return new ComGateway(new ProcessProbe(), new SettingsStore(path), LivePendingWrites.Shared);
+        return LivePendingWrites.Gateway(new ProcessProbe(), new SettingsStore(path));
     }
 
     private static JsonElement Ok(CallToolResult result, string call)

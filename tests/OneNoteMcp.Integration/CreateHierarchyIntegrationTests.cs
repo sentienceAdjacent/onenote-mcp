@@ -229,7 +229,7 @@ public sealed class CreateHierarchyIntegrationTests(ITestOutputHelper output) : 
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = Store(settingsPath);
-        var gateway = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
+        var gateway = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(gateway, Ct);
@@ -259,7 +259,7 @@ public sealed class CreateHierarchyIntegrationTests(ITestOutputHelper output) : 
         return new CreateHierarchyUseCase(
             run.Gateway,
             new WriteAccess(run.Gateway, store.Read),
-            new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Shared),
+            new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Of(run.Gateway)),
             store.Read,
             new SettingsWriter(store, TimeProvider.System),
             TimeProvider.System);

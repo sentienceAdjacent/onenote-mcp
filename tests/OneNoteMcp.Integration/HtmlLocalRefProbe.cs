@@ -68,7 +68,7 @@ public sealed class HtmlLocalRefProbe(ITestOutputHelper output) : IDisposable
 
         var settingsPath = Path.Combine(tempDir, "settings.json");
         await File.WriteAllTextAsync(settingsPath, """{ "schemaVersion": 1 }""", Ct);
-        using var gateway = new ComGateway(new ProcessProbe(), new SettingsStore(settingsPath, Path.Combine(tempDir, "journal")), LivePendingWrites.Shared);
+        using var gateway = LivePendingWrites.Gateway(new ProcessProbe(), new SettingsStore(settingsPath, Path.Combine(tempDir, "journal")));
         var notebook = await TestNotebook.EnsureAsync(gateway, Ct);
         var sectionId = await EnsureProbesAsync(gateway, notebook.NotebookId);
 

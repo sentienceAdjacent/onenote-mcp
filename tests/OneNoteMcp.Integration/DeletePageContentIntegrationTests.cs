@@ -104,7 +104,7 @@ public sealed class DeletePageContentIntegrationTests(ITestOutputHelper output) 
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, JournalFolder);
-        var gateway = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
+        var gateway = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(gateway, Ct);
@@ -120,7 +120,7 @@ public sealed class DeletePageContentIntegrationTests(ITestOutputHelper output) 
                 new WriteAccess(gateway, store.Read),
                 new ReadAccess(gateway, store.Read, writer: null, TimeProvider.System),
                 new PageSnapshot(gateway, new JournalStore(store.Read)));
-            return (gateway, new DeletePageContentUseCase(services, new WritePipeline(new WriteLock(), gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Shared)));
+            return (gateway, new DeletePageContentUseCase(services, new WritePipeline(new WriteLock(), gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Of(gateway))));
         }
         catch
         {

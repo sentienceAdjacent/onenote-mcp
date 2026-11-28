@@ -131,7 +131,7 @@ internal sealed record RestoreRig(ComGateway Gateway, UpdatePageContentUseCase U
         var journal = Path.Combine(tempDir, "journal");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, journal);
-        var gateway = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
+        var gateway = LivePendingWrites.Gateway(new ProcessProbe(), store);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(gateway, ct);
@@ -143,7 +143,7 @@ internal sealed record RestoreRig(ComGateway Gateway, UpdatePageContentUseCase U
                 GrantKeys.NotebookKey(self.Path), TestNotebook.NotebookName, notebook.NotebookId, Write: true, PermanentDelete: false, DateTimeOffset.UtcNow, GrantedVia.Cli));
 
             var access = new WriteAccess(gateway, store.Read);
-            var pipeline = new WritePipeline(new WriteLock(), gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Shared);
+            var pipeline = new WritePipeline(new WriteLock(), gateway, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Of(gateway));
             var services = new PageWriteServices(
                 gateway,
                 access,
