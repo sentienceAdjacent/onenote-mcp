@@ -2787,7 +2787,7 @@ public sealed class ComGatewayLifecycleTests
         public IntegrityReport CheckIntegrity() => new(0x2000, []);
     }
 
-    private sealed class TestProbe : IProcessProbe
+    internal sealed class TestProbe : IProcessProbe
     {
         private int integrityChecks;
         private int windowChecks;

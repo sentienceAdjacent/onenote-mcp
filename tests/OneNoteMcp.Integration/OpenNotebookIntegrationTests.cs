@@ -252,7 +252,7 @@ public sealed class OpenNotebookIntegrationTests(ITestOutputHelper output) : IDi
 
         File.WriteAllText(settingsPath, JsonSerializer.Serialize(settings));
         var store = new SettingsStore(settingsPath, Path.Combine(tempDir, "journal"));
-        return (new ComGateway(new ProcessProbe(), store), store, settingsPath);
+        return (new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared), store, settingsPath);
     }
 
     /// <summary>A new run probe folder, <c>…\probes\app-state\&lt;MMdd-HHmmss&gt;</c>, which the guards allow.</summary>
@@ -277,7 +277,7 @@ public sealed class OpenNotebookIntegrationTests(ITestOutputHelper output) : IDi
     }
 
     private static OpenNotebookUseCase UseCase(GuardedGateway gateway) =>
-        new(gateway, new AppStatePipeline(gateway, writeLock: new WriteLock(@"Local\OneNoteMcp.Test." + Guid.NewGuid().ToString("N"))));
+        new(gateway, new AppStatePipeline(gateway, writeLock: new WriteLock(@"Local\OneNoteMcp.Test." + Guid.NewGuid().ToString("N")), pendingWrites: LivePendingWrites.Shared));
 
     private static async Task<string?> GrantStatusAsync(ComGateway com, SettingsStore store, string key)
     {

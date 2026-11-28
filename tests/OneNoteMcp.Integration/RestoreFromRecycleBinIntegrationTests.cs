@@ -332,7 +332,7 @@ public sealed class RestoreFromRecycleBinIntegrationTests(ITestOutputHelper outp
         var journal = Path.Combine(tempDir, "journal");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, journal);
-        var com = new ComGateway(new ProcessProbe(), store);
+        var com = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(com, Ct);
@@ -359,7 +359,7 @@ public sealed class RestoreFromRecycleBinIntegrationTests(ITestOutputHelper outp
             new HierarchySnapshot(run.Gateway, new JournalStore(run.Store.Read)));
         return new RestoreFromRecycleBinTool(
             new ToolRunner(NullLogger<ToolRunner>.Instance),
-            new RestoreFromRecycleBinUseCase(services, new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read), run.Store.Read));
+            new RestoreFromRecycleBinUseCase(services, new WritePipeline(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Shared), run.Store.Read));
     }
 
     /// <summary><c>delete_hierarchy_object</c> over the real gateway, after the guard checks the target is this run's and in MCP Test.</summary>
@@ -376,7 +376,7 @@ public sealed class RestoreFromRecycleBinIntegrationTests(ITestOutputHelper outp
         var useCase = new SoftDeleteUseCase(
             services,
             new HierarchySnapshot(run.Com, new JournalStore(run.Store.Read), TimeProvider.System),
-            new WritePipeline(new WriteLock(), run.Com, PageTextCache.WithDefaults(), run.Store.Read));
+            new WritePipeline(new WriteLock(), run.Com, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Shared));
         var root = Ok(await new DeleteHierarchyObjectTool(new ToolRunner(NullLogger<ToolRunner>.Instance), useCase).DeleteHierarchyObject(id, null, Ct));
         output.WriteLine($"soft-deleted {id}");
         return root;

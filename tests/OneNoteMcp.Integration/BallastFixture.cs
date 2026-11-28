@@ -345,6 +345,6 @@ public sealed class BallastFixture : IDisposable
         var path = Path.Combine(settingsDir, "settings.json");
         File.WriteAllText(path, """{ "schemaVersion": 1 }""");
         Assert.True(new ProcessProbe().IsOneNoteRunning(), "OneNote desktop must already be running.");
-        return new ComGateway(new ProcessProbe(), new SettingsStore(path));
+        return new ComGateway(new ProcessProbe(), new SettingsStore(path), LivePendingWrites.Shared);
     }
 }

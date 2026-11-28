@@ -397,6 +397,88 @@ public sealed class PendingWritesTests : IDisposable
         Assert.Equal(2, Files().Length);
     }
 
+    [Fact]
+    public async Task AnOwnRecordThatCantBeDeleted_IsRetriedOnATimer_WithoutAnotherWrite_AndStopsBlocking()
+    {
+        using var owner = New();
+        var record = owner.Begin();
+        var path = Assert.Single(Files());
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            record.Dispose();
+            Assert.NotNull(processB.BlockedFor());
+        }
+
+        // No further Begin, and the clock never moves: only the timed retry can free it.
+        Assert.True(await EventuallyAsync(() => processB.BlockedFor() is null));
+        Assert.False(File.Exists(path));
+        Assert.Single(problems); // the failure is reported once, not at each retry
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheTimedRetry_StopsOnceDisposed_OrOnceTheRecordHasAgedOut(bool dispose)
+    {
+        var owner = new PendingWrites(Folder, clock, problems.Add) { LeftoverRetryDelay = TimeSpan.FromMilliseconds(20) };
+        var record = owner.Begin();
+        var path = Assert.Single(Files());
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            record.Dispose();
+            if (dispose)
+            {
+                owner.Dispose(); // its last try is blocked too, and never throws
+                owner.Dispose();
+            }
+            else
+            {
+                clock.Advance(PendingWrites.AgeLimit);
+            }
+
+            await Task.Delay(300, Ct);
+        }
+
+        await Task.Delay(300, Ct);
+        Assert.True(File.Exists(path));
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void Dispose_TriesTheLeftOverOnceMore_AndKeepsARecordInFlight_WhoseLateReturnStillDeletesIt()
+    {
+        var owner = new PendingWrites(Folder, clock, problems.Add) { LeftoverRetryDelay = TimeSpan.FromHours(1) };
+        var inFlight = owner.Begin();
+        var kept = Assert.Single(Files());
+        var record = owner.Begin();
+        var leftOver = Assert.Single(Files(), f => f != kept);
+        using (new FileStream(leftOver, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            record.Dispose();
+        }
+
+        owner.Dispose();
+        Assert.Equal([kept], Files());
+
+        inFlight.Dispose();
+        Assert.Empty(Files());
+    }
+
+    private static async Task<bool> EventuallyAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (condition())
+            {
+                return true;
+            }
+
+            await Task.Delay(50, Ct);
+        }
+
+        return condition();
+    }
+
     // --- The pipelines ---------------------------------------------------------------------------------------------
 
     private WritePipeline Writes(FakeGateway gateway, WriteLock writeLock, PendingWrites? records, TimeSpan? deadline = null) =>

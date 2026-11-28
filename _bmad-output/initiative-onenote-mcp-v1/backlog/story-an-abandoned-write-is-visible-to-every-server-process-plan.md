@@ -142,3 +142,12 @@ Status: built
 - **Verification:** `dotnet build OneNoteMcp.slnx -warnaserror`: 0 warnings, 0 errors. `dotnet test tests/OneNoteMcp.Tests`: Failed 0, Passed 4360, Skipped 3, Total 4363.
 - **Residual risks:** whether OneNote finishes a call whose process ended is unknown. A clock set forward 15 minutes ends a block early. A same-user process, or the user's purge, can delete a record.
 - **Remaining:** the Fable final review of the spine amendment (main session); the two-session sitting with Phill.
+
+### 2026-11-28 — Follow-up (Phill, Inbox: five review fixes)
+
+- AD-18's two-clock rule, the version limit (AD-18, README), a Deferred row, and the memlog's date and review lines.
+- `scripts/clean-install-check.ps1` knows both pending-writes folders. Rehearsed on temporary stand-in folders with the files removed by hand (the exe wasn't run): PASS in both places, FAIL with the old script.
+- `PendingWrites` is disposable and retries a failed delete on a timer. The new test fails with the timer off.
+- `PendingWritesEndToEndTests`: two real `ComGateway`s over fake COM, both pipelines. It fails with the gateway's record off.
+- Integration tests share one `LivePendingWrites` on the live servers' folder; compiled only, not run. `close_notebook` and `open_notebook` tests keep their own test mutex, so a live session's write in progress can refuse them.
+- Verification: build 0 warnings, 0 errors; unit tests Failed:     0, Passed:  4367, Skipped:     3, Total:  4370.

@@ -76,7 +76,7 @@ public sealed class SyncHierarchyIntegrationTests(ITestOutputHelper output) : ID
         Directory.CreateDirectory(tempDir);
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
-        return new ComGateway(new ProcessProbe(), new SettingsStore(settingsPath, Path.Combine(tempDir, "journal")));
+        return new ComGateway(new ProcessProbe(), new SettingsStore(settingsPath, Path.Combine(tempDir, "journal")), LivePendingWrites.Shared);
     }
 
     private static SyncHierarchyUseCase UseCase(ComGateway gateway) => new(gateway, new AppStatePipeline(gateway));

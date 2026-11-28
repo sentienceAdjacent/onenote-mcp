@@ -37,6 +37,7 @@ param(
     # Rehearsal only: stand-ins for %APPDATA%, %LOCALAPPDATA% and the plugin's install folder, so the script can be
     # tried on a temp tree with ONENOTE_MCP_SETTINGS_PATH, ONENOTE_MCP_LOG_DIR and ONENOTE_MCP_JOURNAL_DIR pointing into
     # it. Without ONENOTE_MCP_JOURNAL_DIR, the journal follows the settings override into a 'journal' folder beside it.
+    # The pending-write records do the same without ONENOTE_MCP_PENDING_WRITES_DIR (a 'pending-writes' folder).
     [string]$AppDataRoot = [Environment]::GetFolderPath('ApplicationData'),
     [string]$LocalAppDataRoot = [Environment]::GetFolderPath('LocalApplicationData'),
     [string]$PluginRoot = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude\plugins\cache\sentienceadjacent\onenote')
@@ -57,7 +58,10 @@ $purgeTargets = @(
     @{ Folder = (Join-Path $ownRoots[1] 'logs'); Pattern = '^onenote-mcp-.*\.log$' },
     @{ Folder = (Join-Path $ownRoots[1] 'journal'); Pattern = '^(\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz|\.\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz\.tmp)$' },
     # With only ONENOTE_MCP_SETTINGS_PATH set (the rehearsal above), the journal sits beside the settings file.
-    @{ Folder = (Join-Path $ownRoots[0] 'journal'); Pattern = '^(\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz|\.\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz\.tmp)$' }
+    @{ Folder = (Join-Path $ownRoots[0] 'journal'); Pattern = '^(\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz|\.\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz\.tmp)$' },
+    # Pending-write records (AD-18, backlog 31), and the same folder beside an overridden settings file.
+    @{ Folder = (Join-Path $ownRoots[1] 'pending-writes'); Pattern = '^\d{8}T\d{9}-\d+-[0-9a-f]{32}\.pending$' },
+    @{ Folder = (Join-Path $ownRoots[0] 'pending-writes'); Pattern = '^\d{8}T\d{9}-\d+-[0-9a-f]{32}\.pending$' }
 )
 
 function Test-PurgeTarget([string]$path) {

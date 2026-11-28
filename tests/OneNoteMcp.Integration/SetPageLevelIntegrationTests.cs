@@ -239,7 +239,7 @@ public sealed class SetPageLevelIntegrationTests(ITestOutputHelper output) : IDi
         var journal = Path.Combine(tempDir, "journal");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, journal);
-        var com = new ComGateway(new ProcessProbe(), store);
+        var com = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
         try
         {
             var notebook = await TestNotebook.EnsureAsync(com, Ct);
@@ -262,7 +262,7 @@ public sealed class SetPageLevelIntegrationTests(ITestOutputHelper output) : IDi
         new ReadAccess(run.Gateway, run.Store.Read, new SettingsWriter(run.Store, TimeProvider.System), TimeProvider.System),
         new HierarchySnapshot(run.Gateway, new JournalStore(run.Store.Read)));
 
-    private static WritePipeline Pipeline(Run run) => new(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read);
+    private static WritePipeline Pipeline(Run run) => new(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), run.Store.Read, pendingWrites: LivePendingWrites.Shared);
 
     /// <summary><c>set_page_level</c> over <see cref="GuardedGateway"/>. No elicitation.</summary>
     private static SetPageLevelTool Tool(Run run) =>

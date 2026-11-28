@@ -404,7 +404,7 @@ public sealed class SoftDeleteIntegrationTests(ITestOutputHelper output) : IDisp
         var settingsPath = Path.Combine(tempDir, "settings.json");
         File.WriteAllText(settingsPath, """{ "schemaVersion": 1 }""");
         var store = new SettingsStore(settingsPath, JournalFolder);
-        var gateway = new ComGateway(new ProcessProbe(), store);
+        var gateway = new ComGateway(new ProcessProbe(), store, LivePendingWrites.Shared);
         try
         {
             string notebookId;
@@ -456,7 +456,7 @@ public sealed class SoftDeleteIntegrationTests(ITestOutputHelper output) : IDisp
         return new CreateHierarchyUseCase(run.Gateway, new WriteAccess(run.Gateway, store.Read), Pipeline(run), store.Read, new SettingsWriter(store, TimeProvider.System), TimeProvider.System);
     }
 
-    private WritePipeline Pipeline(Run run) => new(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), Store(run).Read);
+    private WritePipeline Pipeline(Run run) => new(new WriteLock(), run.Gateway, PageTextCache.WithDefaults(), Store(run).Read, pendingWrites: LivePendingWrites.Shared);
 
     private static ToolRunner Runner() => new(NullLogger<ToolRunner>.Instance);
 

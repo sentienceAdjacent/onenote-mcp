@@ -98,7 +98,7 @@ public sealed class HierarchyToolsIntegrationTests : IDisposable
         Directory.CreateDirectory(settingsDir);
         var path = Path.Combine(settingsDir, "settings.json");
         File.WriteAllText(path, """{ "schemaVersion": 1 }""");
-        return new ComGateway(new ProcessProbe(), new SettingsStore(path));
+        return new ComGateway(new ProcessProbe(), new SettingsStore(path), LivePendingWrites.Shared);
     }
 
     private static JsonElement Ok(CallToolResult result, string call)
