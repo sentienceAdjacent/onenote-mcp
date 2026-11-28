@@ -3,7 +3,7 @@ title: 'Do the grant dialogs work when Claude Code negotiates MCP 2026-07-28?'
 type: 'chore'
 ticket: '32'
 created: '2026-11-28'
-status: built
+status: done
 route: 'oneshot'
 route_source: 'auto'
 review: 'none'
