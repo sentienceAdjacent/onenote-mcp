@@ -3,7 +3,7 @@ title: 'Three unverified behaviours: a forced reconnect, dropped files and media
 type: 'chore'
 ticket: '24'
 created: '2026-11-28'
-status: built
+status: done
 route: 'oneshot'
 route_source: 'auto'
 review: 'none'

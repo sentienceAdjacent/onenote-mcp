@@ -3,7 +3,7 @@ title: 'The "OneNote is closing" check ignores crashed instances'
 type: 'chore'
 ticket: '29'
 created: '2026-11-28'
-status: built
+status: done
 route: 'oneshot'
 route_source: 'auto'
 review: 'none'

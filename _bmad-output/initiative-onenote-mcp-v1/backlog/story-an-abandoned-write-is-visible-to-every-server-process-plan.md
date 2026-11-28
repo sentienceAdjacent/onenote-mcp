@@ -3,7 +3,7 @@ title: 'An abandoned write is visible to every server process'
 type: 'feature'
 ticket: '31'
 created: '2026-11-28'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
