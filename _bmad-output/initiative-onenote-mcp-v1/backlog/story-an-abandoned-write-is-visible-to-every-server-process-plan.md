@@ -130,7 +130,7 @@ The spine (AD-3, AD-9, AD-18, AD-19) and its memlog were updated by the planning
 - `dotnet test tests/OneNoteMcp.Tests` -- expected: all pass
 
 **Manual checks (if no CLI):**
-- Remaining, with Phill, not part of this build: a second session is refused with `ComBusy` while the first one's write is stuck, and whether OneNote finishes a call whose process ended.
+- Live check with Phill: passed, 2026-11-28, build 8fd557b (times UTC). A normal export's record appeared for the call and went when it returned (23:08:39 to 23:08:57). A second export started at 23:11:48.670, and session 1's server process was ended by force at 23:11:53; at 23:12:14 session 2's `create_page` answered `ComBusy` with the record's message ("...in about 15 minutes"). Its log shows `waitMs=0`, `abandoned=false`: the mutex wasn't reported abandoned, unlike the sitting method predicted above (inferred: nothing kept it open), so the record alone refused the call. The export still landed at 23:12:07.9, about 14 s after its process ended, the same size as the two complete exports (one sample, `Publish` only). The record stayed, and at 23:28:43 the same call went through. Not exercised live: the deadline way in, corrupt or stale records, a restart. Spine Deferred rows closed: none; "Pending-write records, live" narrowed to what is still open.
 
 ## Auto Run Result
 
@@ -140,8 +140,8 @@ Status: built
 - **Files:** `src/OneNoteMcp.Core/Writes/PendingWrites.cs` (new, the records); `LockAndDeadline.cs`, `WritePipeline.cs`, `AppStatePipeline.cs` (the check); `ComGateway.cs` (the record around each write's COM call); `RestoreFromJournalUseCase.cs` (review fix); `ServerSetup.cs`, `PendingWritesLog.cs` (wiring, log); `UninstallCommand.cs` (purge); README, the plugin guide, the spine (AD-3, AD-9, AD-18, AD-19) and its memlog; tests.
 - **Review:** 1 pass, quick: 4 patched (1 medium, 3 low), 1 low rejected (reason in the log), 0 deferred. Follow-up review: false.
 - **Verification:** `dotnet build OneNoteMcp.slnx -warnaserror`: 0 warnings, 0 errors. `dotnet test tests/OneNoteMcp.Tests`: Failed 0, Passed 4360, Skipped 3, Total 4363.
-- **Residual risks:** whether OneNote finishes a call whose process ended is unknown. A clock set forward 15 minutes ends a block early. A same-user process, or the user's purge, can delete a record.
-- **Remaining:** the Fable final review of the spine amendment (main session); the two-session sitting with Phill.
+- **Residual risks:** whether OneNote finishes a call whose process ended was seen for one `Publish` only (live check). A clock set forward 15 minutes ends a block early. A same-user process, or the user's purge, can delete a record.
+- **Remaining at build time:** the Fable final review of the spine amendment (main session); the two-session sitting with Phill (passed, 2026-11-28, above).
 
 ### 2026-11-28 — Follow-up (Phill, Inbox: five review fixes)
 
