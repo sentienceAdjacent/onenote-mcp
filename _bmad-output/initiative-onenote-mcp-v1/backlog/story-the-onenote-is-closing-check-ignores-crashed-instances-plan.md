@@ -1,0 +1,36 @@
+---
+title: 'The "OneNote is closing" check ignores crashed instances'
+type: 'chore'
+ticket: '29'
+created: '2026-11-28'
+status: built
+route: 'oneshot'
+route_source: 'auto'
+review: 'none'
+review_source: 'task'
+lenses_ran: []
+review_loop_iteration: 0
+baseline_revision: 'a7570c9155ca5df2e4c0c8656246b786c2875bba'
+context: []
+---
+
+<frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
+
+## Intent
+
+**Problem:** Backlog 29 asks which process COM binds to while a crashed instance's window is present, and only then whether to filter crashed (WER) instances out of the check.
+
+**Approach:** The ticket's own branch "if not, the spine records why" was taken: Phill chose on 2026-11-28 to record the crash part as not measurable, so no filter is added. This plan records that; the AD-3 wording that says why is proposed in spike 24's findings doc. No code, and no spine edit yet.
+
+</frozen-after-approval>
+
+## Implementation Notes
+
+- A crash with a WER window was not produced (it can't be, safely). No unit tests and no code change.
+- Failing open stays, as the ticket's boundary says.
+- The spine half of the branch is not done: the proposed AD-3 wording and Deferred row are in `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`, "Proposed spine and memlog wording", and wait for Phill.
+- Out of this branch and still open: an old OneNote still closing beside a new one with a window.
+
+## Review Triage Log
+
+No review lens has run on this plan's documents. The Fable final review runs before the findings docs are final.
