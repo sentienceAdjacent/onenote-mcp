@@ -2,7 +2,7 @@
 title: 'Findings: three unverified behaviours: a forced reconnect, dropped files and media hashes'
 type: 'spike-findings'
 findings_for: '24'
-status: 'draft'
+status: 'final'
 created: '2026-11-28'
 machine: 'The sitting record gives no OneNote build. Server: a dev build from before 2026-11-27, version 0.10.0-rc.1; its ElementHash code was not checked to be identical to main'
 evidence: 'One sitting on 2026-11-28 with Phill, on throwaway notebooks; times are UTC. The sitting notes are outside the repo.'
@@ -10,7 +10,7 @@ evidence: 'One sitting on 2026-11-28 with Phill, on throwaway notebooks; times a
 
 # Findings: three unverified behaviours: a forced reconnect, dropped files and media hashes
 
-**Draft.** Phill's decisions (Inbox, 2026-11-28) are below; one question stays open for backlog 34. The Fable review ran and its five items are fixed here. Labels: **measured** is from the sitting; **read** is from the spine or the code at `a7570c9`, not from the build that ran; **inferred** is reasoned from those.
+**Final** (approved by Phill, Inbox, 2026-11-28). His decisions are below; one question stays open for backlog 34. The Fable review raised six items over this doc and spike 32's: five are fixed, and the sixth asked for a source for some facts (the read grant, the second window, the process samplers), which the main session confirmed from the sitting's own logs, outside the repo. Labels: **measured** is from the sitting; **read** is from the spine or the code at `a7570c9`, not from the build that ran; **inferred** is reasoned from those.
 
 This doc also covers backlog 29's AD-3 wording, whose question came out of the same part of the sitting.
 
@@ -107,7 +107,7 @@ Not measured. A crash with a WER window was not produced (it can't be, safely), 
 
 - **The recording bug:** filed as backlog 34 (`bug-a-recordings-outline-changes-its-hash-on-every-read.md`), to build next session.
 - **29:** accepted as not measurable today; the WER filter is not added, the spine records why, and failing open stays.
-- **The Fable review's five items:** all fixed.
+- **The Fable review's six items:** five fixed; the sixth was confirmed from the sitting's logs.
 - **Still open, in backlog 34:** whether a page-level `one:MediaFile` then gets an element hash. The 2026-11-19 departure (it isn't hashed) is still pending Phill's confirmation.
 
 The spine and memlog edits were applied after backlog 31 merged (below).

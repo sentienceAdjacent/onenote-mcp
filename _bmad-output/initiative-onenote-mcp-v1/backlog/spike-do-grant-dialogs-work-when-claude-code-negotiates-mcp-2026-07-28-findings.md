@@ -2,7 +2,7 @@
 title: 'Findings: do the grant dialogs work when Claude Code negotiates MCP 2026-07-28?'
 type: 'spike-findings'
 findings_for: '32'
-status: 'draft'
+status: 'final'
 created: '2026-11-28'
 machine: 'Claude Code 2.1.332; server built from main a7570c9, version 0.11.0-rc.1'
 evidence: 'One sitting on 2026-11-28 with Phill, on throwaway notebooks; times are UTC. A stdio logging wrapper recorded every message; its output is outside the repo.'
@@ -10,7 +10,7 @@ evidence: 'One sitting on 2026-11-28 with Phill, on throwaway notebooks; times a
 
 # Findings: do the grant dialogs work when Claude Code negotiates MCP 2026-07-28?
 
-**Draft.** Phill decided on 2026-11-28 that no product change is needed. The Fable review ran and its items are fixed here.
+**Final** (approved by Phill, Inbox, 2026-11-28). He decided that no product change is needed. The Fable review's items are fixed here, except one that asked for a source for the read-grant choice and the second window, which the main session confirmed from the connection logs, outside the repo.
 
 ## Short answer
 

@@ -24,6 +24,8 @@ context: []
 
 </frozen-after-approval>
 
+2026-11-28: Phill's decisions (Inbox) widened this after the Intent was written: the branch also edits the spine (AD-3 and its Deferred row).
+
 ## Implementation Notes
 
 - A crash with a WER window was not produced (it can't be, safely). No unit tests and no code change.
@@ -34,4 +36,4 @@ context: []
 
 ## Review Triage Log
 
-No review lens ran on this plan. The Fable review of the findings docs, where the wording is, was run by the main session; its items are fixed there.
+No review lens ran on this plan. A Fable review agent reviewed the findings docs, where the wording is; its items are fixed there.

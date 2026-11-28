@@ -24,6 +24,8 @@ context: []
 
 </frozen-after-approval>
 
+2026-11-28: Phill's decisions (Inbox) widened this after the Intent was written: the branch also edits the spine and memlog and files backlog 34.
+
 ## Implementation Notes
 
 - The deliverable is `spike-three-unverified-behaviours-reconnect-dropped-files-and-media-hashes-findings.md`. The sitting also covered backlog 29; its wording is there.
@@ -34,4 +36,4 @@ context: []
 
 ## Review Triage Log
 
-The Fable review of the findings docs, run by the main session, raised five items over the two docs; Phill chose to fix all five (2026-11-28), and they are fixed.
+A Fable review agent reviewed the findings docs and raised six items over the two docs (2026-11-28): five were fixed, as Phill chose, and the sixth (facts absent from the facts file) needed no change, because the main session confirmed them from the sitting's own logs. Its recheck of the spine and memlog edits raised three more, all fixed (Phill, 2026-11-28).
