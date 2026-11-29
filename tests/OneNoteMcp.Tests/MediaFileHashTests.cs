@@ -64,6 +64,7 @@ public sealed class MediaFileHashTests
         {
             Assert.Equal(first.ElementHashes[G(22)], later.ElementHashes[G(22)]); // the recording's OE
             Assert.Equal(first.ElementHashes[G(20)], later.ElementHashes[G(20)]); // its Outline
+            Assert.Equal(first.ElementHashes[G(30)], later.ElementHashes[G(30)]); // the page-level media file
             Assert.Equal(first.ElementHashes.OrderBy(h => h.Key, StringComparer.Ordinal), later.ElementHashes.OrderBy(h => h.Key, StringComparer.Ordinal));
             Assert.Equal(first.PageHash, later.PageHash);
         }
@@ -87,8 +88,39 @@ public sealed class MediaFileHashTests
     [Theory]
     [InlineData("pathSource")]
     [InlineData("preferredName")]
-    public void APageLevelMediaFilesOtherAttributes_StillChangeThePageHash(string attribute) =>
-        Assert.NotEqual(PageBasis.From(Page(1)).PageHash, PageBasis.From(Changed(PageLevelMedia, attribute)).PageHash);
+    public void APageLevelMediaFilesOtherAttributes_ChangeItsOwnHash_AndThePageHash(string attribute)
+    {
+        var before = PageBasis.From(Page(1));
+        var after = PageBasis.From(Changed(PageLevelMedia, attribute));
+
+        Assert.NotEqual(before.ElementHashes[G(30)], after.ElementHashes[G(30)]);
+        Assert.NotEqual(before.PageHash, after.PageHash);
+        Assert.Equal(before.ElementHashes[G(22)], after.ElementHashes[G(22)]);
+    }
+
+    /// <summary>A recording inside an OE is covered by its OE, whether or not it has an <c>objectID</c>; a page-level one without an <c>objectID</c> gets no hash.</summary>
+    [Fact]
+    public void OnlyAPageLevelMediaFileWithAnObjectId_GetsItsOwnHash()
+    {
+        var page = XDocument.Parse(Page(1));
+        Recording(page).SetAttributeValue("objectID", G(23));
+        PageLevelMedia(page).Attribute("objectID")!.Remove();
+
+        Assert.Equal(
+            new[] { G(10), G(20), G(21), G(22), G(40), G(41) }.Order(StringComparer.Ordinal),
+            PageBasis.From(page.ToString(SaveOptions.DisableFormatting)).ElementHashes.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ASentPageLevelMediaFile_IsAHashTarget()
+    {
+        var sent = $"<one:Page xmlns:one=\"{OneNoteXml.Namespace2013}\" ID=\"{PageId}\">{PageLevelMedia(XDocument.Parse(Page(1))).ToString(SaveOptions.DisableFormatting)}</one:Page>";
+
+        var result = PageWriteCheck.Validate(sent, PageId, Page(2), []);
+
+        Assert.Null(result.Problem);
+        Assert.Equal([G(30)], result.HashTargets);
+    }
 
     [Fact]
     public void OnlyTheAttributeOnAFileElement_IsExcluded()

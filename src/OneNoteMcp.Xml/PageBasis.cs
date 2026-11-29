@@ -21,10 +21,9 @@ public sealed record PageBasis(string? LastModifiedTime, string PageHash, IReadO
     private static readonly XName OE = OneNoteXml.One + "OE";
 
     /// <summary>
-    /// The objects the 2013 schema places directly on a page beside an Outline that backlog 5 (2026-11-19) hashes, so a
-    /// stale write that sends one is refused element by element: images, ink drawings and inserted files. Not
-    /// <c>one:MediaFile</c>: whether a page-level one is hashed is an open question (backlog 34; AD-17). It was left out on
-    /// 2026-11-19 because its <c>pathCache</c> moved the hash, which <see cref="ElementHash.IsExcluded"/> now prevents. Nor
+    /// The objects the 2013 schema places directly on a page beside an Outline that AD-17 hashes, so a stale write that
+    /// sends one is refused element by element: images, ink drawings and inserted files (backlog 5), and media files
+    /// (Phill, 2026-11-28, backlog 34; their <c>pathCache</c> is left out, <see cref="ElementHash.IsExcluded"/>). Not
     /// <c>one:FutureObject</c>, which isn't content.
     /// </summary>
     private static readonly HashSet<XName> PageLevelObjects =
@@ -32,11 +31,12 @@ public sealed record PageBasis(string? LastModifiedTime, string PageHash, IReadO
         OneNoteXml.One + "Image",
         OneNoteXml.One + "InkDrawing",
         OneNoteXml.One + "InsertedFile",
+        OneNoteXml.One + "MediaFile",
     ];
 
     /// <summary>
-    /// True for the elements AD-17 hashes: every <c>one:Outline</c> and <c>one:OE</c>, and an image, ink drawing or
-    /// inserted file placed directly on the page (a child of <c>one:Page</c>; one inside an Outline is part of its
+    /// True for the elements AD-17 hashes: every <c>one:Outline</c> and <c>one:OE</c>, and an image, ink drawing,
+    /// inserted file or media file placed directly on the page (a child of <c>one:Page</c>; one inside an Outline is part of its
     /// OE's hash). Only those with an <c>objectID</c> get a hash.
     /// </summary>
     public static bool IsHashed(XElement element)

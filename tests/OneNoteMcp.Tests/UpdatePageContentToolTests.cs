@@ -197,6 +197,47 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Single(gateway.UpdateCalls);
     }
 
+    [Theory]
+    [InlineData("dropped.wav", false)]
+    [InlineData("renamed.wav", true)]
+    public async Task APageLevelMediaFile_IsCheckedByItsOwnHash_WhichANewTempCopyDoesntMove(string nameNow, bool stale)
+    {
+        // Backlog 34 (Phill, 2026-11-28): hashed like a page-level image. The page's date is unchanged, so only that hash can catch the rename.
+        var issued = new IssuedPathCaches();
+        gateway.Pages[PageId] = WithPageMedia("{1}.bin", "dropped.wav");
+        var read = await new GetPageContentUseCase(gateway, Services(gateway).ReadAccess, issued).ExecuteAsync(new ToolCallContext("r"), PageId, false, Ct);
+        gateway.Pages[PageId] = WithPageMedia("{2}.bin", nameNow);
+        var media = XDocument.Parse(read.Xml!).Descendants(One + "MediaFile").Single();
+        media.Element(One + "Position")!.SetAttributeValue("x", "500.0");
+        var basis = PageBasis.From(read.Xml!);
+
+        var call = UseCase(issued: issued).ExecuteAsync(
+            new ToolCallContext("c", Prompt: new FakePrompt()), PageId, Sent(media.ToString(SaveOptions.DisableFormatting)), new PageWriteBasis(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), null, Ct);
+
+        if (stale)
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => call);
+            Assert.Equal(ErrorCode.StaleWrite, error.Code);
+            Assert.Contains(G(73), error.Message, StringComparison.Ordinal);
+            await AssertRefusedAsync();
+        }
+        else
+        {
+            await call;
+            Assert.Single(gateway.UpdateCalls);
+        }
+    }
+
+    /// <summary>The page with a page-level media file <c>73</c>, its temp copy named <paramref name="cache"/>.</summary>
+    private string WithPageMedia(string cache, string name)
+    {
+        var root = XDocument.Parse(Read);
+        root.Root!.Add(new XElement(One + "MediaFile", new XAttribute("objectID", G(73)), new XAttribute("pathCache", temp.Combine(cache)), new XAttribute("pathSource", temp.Combine("dropped.wav")), new XAttribute("preferredName", name),
+            new XElement(One + "Position", new XAttribute("x", "400.0"), new XAttribute("y", "86.4"), new XAttribute("z", "3")),
+            new XElement(One + "Size", new XAttribute("width", "80.0"), new XAttribute("height", "20.0"))));
+        return root.ToString(SaveOptions.DisableFormatting);
+    }
+
     /// <summary><paramref name="page"/> with a new OE <c>96</c> in Outline <c>40</c> holding a recording as OneNote writes it, its temp copy at <paramref name="cache"/>.</summary>
     private string WithRecording(string page, string cache)
     {
