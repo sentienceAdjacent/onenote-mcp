@@ -213,6 +213,7 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Contains(G(40), Warning(root, "mediaLost"), StringComparison.Ordinal);
         Assert.Contains("1 media file(s)", Warning(root, "mediaLost"), StringComparison.Ordinal);
         var userAction = root.GetProperty("warnings")[0].GetProperty("userAction").GetString();
+        Assert.StartsWith("Re-read the page first", userAction, StringComparison.Ordinal);
         Assert.Contains("doesn't hold the audio", userAction, StringComparison.Ordinal);
         var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
         Assert.False(entry.BinaryComplete);
@@ -230,6 +231,7 @@ public sealed class UpdatePageContentToolTests : IDisposable
 
         Assert.Equal(["mediaLost", "readBackWithheld"], success.Warnings.Select(w => w.Code));
         Assert.Contains("1 fewer media file(s)", success.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.StartsWith("Re-read the page first", success.Warnings[0].UserAction, StringComparison.Ordinal);
         Assert.DoesNotContain("{B0}", success.Warnings[0].Message, StringComparison.Ordinal);
     }
 

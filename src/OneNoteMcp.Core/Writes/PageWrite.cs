@@ -700,7 +700,7 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     /// <summary><c>mediaLost</c>'s userAction: unlike an image's, a media file's bytes aren't in the journal entry (AD-8).</summary>
     private const string MediaLostUserAction =
-        "Tell the user now, and re-read the page if you can. If the recording was on the page before this write, restore_from_journal may bring it back in a new page, but only while OneNote's temporary copy of it exists: the journal entry doesn't hold the audio. If this write added it, add it again from the original file.";
+        "Re-read the page first (get_page_content), or, if you can't read it, ask the user to look at it in OneNote, before adding the recording again: for a new Outline, if someone else changed the page, this count may be of another Outline and the recording may be there. Tell the user. If it is gone and this write added it, add it again from the original file. If it was on the page before this write, restore_from_journal may bring it back in a new page, but only while OneNote's temporary copy of it exists: the journal entry doesn't hold the audio.";
 
     private IReadOnlyList<ToolWarning> ReadBackWarnings(IReadOnlyList<ReadBackDiff> diffs)
     {
