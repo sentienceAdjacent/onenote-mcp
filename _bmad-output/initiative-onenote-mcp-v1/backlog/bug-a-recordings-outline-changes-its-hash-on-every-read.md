@@ -43,3 +43,5 @@ Verify: a unit test shows that two reads of a page that differ only in a `one:Me
 
 - Filed 2026-11-28 from spike 24; Phill chose to file it and build it next session (Inbox, 2026-11-28).
 - Open question: whether a page-level `one:MediaFile`, which has its own `objectID` but no element hash, then gets one. The 2026-11-19 departure (it isn't hashed) is pending Phill.
+- Answered: yes, with `pathCache` excluded (Phill, Inbox, 2026-11-28). The page-level hash was built under this ticket; it settles the 2026-11-19 departure.
+- Scope widened (Phill, Inbox, 2026-11-28): the `mediaLost` read-back warning, and the journal counting a `one:MediaFile` as uncopied. The Boundaries line that only the exclusion changes no longer bounds the ticket; a write is still never retried and the file-path dialog is unchanged.

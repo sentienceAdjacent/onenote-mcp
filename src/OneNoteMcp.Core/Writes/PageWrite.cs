@@ -405,7 +405,7 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
 /// <item>Step 7: <c>UpdatePageContent</c> with the caller's XML less each <c>one:Position</c>'s <c>z</c>, every other byte
 /// unchanged (AD-4), and <c>force: false</c>.</item>
 /// <item>Read-back: <see cref="PageWriteCheck.CompareReadBack"/> against the text sent; <c>readBackDiffers</c>, <c>imageLost</c>,
-/// <c>readBackFailed</c>, and <c>meta.basis</c> from the re-read (Q2).</item>
+/// <c>mediaLost</c>, <c>readBackFailed</c>, and <c>meta.basis</c> from the re-read (Q2).</item>
 /// </list>
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -698,6 +698,10 @@ public sealed class UpdatePageContentWrite : PageWrite
         return new PageWriteResult(afterBasis, [.. result.Warnings, .. ReadBackWarnings(diffs)]);
     }
 
+    /// <summary><c>mediaLost</c>'s userAction: unlike an image's, a media file's bytes aren't in the journal entry (AD-8).</summary>
+    private const string MediaLostUserAction =
+        "Tell the user now, and re-read the page if you can. If the recording was on the page before this write, restore_from_journal may bring it back in a new page, but only while OneNote's temporary copy of it exists: the journal entry doesn't hold the audio. If this write added it, add it again from the original file.";
+
     private IReadOnlyList<ToolWarning> ReadBackWarnings(IReadOnlyList<ReadBackDiff> diffs)
     {
         if (diffs.Count == 0)
@@ -730,6 +734,10 @@ public sealed class UpdatePageContentWrite : PageWrite
                 ToolWarnings.ReadBackDiffers,
                 $"On page {PageId}, Outline {diff.ObjectId} came back with a different number of OEs than were sent, so its remaining OEs weren't compared.",
                 ReadBackUserAction),
+            ReadBackDiffKind.MediaLost => new ToolWarning(
+                ToolWarnings.MediaLost,
+                string.Create(CultureInfo.InvariantCulture, $"On page {PageId}, Outline {diff.ObjectId} was sent with {diff.SentMedia} media file(s) (recordings) and has {diff.MediaAfter} after the write."),
+                MediaLostUserAction),
             _ => new ToolWarning(
                 ToolWarnings.ImageLost,
                 string.Create(CultureInfo.InvariantCulture, $"On page {PageId}, Outline {diff.ObjectId} was sent with {diff.SentImages} image(s) and has {diff.ImagesAfter} after the write."),
@@ -770,6 +778,15 @@ public sealed class UpdatePageContentWrite : PageWrite
                 ToolWarnings.ImageLost,
                 string.Create(CultureInfo.InvariantCulture, $"After the write, {lost.Count} sent Outline(s) on page {PageId} have {lost.Sum(d => d.SentImages - d.ImagesAfter)} fewer image(s) than were sent."),
                 "Re-read the page if you can. The recovery journal entry for this write holds the page as it was before."));
+        }
+
+        var lostMedia = diffs.Where(d => d.Kind == ReadBackDiffKind.MediaLost).ToList();
+        if (lostMedia.Count > 0)
+        {
+            result.Add(new ToolWarning(
+                ToolWarnings.MediaLost,
+                string.Create(CultureInfo.InvariantCulture, $"After the write, {lostMedia.Count} sent Outline(s) on page {PageId} have {lostMedia.Sum(d => d.SentMedia - d.MediaAfter)} fewer media file(s) (recordings) than were sent."),
+                MediaLostUserAction));
         }
 
         return result;

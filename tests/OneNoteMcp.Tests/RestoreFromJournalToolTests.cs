@@ -592,6 +592,19 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AMediaFileTheEntryListsAsMissing_IsCountedOnce()
+    {
+        // Backlog 34: the entry lists it, and restore drops it from the XML; only the drop counts.
+        var xml = WithInsertedFile(@"C:\Users\someone\talk.wma", @"C:\Users\someone\talk.wma").Replace("InsertedFile", "MediaFile", StringComparison.Ordinal);
+        var entryId = WriteEntry(Plain() with { Xml = xml, BinaryComplete = false, MissingBinary = [new MissingBinary(MissingBinary.MediaKind, G(90), null)] });
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Contains("(1 media)", Warning(root, "binaryMissing"), StringComparison.Ordinal);
+        Assert.Equal(AttachmentsAdvice, WarningUserAction(root, "binaryMissing"));
+    }
+
+    [Fact]
     public async Task OnlyAnAttachmentMissing_AdvisesAboutAttachmentsOnly()
     {
         // Seen live: "(1 attachment)" came with advice that opened with images.

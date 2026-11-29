@@ -190,11 +190,47 @@ public sealed class UpdatePageContentToolTests : IDisposable
 
         var basis = PageBasis.From(read.Xml!);
         var prompt = new FakePrompt();
-        await UseCase(issued: issued).ExecuteAsync(
+        var success = await UseCase(issued: issued).ExecuteAsync(
             new ToolCallContext("c", Prompt: prompt), PageId, Sent(outline.ToString(SaveOptions.DisableFormatting)), new PageWriteBasis(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), null, Ct);
 
         Assert.Empty(prompt.Order);
+        Assert.Empty(success.Warnings);
         Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ARecordingGoneAfterTheWrite_IsOk_WithMediaLost_AndItsEntryIsBinaryIncomplete()
+    {
+        // Phill, 2026-11-28 (backlog 34): as imageLost, and the journal entry doesn't hold the recording's bytes.
+        var page = WithRecording(Read, temp.Combine("{1}.bin"));
+        gateway.Pages[PageId] = page;
+        gateway.OnUpdate = _ => gateway.Pages[PageId] = page.Replace("MediaFile", "InsertedFile", StringComparison.Ordinal);
+        var basis = PageBasis.From(page);
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, Sent(OutlineOf(page, 40)), new PageBasisArgument(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), cancellationToken: Ct));
+
+        Assert.Equal(["mediaLost"], Codes(root));
+        Assert.Contains(G(40), Warning(root, "mediaLost"), StringComparison.Ordinal);
+        Assert.Contains("1 media file(s)", Warning(root, "mediaLost"), StringComparison.Ordinal);
+        var userAction = root.GetProperty("warnings")[0].GetProperty("userAction").GetString();
+        Assert.Contains("doesn't hold the audio", userAction, StringComparison.Ordinal);
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.False(entry.BinaryComplete);
+        Assert.Contains(new MissingBinary("media", G(96), null), entry.MissingBinary);
+    }
+
+    [Fact]
+    public async Task ProtectedWithoutAReadGrant_ALostRecording_IsMediaLost_WithCountsOnly()
+    {
+        var sent = Sent("<one:Outline><one:OEChildren><one:OE><one:MediaFile preferredName=\"talk.wma\" /></one:OE></one:OEChildren></one:Outline>", VaultPageId);
+        VaultAfterWrite(p => p.Add(new XElement(One + "Outline", new XAttribute("objectID", G(60)), new XElement(One + "OEChildren",
+            new XElement(One + "OE", new XAttribute("objectID", G(61)), new XElement(One + "T", "gone"))))));
+
+        var success = await UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, new PageWriteBasis(ReadDate), null, Ct);
+
+        Assert.Equal(["mediaLost", "readBackWithheld"], success.Warnings.Select(w => w.Code));
+        Assert.Contains("1 fewer media file(s)", success.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("{B0}", success.Warnings[0].Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -223,7 +259,8 @@ public sealed class UpdatePageContentToolTests : IDisposable
         }
         else
         {
-            await call;
+            var success = await call;
+            Assert.Empty(success.Warnings);
             Assert.Single(gateway.UpdateCalls);
         }
     }

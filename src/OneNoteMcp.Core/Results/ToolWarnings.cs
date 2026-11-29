@@ -57,7 +57,7 @@ public static class ToolWarnings
     /// <summary>
     /// A page write in a password-protected section with no read grant: the read-back ran, but what OneNote kept, and a
     /// basis for the next write, are withheld from the result (AD-7, AD-21). Count-free; the counts-only
-    /// <c>readBackDiffers</c> and <c>imageLost</c> warnings may come with it.
+    /// <c>readBackDiffers</c>, <c>imageLost</c> and <c>mediaLost</c> warnings may come with it.
     /// </summary>
     public const string ReadBackWithheld = "readBackWithheld";
 
@@ -77,6 +77,9 @@ public static class ToolWarnings
 
     /// <summary>After a page write, an Outline that was sent has fewer images than were sent in it (AD-7).</summary>
     public const string ImageLost = "imageLost";
+
+    /// <summary>After a page write, an Outline that was sent has fewer media files (recordings) than were sent in it (AD-7; Phill, 2026-11-28, backlog 34).</summary>
+    public const string MediaLost = "mediaLost";
 
     /// <summary>The page (or, after a rename or reorder, the node) couldn't be re-read after a write that succeeded, so what OneNote kept wasn't checked (AD-7).</summary>
     public const string ReadBackFailed = "readBackFailed";

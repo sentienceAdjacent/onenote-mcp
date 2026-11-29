@@ -8,11 +8,13 @@ namespace OneNoteMcp.Tests;
 /// Backlog 34: OneNote gives a <c>one:MediaFile</c> a new <c>pathCache</c> on every read, so it is left out of the hash as
 /// an InsertedFile's is (AD-17), and the read-back skips it too (AD-7). The page is shaped like the one measured on
 /// 2026-11-28 (backlog 24, D184): a page-level media file 30 with its own <c>objectID</c>; a recording with none in OE 22 of
-/// Outline 20, beside text OE 21; and an attachment in OE 41 of Outline 40.
+/// Outline 20, beside text OE 21 (with the recording's time mark, and the page's playlist); and an attachment in OE 41 of Outline 40.
 /// </summary>
 public sealed class MediaFileHashTests
 {
     private const string PageId = "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000009}";
+
+    private const string MediaId = "{11111111-2222-4333-8444-555555555555}";
 
     private static readonly XNamespace One = OneNoteXml.Namespace2013;
 
@@ -21,12 +23,13 @@ public sealed class MediaFileHashTests
     /// <summary>The page as read <paramref name="read"/> gives it: OneNote names every temp copy anew, and nothing else differs.</summary>
     private static string Page(int read) => $"""
         <one:Page xmlns:one="{OneNoteXml.Namespace2013}" ID="{PageId}" name="Recordings" lastModifiedTime="2026-11-28T00:00:00.000Z">
+          <one:MediaPlaylist><one:MediaReference mediaID="{MediaId}" /></one:MediaPlaylist>
           <one:Title><one:OE objectID="{G(10)}"><one:T>Recordings</one:T></one:OE></one:Title>
           <one:Outline objectID="{G(20)}">
             <one:Position x="36.0" y="86.4" z="0" />
             <one:OEChildren>
-              <one:OE objectID="{G(21)}"><one:T>Text beside a recording</one:T></one:OE>
-              <one:OE objectID="{G(22)}"><one:MediaFile pathCache="C:\t\recording-{read}.bin" pathSource="C:\audio\talk.wma" preferredName="talk.wma" /></one:OE>
+              <one:OE objectID="{G(21)}"><one:MediaIndex timeIndex="1500"><one:MediaReference mediaID="{MediaId}" /></one:MediaIndex><one:T>Text beside a recording</one:T></one:OE>
+              <one:OE objectID="{G(22)}"><one:MediaFile pathCache="C:\t\recording-{read}.bin" pathSource="C:\audio\talk.wma" preferredName="talk.wma"><one:MediaReference mediaID="{MediaId}" /></one:MediaFile></one:OE>
             </one:OEChildren>
           </one:Outline>
           <one:Outline objectID="{G(40)}">
@@ -97,6 +100,74 @@ public sealed class MediaFileHashTests
         Assert.NotEqual(before.PageHash, after.PageHash);
         Assert.Equal(before.ElementHashes[G(22)], after.ElementHashes[G(22)]);
     }
+
+    [Fact]
+    public void AMediaReferenceChange_ChangesTheRecordingsHash()
+    {
+        var page = XDocument.Parse(Page(1));
+        Recording(page).Element(One + "MediaReference")!.SetAttributeValue("mediaID", "{99999999-2222-4333-8444-555555555555}");
+
+        var after = PageBasis.From(page.ToString(SaveOptions.DisableFormatting));
+
+        Assert.NotEqual(PageBasis.From(Page(1)).ElementHashes[G(22)], after.ElementHashes[G(22)]);
+    }
+
+    /// <summary>The journal lists the recording and the page-level media file, each once, and not the references to them (backlog 34).</summary>
+    [Fact]
+    public void MissingBinaries_ListsEachMediaFileOnce_AsMedia()
+    {
+        Assert.Equal(
+            [new MissingBinary("media", G(22), null), new MissingBinary("attachment", G(41), null), new MissingBinary("media", G(30), null)],
+            ImageCount.MissingBinaries(Page(1), Page(2)));
+    }
+
+    private static string SentRecordingOutline(Action<XElement>? change = null)
+    {
+        var outline = XDocument.Parse(Page(1)).Root!.Elements(One + "Outline").First();
+        change?.Invoke(outline);
+        return $"<one:Page xmlns:one=\"{OneNoteXml.Namespace2013}\" ID=\"{PageId}\">{outline.ToString(SaveOptions.DisableFormatting)}</one:Page>";
+    }
+
+    /// <summary>The page after a write in which OneNote kept the recording's OE but not the recording; its time mark and playlist stay.</summary>
+    private static string AfterLosingTheRecording()
+    {
+        var page = XDocument.Parse(Page(2));
+        Recording(page).ReplaceWith(new XElement(One + "T", "gone"));
+        return page.ToString(SaveOptions.DisableFormatting);
+    }
+
+    [Fact]
+    public void ReadBack_ARecordingGoneFromASentOutline_IsMediaLost() =>
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.MediaLost, G(20), SentMedia: 1, MediaAfter: 0)],
+            PageWriteCheck.CompareReadBack(SentRecordingOutline(), AfterLosingTheRecording()));
+
+    [Fact]
+    public void ReadBack_APageLevelMediaFileGone_IsMissing_OnlyWhenSentWithItsObjectId()
+    {
+        var page = XDocument.Parse(Page(1));
+        var media = PageLevelMedia(page);
+        string Sent() => $"<one:Page xmlns:one=\"{OneNoteXml.Namespace2013}\" ID=\"{PageId}\">{media.ToString(SaveOptions.DisableFormatting)}</one:Page>";
+        var withId = Sent();
+        media.Attribute("objectID")!.Remove();
+        var withoutId = Sent();
+        media.Remove();
+        var after = page.ToString(SaveOptions.DisableFormatting);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.Missing, G(30))], PageWriteCheck.CompareReadBack(withId, after));
+        Assert.Empty(PageWriteCheck.CompareReadBack(withoutId, after));
+    }
+
+    [Fact]
+    public void ReadBack_ARecordingKept_IsNoDiff() =>
+        Assert.Empty(PageWriteCheck.CompareReadBack(SentRecordingOutline(), Page(2)));
+
+    /// <summary>Sent against read back, as for images: one the caller left out isn't reported.</summary>
+    [Fact]
+    public void ReadBack_ARecordingTheCallerLeftOut_IsNotReported() =>
+        Assert.Empty(PageWriteCheck.CompareReadBack(
+            SentRecordingOutline(o => o.Descendants(One + "MediaFile").Single().ReplaceWith(new XElement(One + "T", "gone"))),
+            AfterLosingTheRecording()));
 
     /// <summary>A recording inside an OE is covered by its OE, whether or not it has an <c>objectID</c>; a page-level one without an <c>objectID</c> gets no hash.</summary>
     [Fact]
