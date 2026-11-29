@@ -5,11 +5,10 @@ using Xunit;
 namespace OneNoteMcp.Tests;
 
 /// <summary>
-/// Backlog 5: an image, ink drawing or inserted file placed directly on the page, outside any Outline, gets an AD-17
+/// Backlog 5 and 34: an image, ink drawing, inserted file or media file placed directly on the page, outside any Outline, gets an AD-17
 /// element hash like an Outline or OE, so a stale write that sends one is refused element by element. Over
 /// <c>synthetic/page-level-objects-Basic.xml</c>: title OE 10, Outline 20 with OE 21, page-level image 70, ink 71,
-/// inserted file 72, media file 73 (not hashed: its <c>pathCache</c> isn't excluded from the hash), and an image with no
-/// <c>objectID</c>.
+/// inserted file 72, media file 73, and an image with no <c>objectID</c>.
 /// </summary>
 public sealed class PageLevelObjectHashTests
 {
@@ -27,7 +26,7 @@ public sealed class PageLevelObjectHashTests
         var basis = PageBasis.From(Read);
 
         Assert.Equal(
-            new[] { G(10), G(20), G(21), G(70), G(71), G(72) }.Order(StringComparer.Ordinal),
+            new[] { G(10), G(20), G(21), G(70), G(71), G(72), G(73) }.Order(StringComparer.Ordinal),
             basis.ElementHashes.Keys.Order(StringComparer.Ordinal));
     }
 
@@ -35,6 +34,7 @@ public sealed class PageLevelObjectHashTests
     [InlineData(70)]
     [InlineData(71)]
     [InlineData(72)]
+    [InlineData(73)]
     public void ChangingAPageLevelObject_ChangesOnlyItsOwnHash_AndThePageHash(int n)
     {
         var before = PageBasis.From(Read);

@@ -40,8 +40,8 @@ public sealed record PageWriteProblem(PageWriteProblemKind Kind, IReadOnlyList<s
 /// <summary>
 /// Step 4's outcome: the first problem found, or none; and the elements step 5 compares (AD-17 as amended for 2.9 Q5):
 /// every sent <c>one:Outline</c> with an <c>objectID</c>, then every sent <c>one:OE</c> with an <c>objectID</c> outside
-/// any sent Outline (in practice the title's OE), then every sent page-level image, ink drawing or inserted file with an
-/// <c>objectID</c> (backlog 5, <see cref="PageBasis.IsHashed"/>), in document order.
+/// any sent Outline (in practice the title's OE), then every sent page-level image, ink drawing, inserted file or media file with an
+/// <c>objectID</c> (backlog 5 and 34, <see cref="PageBasis.IsHashed"/>), in document order.
 /// </summary>
 public sealed record PageWriteValidation(PageWriteProblem? Problem, IReadOnlyList<string> HashTargets);
 
@@ -62,6 +62,9 @@ public enum ReadBackDiffKind
 
     /// <summary>A sent Outline that came back with fewer images than were sent in it.</summary>
     ImageLost,
+
+    /// <summary>A sent Outline that came back with fewer media files (<c>one:MediaFile</c>, such as recordings) than were sent in it.</summary>
+    MediaLost,
 }
 
 /// <summary>What a <c>delete_page_content</c> target is on step 3's read (<see cref="PageWriteCheck.DeleteTarget"/>).</summary>
@@ -84,7 +87,9 @@ public sealed record ReadBackDiff(
     string? Attribute = null,
     string? NewObjectId = null,
     int SentImages = 0,
-    int ImagesAfter = 0);
+    int ImagesAfter = 0,
+    int SentMedia = 0,
+    int MediaAfter = 0);
 
 /// <summary>
 /// The pure part of a <c>PageWrite</c> (AD-7, AD-17): step 4's checks of the sent XML against step 3's piBasic read, the
@@ -249,7 +254,8 @@ public static class PageWriteCheck
     /// a sent OE whose ID came back different is <see cref="ReadBackDiffKind.ObjectIdChanged"/>, a sent OE without an ID
     /// is new and only its sent attributes are compared, and a list of another length is one
     /// <see cref="ReadBackDiffKind.OeCountDiffers"/> on the Outline, which ends its walk;</item>
-    /// <item>each sent Outline found again with fewer images than were sent in it is <see cref="ReadBackDiffKind.ImageLost"/>;</item>
+    /// <item>each sent Outline found again with fewer images than were sent in it is <see cref="ReadBackDiffKind.ImageLost"/>,
+    /// and with fewer media files <see cref="ReadBackDiffKind.MediaLost"/>; one the caller left out isn't reported;</item>
     /// <item>with <paramref name="readXml"/> (step 3's piBasic read), each new Outline (sent without an <c>objectID</c>),
     /// matched in document order to the Outlines after the write whose ID neither step 3 read nor the call sent, is
     /// compared the same way and reported under its new ID; when the counts differ, only the first pairs are.</item>
@@ -372,7 +378,7 @@ public static class PageWriteCheck
             .Select(list => list.Elements(OE).ToList())
             .ToList();
 
-    /// <summary>One sent Outline against its read-back: its attributes, its OE lists positionally, and its images.</summary>
+    /// <summary>One sent Outline against its read-back: its attributes, its OE lists positionally, its images and its media files.</summary>
     private static void CompareOutline(XElement outline, XElement back, string reportId, XElement afterRoot, List<ReadBackDiff> diffs)
     {
         CompareAttributes(outline, back, reportId, afterRoot, diffs);
@@ -386,6 +392,13 @@ public static class PageWriteCheck
         if (imagesAfter < sentImages)
         {
             diffs.Add(new ReadBackDiff(ReadBackDiffKind.ImageLost, reportId, SentImages: sentImages, ImagesAfter: imagesAfter));
+        }
+
+        var sentMedia = ImageCount.CountMedia(outline);
+        var mediaAfter = ImageCount.CountMedia(back);
+        if (mediaAfter < sentMedia)
+        {
+            diffs.Add(new ReadBackDiff(ReadBackDiffKind.MediaLost, reportId, SentMedia: sentMedia, MediaAfter: mediaAfter));
         }
     }
 

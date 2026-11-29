@@ -169,6 +169,124 @@ public sealed class UpdatePageContentToolTests : IDisposable
         await AssertRefusedAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TextBesideARecording_IsWrittenOnAFreshBasis_ThoughOneNoteRenamedItsTempCopy(bool resendPaths)
+    {
+        // Backlog 34 (measured 2026-11-28, backlog 24 D184): the write's own read shows a new pathCache, and nothing else differs.
+        var issued = new IssuedPathCaches();
+        gateway.Pages[PageId] = WithRecording(Read, temp.Combine("{1}.bin"));
+        var read = await new GetPageContentUseCase(gateway, Services(gateway).ReadAccess, issued).ExecuteAsync(new ToolCallContext("r"), PageId, false, Ct);
+        gateway.Pages[PageId] = WithRecording(Read, temp.Combine("{2}.bin"));
+        var outline = XDocument.Parse(OutlineOf(read.Xml!, 40)).Root!;
+        outline.Descendants(One + "T").First().ReplaceNodes(new XCData("Edited beside the recording"));
+        if (!resendPaths)
+        {
+            var recording = outline.Descendants(One + "MediaFile").Single();
+            recording.Attribute("pathCache")!.Remove();
+            recording.Attribute("pathSource")!.Remove();
+        }
+
+        var basis = PageBasis.From(read.Xml!);
+        var prompt = new FakePrompt();
+        var success = await UseCase(issued: issued).ExecuteAsync(
+            new ToolCallContext("c", Prompt: prompt), PageId, Sent(outline.ToString(SaveOptions.DisableFormatting)), new PageWriteBasis(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), null, Ct);
+
+        Assert.Empty(prompt.Order);
+        Assert.Empty(success.Warnings);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ARecordingGoneAfterTheWrite_IsOk_WithMediaLost_AndItsEntryIsBinaryIncomplete()
+    {
+        // Phill, 2026-11-28 (backlog 34): as imageLost, and the journal entry doesn't hold the recording's bytes.
+        var page = WithRecording(Read, temp.Combine("{1}.bin"));
+        gateway.Pages[PageId] = page;
+        gateway.OnUpdate = _ => gateway.Pages[PageId] = page.Replace("MediaFile", "InsertedFile", StringComparison.Ordinal);
+        var basis = PageBasis.From(page);
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, Sent(OutlineOf(page, 40)), new PageBasisArgument(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), cancellationToken: Ct));
+
+        Assert.Equal(["mediaLost"], Codes(root));
+        Assert.Contains(G(40), Warning(root, "mediaLost"), StringComparison.Ordinal);
+        Assert.Contains("1 media file(s)", Warning(root, "mediaLost"), StringComparison.Ordinal);
+        var userAction = root.GetProperty("warnings")[0].GetProperty("userAction").GetString();
+        Assert.StartsWith("Re-read the page first", userAction, StringComparison.Ordinal);
+        Assert.Contains("doesn't hold the audio", userAction, StringComparison.Ordinal);
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.False(entry.BinaryComplete);
+        Assert.Contains(new MissingBinary("media", G(96), null), entry.MissingBinary);
+    }
+
+    [Fact]
+    public async Task ProtectedWithoutAReadGrant_ALostRecording_IsMediaLost_WithCountsOnly()
+    {
+        var sent = Sent("<one:Outline><one:OEChildren><one:OE><one:MediaFile preferredName=\"talk.wma\" /></one:OE></one:OEChildren></one:Outline>", VaultPageId);
+        VaultAfterWrite(p => p.Add(new XElement(One + "Outline", new XAttribute("objectID", G(60)), new XElement(One + "OEChildren",
+            new XElement(One + "OE", new XAttribute("objectID", G(61)), new XElement(One + "T", "gone"))))));
+
+        var success = await UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, new PageWriteBasis(ReadDate), null, Ct);
+
+        Assert.Equal(["mediaLost", "readBackWithheld"], success.Warnings.Select(w => w.Code));
+        Assert.Contains("1 fewer media file(s)", success.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.StartsWith("Re-read the page first", success.Warnings[0].UserAction, StringComparison.Ordinal);
+        Assert.DoesNotContain("{B0}", success.Warnings[0].Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("dropped.wav", false)]
+    [InlineData("renamed.wav", true)]
+    public async Task APageLevelMediaFile_IsCheckedByItsOwnHash_WhichANewTempCopyDoesntMove(string nameNow, bool stale)
+    {
+        // Backlog 34 (Phill, 2026-11-28): hashed like a page-level image. The page's date is unchanged, so only that hash can catch the rename.
+        var issued = new IssuedPathCaches();
+        gateway.Pages[PageId] = WithPageMedia("{1}.bin", "dropped.wav");
+        var read = await new GetPageContentUseCase(gateway, Services(gateway).ReadAccess, issued).ExecuteAsync(new ToolCallContext("r"), PageId, false, Ct);
+        gateway.Pages[PageId] = WithPageMedia("{2}.bin", nameNow);
+        var media = XDocument.Parse(read.Xml!).Descendants(One + "MediaFile").Single();
+        media.Element(One + "Position")!.SetAttributeValue("x", "500.0");
+        var basis = PageBasis.From(read.Xml!);
+
+        var call = UseCase(issued: issued).ExecuteAsync(
+            new ToolCallContext("c", Prompt: new FakePrompt()), PageId, Sent(media.ToString(SaveOptions.DisableFormatting)), new PageWriteBasis(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), null, Ct);
+
+        if (stale)
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => call);
+            Assert.Equal(ErrorCode.StaleWrite, error.Code);
+            Assert.Contains(G(73), error.Message, StringComparison.Ordinal);
+            await AssertRefusedAsync();
+        }
+        else
+        {
+            var success = await call;
+            Assert.Empty(success.Warnings);
+            Assert.Single(gateway.UpdateCalls);
+        }
+    }
+
+    /// <summary>The page with a page-level media file <c>73</c>, its temp copy named <paramref name="cache"/>.</summary>
+    private string WithPageMedia(string cache, string name)
+    {
+        var root = XDocument.Parse(Read);
+        root.Root!.Add(new XElement(One + "MediaFile", new XAttribute("objectID", G(73)), new XAttribute("pathCache", temp.Combine(cache)), new XAttribute("pathSource", temp.Combine("dropped.wav")), new XAttribute("preferredName", name),
+            new XElement(One + "Position", new XAttribute("x", "400.0"), new XAttribute("y", "86.4"), new XAttribute("z", "3")),
+            new XElement(One + "Size", new XAttribute("width", "80.0"), new XAttribute("height", "20.0"))));
+        return root.ToString(SaveOptions.DisableFormatting);
+    }
+
+    /// <summary><paramref name="page"/> with a new OE <c>96</c> in Outline <c>40</c> holding a recording as OneNote writes it, its temp copy at <paramref name="cache"/>.</summary>
+    private string WithRecording(string page, string cache)
+    {
+        var root = XDocument.Parse(page);
+        var outline = root.Descendants(One + "Outline").Single(o => (string?)o.Attribute("objectID") == G(40));
+        outline.Element(One + "OEChildren")!.Add(new XElement(One + "OE", new XAttribute("objectID", G(96)),
+            new XElement(One + "MediaFile", new XAttribute("pathCache", cache), new XAttribute("pathSource", temp.Combine("talk.wma")), new XAttribute("preferredName", "talk.wma"))));
+        return root.ToString();
+    }
+
     /// <summary><paramref name="page"/> with a page-level image <c>70</c> (outside every Outline) of the given width.</summary>
     private static string WithPageImage(string page, string width)
     {

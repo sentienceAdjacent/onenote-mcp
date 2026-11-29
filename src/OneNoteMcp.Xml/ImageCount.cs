@@ -4,8 +4,9 @@ namespace OneNoteMcp.Xml;
 
 /// <summary>
 /// One binary a page snapshot doesn't hold (AD-8 <c>missingBinary[]</c>). <see cref="Kind"/> is <c>image</c> for an image
-/// the piBinaryData read lacks, or <c>attachment</c> for a <c>one:InsertedFile</c>, whose bytes a snapshot never copies
-/// (story 2.8 decision Q4). <see cref="ObjectId"/> is the element's own <c>objectID</c>, else its nearest ancestor's;
+/// the piBinaryData read lacks, <c>attachment</c> for a <c>one:InsertedFile</c>, whose bytes a snapshot never copies
+/// (story 2.8 decision Q4), or <c>media</c> for a <c>one:MediaFile</c>, whose bytes it doesn't copy either (Phill,
+/// 2026-11-28, backlog 34; entries written before that don't list them). <see cref="ObjectId"/> is the element's own <c>objectID</c>, else its nearest ancestor's;
 /// null when neither has one. <see cref="CallbackId"/> is its <c>one:CallbackID@callbackID</c> in the piBasic read, or
 /// null.
 /// </summary>
@@ -16,6 +17,9 @@ public sealed record MissingBinary(string Kind, string? ObjectId, string? Callba
 
     /// <summary>An inserted file, whose bytes aren't in the page XML.</summary>
     public const string AttachmentKind = "attachment";
+
+    /// <summary>A recording or other media file, whose bytes aren't in the page XML.</summary>
+    public const string MediaKind = "media";
 }
 
 /// <summary>
@@ -35,12 +39,19 @@ public static class ImageCount
         return element.Descendants(OneNoteXml.One + "Image").Count();
     }
 
+    /// <summary>The number of <c>one:MediaFile</c> elements under <paramref name="element"/>, such as one Outline (AD-7's <c>mediaLost</c>).</summary>
+    public static int CountMedia(XElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return element.Descendants(OneNoteXml.One + "MediaFile").Count();
+    }
+
     /// <summary>Images in the piBasic read that the piBinaryData read of the same page lacks; never negative.</summary>
     public static int Missing(string basicXml, string binaryXml) => Math.Max(0, Count(basicXml) - Count(binaryXml));
 
     /// <summary>
     /// What a snapshot of the page lacks (AD-8 <c>missingBinary[]</c>), in the piBasic read's document order: each image
-    /// the piBinaryData read lacks, and every <c>one:InsertedFile</c> (story 2.8 decision Q4). Images carry no
+    /// the piBinaryData read lacks, and every <c>one:InsertedFile</c> (story 2.8 decision Q4) and <c>one:MediaFile</c> (backlog 34). Images carry no
     /// <c>objectID</c> of their own in OE content, so an image is matched by its own <c>objectID</c>, else its nearest
     /// ancestor's, and counted per ID: when an ID has fewer images in <paramref name="binaryXml"/> than in
     /// <paramref name="basicXml"/>, the last ones under it are the missing ones. Throws <see cref="OneNoteXmlException"/>
@@ -80,6 +91,10 @@ public static class ImageCount
             else if (element.Name == OneNoteXml.One + "InsertedFile")
             {
                 missing.Add(From(MissingBinary.AttachmentKind, element));
+            }
+            else if (element.Name == OneNoteXml.One + "MediaFile")
+            {
+                missing.Add(From(MissingBinary.MediaKind, element));
             }
         }
 

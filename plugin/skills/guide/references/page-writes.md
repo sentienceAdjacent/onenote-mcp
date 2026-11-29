@@ -11,12 +11,12 @@ Read this before any page write; for creating, renaming, reordering or deleting 
 
 ## The basis
 
-- `mcp__plugin_onenote_desktop__get_page_content` returns `meta.basis`: the page's date and a hash of each Outline and OE, and of each image, ink drawing or inserted file placed directly on the page. Pass it unchanged as `basis`. The server compares it with the page as it is now: the date, and the hash of each Outline you send with an `objectID` (and of any OE you send outside an Outline, such as the title's, and of any image, ink or file you send that sits directly on the page). A change since your read fails with `StaleWrite`, and nothing is written.
+- `mcp__plugin_onenote_desktop__get_page_content` returns `meta.basis`: the page's date and a hash of each Outline and OE, and of each image, ink drawing, inserted file or media file (`one:MediaFile`) placed directly on the page. Pass it unchanged as `basis`. The server compares it with the page as it is now: the date, and the hash of each Outline you send with an `objectID` (and of any OE you send outside an Outline, such as the title's, and of any image, ink, file or media file you send that sits directly on the page). A change since your read fails with `StaleWrite`, and nothing is written.
 - Every successful write returns the page's new `meta.basis`. Use it for the next write to that page instead of re-reading.
 - **Always use the newest basis you have.** After a write, OneNote can change Outlines you didn't send: adding an Outline can change the others' hashes. The write's own `meta.basis` already has the new hashes; an older basis then fails with `StaleWrite` although nobody else changed the page. (The server doesn't send `one:Position`'s `z`, so resending an Outline as read no longer re-stacks the page, and the stacking order can't be changed.)
 - Never edit a basis, reuse one from another page, or build one, except to merge the parts of an oversized page (below). Without `basis`, the write is checked against the page's current version (read internally; nothing of it is returned), not against what you last read, with the warning `noBasis`. Leave it out only for a page you've just created (recipe 7), or in a password-protected section you can't read (recipe 5).
 - A basis that lacks a hash the write needs makes the server skip that check, with the warning `partialBasis`.
-- **An oversized page** (read part by part with `mcp__plugin_onenote_desktop__read_result`): each part's `meta.basis` has the page's date and the hashes of the Outlines, OEs and page-level images, ink and files wholly inside that part. For a write, merge the `elementHashes` from the parts of the same `resultId` into one basis that covers every Outline and page-level image, ink or file you send.
+- **An oversized page** (read part by part with `mcp__plugin_onenote_desktop__read_result`): each part's `meta.basis` has the page's date and the hashes of the Outlines, OEs and page-level images, ink, files and media files wholly inside that part. For a write, merge the `elementHashes` from the parts of the same `resultId` into one basis that covers every Outline and page-level image, ink, file or media file you send.
 
 ## Page XML for a write
 
@@ -26,7 +26,7 @@ Read this before any page write; for creating, renaming, reordering or deleting 
 - An Outline or OE sent without an `objectID` is new, and is added.
 - An OE can't move between Outlines (`InvalidArgument`): send it without its `objectID` where it should go, and name it in `removeObjectIds` where it was.
 - `one:T` holds HTML in CDATA. Use only OneNote's own formatting: `update_page_content`'s description lists the tags, attributes and links it accepts. Anything else, and every `one:HTMLBlock`, fails with `InvalidArgument`; rewrite the text with allowed formatting, or as plain text. Write `<` and `&` in the text as `&lt;` and `&amp;`.
-- An attachment already on the page (`one:InsertedFile`): send it exactly as your latest read shows it. Unchanged paths raise no dialog.
+- An attachment already on the page (`one:InsertedFile`): send it exactly as your latest read shows it. Unchanged paths raise no dialog. The same goes for a recording or other media file (`one:MediaFile`). In one live check, OneNote kept a recording's file when its Outline was resent with an edit (whether the audio still played wasn't checked). If an Outline you sent comes back with fewer of them, `mediaLost` says so: re-read the page before adding a recording again, because a new Outline can be matched with the wrong one if someone else changed the page. Nothing warns about one you left out of the XML, so always send every one; one directly on the page is checked only when sent with its `objectID` (`readBackDiffers` if it's gone).
 
 Changing the second of two paragraphs in one Outline:
 
@@ -46,7 +46,7 @@ Changing the second of two paragraphs in one Outline:
 1. Find the page (the reading recipes in `SKILL.md`) and read it with `mcp__plugin_onenote_desktop__get_page_content`, leaving `includeBinary` false.
 2. Build the XML as above: each Outline you change, whole, with every OE and its `objectID`. To delete paragraphs (OEs) from that Outline, leave them out and name their `objectID`s in `removeObjectIds`; an OE's nested OEs go with it. To change the title, send `one:Title` with its OE and that OE's `objectID`.
 3. Call `mcp__plugin_onenote_desktop__update_page_content` with `pageId`, `xml` and `basis` = the read's `meta.basis`, unchanged.
-4. Check `ok`, then the warnings (`SKILL.md`, Errors and warnings): `readBackDiffers` names an attribute OneNote didn't apply or an OE it re-created under a new `objectID`, and `imageLost` an image gone from a sent Outline.
+4. Check `ok`, then the warnings (`SKILL.md`, Errors and warnings): `readBackDiffers` names an attribute OneNote didn't apply or an OE it re-created under a new `objectID`, `imageLost` an image gone from a sent Outline, and `mediaLost` a recording or other media file gone from one.
 5. Tell the user what changed, and that the change can be undone (recipe 6). Keep the result's `meta.journalEntryId`.
 6. For another change to the same page, use the result's `meta.basis` (the newest one).
 
@@ -84,7 +84,7 @@ Changing the second of two paragraphs in one Outline:
 - **OneNote copies the file into the notebook** when it inserts it: a read afterwards shows OneNote's own copy (an attachment's `pathCache` is a `%TEMP%\{GUID}.bin` file), not the source path. So the page keeps the image or attachment after the original file is moved or deleted. That's expected.
 - **Inline `one:Data` (base64)** only for a small image you already have as data, such as one copied from another page with `mcp__plugin_onenote_desktop__get_binary_page_content`, or on a client that can't show dialogs. Never read a large file and write it out as base64 to avoid the dialog.
 - An image or attachment already on the page: send it exactly as your latest read shows it. Its unchanged paths raise no dialog.
-- Afterwards, `imageLost` means a sent Outline holds fewer images than you sent: tell the user.
+- Afterwards, `imageLost` means a sent Outline holds fewer images than you sent: tell the user. Only what you sent is counted: leaving an image out of the XML isn't reported.
 
 ```xml
 <one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote" ID="{page ID}">
@@ -115,7 +115,7 @@ Changing the second of two paragraphs in one Outline:
 1. Call `mcp__plugin_onenote_desktop__restore_from_journal` with `entryId` = the `meta.journalEntryId` of the `update_page_content` or `delete_page_content` to undo, or of a page's `delete_hierarchy_object` or `permanently_delete_hierarchy_object` (for a section's permanent delete, each of its `meta.pageEntryIds`; `references/hierarchy-writes.md`), or the entry ID a failed write's message names. Each entry is the page as it was just before that write, so to undo several changes to one page, restore the entry of the earliest.
 2. Tell the user it's a **new** page: the restore never overwrites, so the edited page stays as it is, and they can delete whichever copy they don't want, in OneNote or, if they ask you, with `mcp__plugin_onenote_desktop__delete_hierarchy_object` (`references/hierarchy-writes.md`, recipe 4).
 3. Say where it went. It goes into the page's own section if that still exists; else into the section at the same group/name path in the notebook; else into a section named `Recovered` in the notebook (the warning `restoredElsewhere` says which). `meta.pageId` is the new page, and `meta.parentId` its section: name it with `mcp__plugin_onenote_desktop__get_hierarchy` (`startNodeId` = that ID, `scope: self`).
-4. `binaryMissing` counts what didn't come back: images that weren't on this PC when the entry was saved, and attachments whose temporary copy OneNote has since removed. Tell the user which kinds are missing.
+4. `binaryMissing` counts what didn't come back: images that weren't on this PC when the entry was saved, and attachments and media files whose temporary copy is gone (bringing a recording back hasn't been tested live). Tell the user which kinds are missing.
 
 - A page from a password-protected section goes back only into that section, while it is still protected: `SectionLocked` while it's locked; `ObjectNotFound` if it's gone or no longer protected (relay `userAction`, which names the entry file).
 - The notebook must be open in OneNote, at the path it had (`ObjectNotFound` otherwise: relay `userAction`), and needs the user's write grant.

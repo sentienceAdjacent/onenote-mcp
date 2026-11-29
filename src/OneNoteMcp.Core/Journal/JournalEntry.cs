@@ -97,7 +97,7 @@ public sealed record JournalEntry
     /// <summary>False when <see cref="MissingBinary"/> lists anything.</summary>
     public bool BinaryComplete { get; init; }
 
-    /// <summary>What the snapshot lacks: images with no local binary, and attachments (AD-8).</summary>
+    /// <summary>What the snapshot lacks: images with no local binary, attachments, and media files (AD-8; media files since backlog 34, so an older entry may hold one it doesn't list).</summary>
     public IReadOnlyList<MissingBinary> MissingBinary { get; init; } = [];
 
     /// <summary>The page's piBinaryData XML, unchanged; a hierarchy entry's <c>GetHierarchy</c> XML, unchanged. Absent on disk for a protected entry.</summary>
