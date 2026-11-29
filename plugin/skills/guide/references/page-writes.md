@@ -26,7 +26,7 @@ Read this before any page write; for creating, renaming, reordering or deleting 
 - An Outline or OE sent without an `objectID` is new, and is added.
 - An OE can't move between Outlines (`InvalidArgument`): send it without its `objectID` where it should go, and name it in `removeObjectIds` where it was.
 - `one:T` holds HTML in CDATA. Use only OneNote's own formatting: `update_page_content`'s description lists the tags, attributes and links it accepts. Anything else, and every `one:HTMLBlock`, fails with `InvalidArgument`; rewrite the text with allowed formatting, or as plain text. Write `<` and `&` in the text as `&lt;` and `&amp;`.
-- An attachment already on the page (`one:InsertedFile`): send it exactly as your latest read shows it. Unchanged paths raise no dialog.
+- An attachment already on the page (`one:InsertedFile`): send it exactly as your latest read shows it. Unchanged paths raise no dialog. The same goes for a recording (`one:MediaFile`), but whether OneNote keeps it when its Outline is resent hasn't been tested, and no warning reports a lost one: ask the user first, and re-read the page after the write.
 
 Changing the second of two paragraphs in one Outline:
 

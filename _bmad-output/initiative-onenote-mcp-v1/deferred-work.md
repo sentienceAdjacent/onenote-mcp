@@ -632,6 +632,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-hash-page-level-images-ink-and-files-plan.md`
   summary: Hash a page-level one:MediaFile once its pathCache is excluded from ElementHash as an InsertedFile's is (a hash-rule decision).
   evidence: ElementHash.IsExcluded drops pathCache only on InsertedFile, though MediaFile extends it in the 2013 XSD; backlog 5 left MediaFile unhashed for that reason.
+  resolved: partly, 2026-11-28 (backlog 34): `pathCache` on a MediaFile is excluded; whether a page-level MediaFile is then hashed is still open (asked of Phill).
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-round-2-external-and-structural/story-skill-readme-and-harness-for-round-2-plan.md`
   summary: Pending 3.10's live step (Phill): the matrix rows through the plugin, the README-only export and restore, the harness on MCP Test, and E8's five unlocked protected-section paths (export with a read grant, merge into it, a page moved into it with and without position, set_page_level and a subpage create_page in it, a restore by the name fallback).
   evidence: the build can't touch OneNote; these are unit-tested only (round-2 sittings ran them with the section locked).

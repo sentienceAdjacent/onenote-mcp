@@ -194,7 +194,7 @@ public sealed partial class XmlModelTests
     [Fact]
     public void PathCacheAndWidth_ElsewhereStayInTheHash()
     {
-        // Only one:InsertedFile@pathCache and an unlocked one:Column@width are excluded, not the names on other elements.
+        // Only pathCache on a one:InsertedFile or one:MediaFile and an unlocked one:Column@width are excluded, not the names on other elements.
         var root = XElement.Parse(ExclusionPage);
         var size = new XElement(One + "Size", new XAttribute("width", "10.0"), new XAttribute("height", "10.0"));
         root.Element(One + "Outline")!.AddFirst(size);

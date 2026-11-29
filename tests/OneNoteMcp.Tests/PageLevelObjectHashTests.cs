@@ -8,8 +8,7 @@ namespace OneNoteMcp.Tests;
 /// Backlog 5: an image, ink drawing or inserted file placed directly on the page, outside any Outline, gets an AD-17
 /// element hash like an Outline or OE, so a stale write that sends one is refused element by element. Over
 /// <c>synthetic/page-level-objects-Basic.xml</c>: title OE 10, Outline 20 with OE 21, page-level image 70, ink 71,
-/// inserted file 72, media file 73 (not hashed: its <c>pathCache</c> isn't excluded from the hash), and an image with no
-/// <c>objectID</c>.
+/// inserted file 72, media file 73 (not hashed: an open question, backlog 34), and an image with no <c>objectID</c>.
 /// </summary>
 public sealed class PageLevelObjectHashTests
 {

@@ -23,8 +23,8 @@ public sealed record PageBasis(string? LastModifiedTime, string PageHash, IReadO
     /// <summary>
     /// The objects the 2013 schema places directly on a page beside an Outline that backlog 5 (2026-11-19) hashes, so a
     /// stale write that sends one is refused element by element: images, ink drawings and inserted files. Not
-    /// <c>one:MediaFile</c>: its <c>pathCache</c>, which OneNote sets itself, isn't excluded from the hash as an
-    /// InsertedFile's is (<see cref="ElementHash.IsExcluded"/>), so its hash would change with no edit; nor
+    /// <c>one:MediaFile</c>: whether a page-level one is hashed is an open question (backlog 34; AD-17). It was left out on
+    /// 2026-11-19 because its <c>pathCache</c> moved the hash, which <see cref="ElementHash.IsExcluded"/> now prevents. Nor
     /// <c>one:FutureObject</c>, which isn't content.
     /// </summary>
     private static readonly HashSet<XName> PageLevelObjects =

@@ -169,6 +169,44 @@ public sealed class UpdatePageContentToolTests : IDisposable
         await AssertRefusedAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TextBesideARecording_IsWrittenOnAFreshBasis_ThoughOneNoteRenamedItsTempCopy(bool resendPaths)
+    {
+        // Backlog 34 (measured 2026-11-28, backlog 24 D184): the write's own read shows a new pathCache, and nothing else differs.
+        var issued = new IssuedPathCaches();
+        gateway.Pages[PageId] = WithRecording(Read, temp.Combine("{1}.bin"));
+        var read = await new GetPageContentUseCase(gateway, Services(gateway).ReadAccess, issued).ExecuteAsync(new ToolCallContext("r"), PageId, false, Ct);
+        gateway.Pages[PageId] = WithRecording(Read, temp.Combine("{2}.bin"));
+        var outline = XDocument.Parse(OutlineOf(read.Xml!, 40)).Root!;
+        outline.Descendants(One + "T").First().ReplaceNodes(new XCData("Edited beside the recording"));
+        if (!resendPaths)
+        {
+            var recording = outline.Descendants(One + "MediaFile").Single();
+            recording.Attribute("pathCache")!.Remove();
+            recording.Attribute("pathSource")!.Remove();
+        }
+
+        var basis = PageBasis.From(read.Xml!);
+        var prompt = new FakePrompt();
+        await UseCase(issued: issued).ExecuteAsync(
+            new ToolCallContext("c", Prompt: prompt), PageId, Sent(outline.ToString(SaveOptions.DisableFormatting)), new PageWriteBasis(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), null, Ct);
+
+        Assert.Empty(prompt.Order);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    /// <summary><paramref name="page"/> with a new OE <c>96</c> in Outline <c>40</c> holding a recording as OneNote writes it, its temp copy at <paramref name="cache"/>.</summary>
+    private string WithRecording(string page, string cache)
+    {
+        var root = XDocument.Parse(page);
+        var outline = root.Descendants(One + "Outline").Single(o => (string?)o.Attribute("objectID") == G(40));
+        outline.Element(One + "OEChildren")!.Add(new XElement(One + "OE", new XAttribute("objectID", G(96)),
+            new XElement(One + "MediaFile", new XAttribute("pathCache", cache), new XAttribute("pathSource", temp.Combine("talk.wma")), new XAttribute("preferredName", "talk.wma"))));
+        return root.ToString();
+    }
+
     /// <summary><paramref name="page"/> with a page-level image <c>70</c> (outside every Outline) of the given width.</summary>
     private static string WithPageImage(string page, string width)
     {
