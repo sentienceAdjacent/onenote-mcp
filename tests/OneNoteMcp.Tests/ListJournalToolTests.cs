@@ -165,10 +165,7 @@ public sealed class ListJournalToolTests : IDisposable
 
         Assert.Equal([all[0].EntryId, all[1].EntryId], Entries(root).Select(Id));
         Assert.Equal(["moreEntries"], Grants.WarningCodes(root));
-        Assert.Equal(5, opened.Count); // with no range the whole journal is looked through, for the one yes or no
-        opened.Clear();
-        Assert.Equal(2, Entries(Grants.Ok(await h.ListJournal(start: "2026-11-06T11:00", limit: 2, beforeOpen: opened.Add))).Count);
-        Assert.Equal(3, opened.Count); // with one it stops early
+        Assert.Equal(3, opened.Count); // it stops early
         var last = Entries(root)[1].GetProperty("takenAtUtc").GetString()!;
         Assert.Contains(last, Warning(root, "moreEntries").GetProperty("userAction").GetString(), StringComparison.Ordinal);
         Assert.Equal([all[1].EntryId, all[2].EntryId], Entries(Grants.Ok(await h.ListJournal(end: last, limit: 2))).Select(Id));
@@ -257,98 +254,34 @@ public sealed class ListJournalToolTests : IDisposable
     // --- Protected entries -------------------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    public async Task LeftOutEntries_AreOneYesOrNo_TheSameHoweverMany(int count)
+    [InlineData("", "", "", 50)]
+    [InlineData("", "", "", 2)]
+    [InlineData("", "", "", 1)]
+    [InlineData(V.OpenPageId, "", "", 50)]
+    [InlineData(V.VaultPageId, "", "", 50)]
+    [InlineData(V.VaultId, "", "", 1)]
+    [InlineData("{NONE}", "", "", 50)]
+    [InlineData("", "2026-11-06T11:00", "", 50)]
+    [InlineData("", "", "2026-11-06T13:00", 1)]
+    [InlineData("", "2026-11-06T11:00", "2026-11-06T13:00", 50)]
+    public async Task LeftOutAndUnreadableFiles_ChangeNothingInTheResult(string id, string start, string end, int limit)
     {
-        for (var i = 0; i < count; i++)
-        {
-            Write(Vault(i));
-        }
-
+        // No warning, no meta, no cut, whatever is asked: the result is the one without them.
+        Write(Plain(1));
         Write(Plain(10));
-
-        var result = await h.ListJournal();
-
-        var root = Grants.Ok(result);
-        Assert.Single(Entries(root));
-        Assert.Equal(["readNotGranted"], Grants.WarningCodes(root));
-        Assert.Equal(
-            "Some journal entries of password-protected sections without a read grant were left out. This is said of the whole journal, whatever objectId or limit was asked for.",
-            Warning(root, "readNotGranted").GetProperty("message").GetString());
-        Assert.Equal(ListJournalUseCase.LeftOutUserAction, Warning(root, "readNotGranted").GetProperty("userAction").GetString());
-        Assert.Contains("renamed, moved or deleted", ListJournalUseCase.LeftOutUserAction, StringComparison.Ordinal);
-        Grants.AssertNothingLeaks(result);
-        AssertNoSecrets(result, "VAULT-TITLE", V.VaultPageId, "withheld");
-    }
-
-    [Theory]
-    [InlineData(V.VaultPageId, 50)]
-    [InlineData(V.VaultId, 1)]
-    [InlineData("{NONE}", 50)]
-    [InlineData("{P2}{1}{E1}", 1)]
-    [InlineData("", 1)]
-    [InlineData("", 200)]
-    public async Task TheLeftOutFlag_IsOfTheWholeJournal_WhateverIdAndLimit(string id, int limit)
-    {
-        // The left-out entry is the oldest: an early stop at the limit, or the ID filter, would miss it.
-        Write(Vault(1));
-        Write(Plain(2) with { ObjectId = "{P2}{1}{E1}" });
-        Write(Plain(3));
-        Write(Plain(4));
-
-        Assert.Contains("readNotGranted", Grants.WarningCodes(Grants.Ok(await h.ListJournal(id, limit: limit))));
-    }
-
-    [Fact]
-    public async Task TheLeftOutFlag_OfAPlainEntryProtectedNow_IsTakenBeforeTheIdFilterToo()
-    {
-        Write(Plain(1) with { ParentId = V.VaultId });
-        Write(Plain(2));
-
-        Assert.Equal(["readNotGranted"], Grants.WarningCodes(Grants.Ok(await h.ListJournal("{NONE}"))));
-        Assert.Equal(["readNotGranted"], Grants.WarningCodes(Grants.Ok(await h.ListJournal(V.VaultId))));
-    }
-
-    [Fact]
-    public async Task WithNothingLeftOut_TheresNoFlag()
-    {
-        Write(Plain(1));
-        Assert.Empty(Grants.WarningCodes(Grants.Ok(await h.ListJournal())));
-    }
-
-    [Theory]
-    [InlineData("2026-11-06T11:00", "")]
-    [InlineData("", "2026-11-06T13:00")]
-    [InlineData("2026-11-06T11:00", "2026-11-06T13:00")]
-    public async Task WithATimeRange_NothingIsSaidAboutLeftOutOrSkippedEntries(string start, string end)
-    {
-        Write(Plain(1));
-        Write(Plain(2));
-        var without = Grants.Ok(await h.ListJournal(start: start, end: end));
+        var without = Grants.Ok(await h.ListJournal(id, start, end, limit));
+        Write(Vault(0));
         Write(Vault(3));
         Write(Plain(4) with { ParentId = V.VaultId });
         Write(Plain(5) with { SchemaVersion = 2 });
         File.WriteAllText(Path.Combine(folder, JournalFiles.EntryName(T0.AddMinutes(6), 1, Guid.NewGuid())), "damaged");
+        Write(Vault(20));
 
-        var with = Grants.Ok(await h.ListJournal(start: start, end: end));
+        var result = await h.ListJournal(id, start, end, limit);
 
-        Assert.Equal(Comparable(without), Comparable(with));
-    }
-
-    [Fact]
-    public async Task AResumeCall_SaysNothingAboutThem()
-    {
-        Write(Plain(1));
-        Write(Vault(2));
-        Write(Plain(3));
-        var first = Grants.Ok(await h.ListJournal(limit: 1));
-        Assert.Equal(["readNotGranted", "moreEntries"], Grants.WarningCodes(first));
-
-        var resumed = Grants.Ok(await h.ListJournal(end: Entries(first)[0].GetProperty("takenAtUtc").GetString()!, limit: 2));
-
-        Assert.Equal(2, Entries(resumed).Count);
-        Assert.Empty(Grants.WarningCodes(resumed));
+        Assert.Equal(Comparable(without), Comparable(Grants.Ok(result)));
+        Grants.AssertNothingLeaks(result);
+        AssertNoSecrets(result, "VAULT-TITLE", "readNotGranted");
     }
 
     [Fact]
@@ -362,23 +295,6 @@ public sealed class ListJournalToolTests : IDisposable
 
         Assert.Equal(Comparable(Grants.Ok(await h.ListJournal())), Comparable(Grants.Ok(await other.ListJournal())));
         Assert.Equal(h.Gateway.Calls.Distinct(), other.Gateway.Calls.Distinct());
-    }
-
-    [Fact]
-    public async Task TheFlag_IsTheSame_AfterASizeCut()
-    {
-        using var small = new VaultHarness(inlineMaxChars: 20_000);
-        var store = new JournalStore(small.Settings.Read);
-        store.Write(Vault(0) with { TakenAtUtc = T0.AddDays(-1) });
-        for (var i = 0; i < 100; i++)
-        {
-            store.Write(Plain(i) with { TakenAtUtc = T0.AddSeconds(i), Title = new string('x', 900) });
-        }
-
-        var root = Grants.Ok(await small.ListJournal(limit: 200));
-
-        Assert.InRange(Entries(root).Count, 1, 99);
-        Assert.Equal(["readNotGranted", "moreEntries"], Grants.WarningCodes(root));
     }
 
     [Fact]
@@ -397,7 +313,7 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Equal("{R}", entry.GetProperty("recycleBinId").GetString());
         Assert.Null(Title(entry));
         Assert.Equal("protectedSection", entry.GetProperty("titleHidden").GetString());
-        Assert.Contains("readNotGranted", Grants.WarningCodes(root));
+        Assert.Equal(["titlesNotChecked"], Grants.WarningCodes(root));
         AssertNoSecrets(result, "VAULT-TITLE", "Vault.one");
 
         h.Clock.Advance(TimeSpan.FromHours(2));
@@ -478,7 +394,7 @@ public sealed class ListJournalToolTests : IDisposable
         h.Grant(V.VaultPath, V.VaultId); // the old key
         var root = Grants.Ok(await h.ListJournal());
         Assert.Empty(Entries(root));
-        Assert.Equal(["readNotGranted"], Grants.WarningCodes(root));
+        Assert.Empty(Grants.WarningCodes(root));
 
         h.Grant(@"C:\vaults\Renamed.one", V.VaultId);
         var result = await h.ListJournal();
@@ -630,6 +546,42 @@ public sealed class ListJournalToolTests : IDisposable
     public void TitleCheck_AHierarchyEntry_GoesByItsNode(string kind, string objectId, string? expected) =>
         Assert.Equal(expected, TitleCheck.Check(Header(kind, objectId, "{NB}", string.Empty), Open("encrypted=\"true\"")).Hidden);
 
+    [Theory]
+    [InlineData("hierarchy", "G", "V", @"C:\n\G\V.one")] // its ID is gone, its place holds a protected section
+    [InlineData("onenoteBackup", "g", "v", @"C:\n\G\V.one")] // ignoring case
+    [InlineData("hierarchy", "", "Top", @"C:\n\Top.one")] // directly under the notebook
+    [InlineData("hierarchy", "G", "Plain", null)] // an unprotected section there proves nothing, and is never shown
+    [InlineData("hierarchy", "", "V", null)] // not its place
+    [InlineData("hierarchy", "G", null, null)]
+    [InlineData("hierarchy", "", "G", null)] // a section group isn't protected, whatever it holds
+    public void TitleCheck_AHierarchyEntry_WhoseIdIsGone_GoesByItsPlaceAndName(string kind, string path, string? name, string? key)
+    {
+        var xml = NotebookXml(
+            "<one:Section ID='{T}' name='Top' path='C:\\n\\Top.one' encrypted='true'/><one:SectionGroup ID='{G}' name='G'>"
+            + "<one:Section ID='{V}' name='V' path='C:\\n\\G\\V.one' encrypted='true'/><one:Section ID='{P}' name='Plain' path='C:\\n\\G\\Plain.one'/></one:SectionGroup>");
+        var open = OpenHierarchyNodes.Find(xml, _ => false);
+        var header = Header(kind, "{GONE}", "{NB}", path) with { Title = name };
+
+        var result = TitleCheck.Check(header, open);
+        Assert.Equal(key is null ? "notChecked" : "protectedSection", result.Hidden);
+        Assert.Equal(key is null ? [] : [key], result.SectionKeys);
+
+        // Only in the entry's own notebook.
+        Assert.Equal("notChecked", TitleCheck.Check(header with { NotebookPath = @"C:\other" }, open).Hidden);
+    }
+
+    [Fact]
+    public async Task AHierarchyEntry_WhoseIdIsGone_AtAProtectedSectionsPlace_NeedsItsGrant()
+    {
+        Write(Plain(1) with { SnapshotKind = JournalEntry.HierarchyKind, ObjectId = "{OLD}", ParentId = V.GroupId, ParentNamePath = "Group", Title = V.VaultName });
+
+        Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
+        h.Grant(V.VaultPath, V.VaultId); // the same-named section elsewhere
+        Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
+        h.Grant(V.GroupVaultPath, V.GroupVaultId);
+        Assert.Equal("protectedSection", Assert.Single(Entries(Grants.Ok(await h.ListJournal()))).GetProperty("titleHidden").GetString());
+    }
+
     [Fact]
     public void TitleCheck_AnIdFoundProtectedAndNot_IsProtected()
     {
@@ -640,7 +592,7 @@ public sealed class ListJournalToolTests : IDisposable
     // --- Files that can't be listed ----------------------------------------------------------------------------------
 
     [Fact]
-    public async Task DamagedNewerAndMisnamedFiles_AreSkippedAndSaid_AVanishedOneIsNot()
+    public async Task DamagedNewerAndMisnamedFiles_AreSkippedSilently_AsAVanishedOneIs()
     {
         var good = Write(Plain(1));
         File.WriteAllBytes(Path.Combine(folder, JournalFiles.EntryName(T0.AddMinutes(2), 1, Guid.NewGuid())), Encoding.UTF8.GetBytes("damaged"));
@@ -661,9 +613,7 @@ public sealed class ListJournalToolTests : IDisposable
         }));
 
         Assert.Equal(good.EntryId, Id(Assert.Single(Entries(root))));
-        Assert.Equal(["journalEntriesSkipped"], Grants.WarningCodes(root));
-        var message = Warning(root, "journalEntriesSkipped").GetProperty("message").GetString()!;
-        Assert.DoesNotMatch("[0-9]", message);
+        Assert.Empty(Grants.WarningCodes(root));
     }
 
     [Fact]
@@ -703,7 +653,7 @@ public sealed class ListJournalToolTests : IDisposable
         var root = Grants.Ok(await h.ListJournal());
 
         Assert.Single(Entries(root));
-        Assert.Contains("readNotGranted", Grants.WarningCodes(root));
+        Assert.Equal(["settingsInvalid"], Grants.WarningCodes(root));
         Assert.Contains(why, Warning(root, "settingsInvalid").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
@@ -727,7 +677,7 @@ public sealed class ListJournalToolTests : IDisposable
 
         Assert.Equal(seen.EntryId, Assert.Single(scan.Entries).Header.EntryId);
         Assert.Equal(seen.TakenAtUtc, scan.ResumeAtUtc); // never 11:02, 11:03 or 11:05
-        Assert.Equal((true, false, null, null), (scan.Stopped, scan.More, scan.LeftOut, scan.Skipped));
+        Assert.Equal((true, false), (scan.Stopped, scan.More));
     }
 
     [Fact]
@@ -757,7 +707,7 @@ public sealed class ListJournalToolTests : IDisposable
         // Each clock read during the first file moves it: past 5 s that file is given up and the next is listed.
         var skipped = Run(TimeSpan.FromSeconds(1));
         Assert.Equal(older.EntryId, Assert.Single(skipped.Entries).Header.EntryId);
-        Assert.Equal((false, true), (skipped.Stopped, skipped.Skipped));
+        Assert.False(skipped.Stopped);
 
         // Past 20 s the listing stops.
         var stopped = Run(TimeSpan.FromSeconds(21));
@@ -812,7 +762,7 @@ public sealed class ListJournalToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AStoppedScan_AdvisesNoTimePastTheCallers_AndNoFlag()
+    public async Task AStoppedScan_AdvisesNoTimePastTheCallers()
     {
         Write(Plain(1));
         Write(Vault(2));
@@ -820,7 +770,7 @@ public sealed class ListJournalToolTests : IDisposable
         Write(Plain(4));
         Write(Vault(5));
 
-        async Task<(Core.Results.ToolSuccess Success, Core.Results.ToolWarning Warning)> Run(string end, int stopAt, int limit = 50)
+        async Task<(Core.Results.ToolSuccess Success, Core.Results.ToolWarning Warning)> Run(string end, int stopAt)
         {
             var clock = new SteppedClock();
             var opened = 0;
@@ -834,25 +784,18 @@ public sealed class ListJournalToolTests : IDisposable
                     }
                 },
             };
-            var success = await useCase.ExecuteAsync(new ToolCallContext("c"), string.Empty, string.Empty, end, limit, TestContext.Current.CancellationToken);
+            var success = await useCase.ExecuteAsync(new ToolCallContext("c"), string.Empty, string.Empty, end, 50, TestContext.Current.CancellationToken);
             return (success, Assert.Single(success.Warnings, w => w.Code == "journalScanStopped"));
         }
 
         // Stopped in the left-out entry at 11:02: the advice is the last entry seen, 11:03:00.250, exactly.
         var open = await Run(string.Empty, 4);
         Assert.Contains("endTime \"2026-11-06T11:03:00.250Z\"", open.Warning.UserAction, StringComparison.Ordinal);
-        Assert.DoesNotContain(open.Success.Warnings, w => w.Code == "readNotGranted");
-        Assert.Contains("isn't said", open.Warning.Message, StringComparison.Ordinal);
+        Assert.Single(open.Success.Warnings);
 
         // With that endTime and a stop right after it there's nothing to go on with: never the caller's own or a later time.
         var resumed = await Run("2026-11-06T11:03:00.250Z", 2);
         Assert.DoesNotContain("endTime \"", resumed.Warning.UserAction, StringComparison.Ordinal);
-        Assert.DoesNotContain("isn't said", resumed.Warning.Message, StringComparison.Ordinal);
-
-        // The list was full when the time ran out: moreEntries has the endTime, this has none.
-        var full = await Run(string.Empty, 4, limit: 1);
-        Assert.Contains(full.Success.Warnings, w => w.Code == "moreEntries");
-        Assert.DoesNotContain("endTime", full.Warning.UserAction, StringComparison.Ordinal);
 
         // Nothing seen at all.
         Assert.DoesNotContain("endTime \"", (await Run(string.Empty, 1)).Warning.UserAction, StringComparison.Ordinal);
@@ -907,7 +850,7 @@ public sealed class ListJournalToolTests : IDisposable
 
         Assert.Empty(Entries(root));
         Assert.Empty(opened);
-        Assert.Equal(["journalEntriesSkipped"], Grants.WarningCodes(root));
+        Assert.Empty(Grants.WarningCodes(root));
     }
 
     [Fact]

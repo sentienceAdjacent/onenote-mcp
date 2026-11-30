@@ -20,8 +20,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// <item>Then the files are scanned off the caller's thread (<see cref="JournalListing"/>).</item>
 /// <item>An entry protected at the snapshot is listed, without its title, only when a read grant for its exact <c>SectionKey</c> is
 /// held at the call's start; a plain entry whose section <see cref="TitleCheck"/> finds protected now, only with one for that
-/// section's current <c>SectionKey</c> (Phill, 2026-11-29). Otherwise both are left out alike: one <c>readNotGranted</c> warning
-/// says some were, never how many, and only when no time range was given and the whole journal was looked through.</item>
+/// section's current <c>SectionKey</c> (Phill, 2026-11-29). Otherwise neither is ever listed, and nothing
+/// in the result says so (Phill, 2026-11-29).</item>
 /// <item>Every entry has a <c>title</c> (empty for an untitled one) or a <c>titleHidden</c>.</item>
 /// <item>The oldest entries are dropped until the text block fits <c>results.inlineMaxChars</c> (AD-20), at least one kept.</item>
 /// </list>
@@ -30,15 +30,6 @@ public sealed class ListJournalUseCase(IOneNoteGateway gateway, ReadAccess acces
 {
     public const int DefaultLimit = 50;
     public const int MaxLimit = 200;
-
-    /// <summary>
-    /// What to do about left-out entries. A grant is for a section's current path, and an entry goes by the path it was taken
-    /// at, so it warns that a later grant may not list them.
-    /// </summary>
-    public static string LeftOutUserAction { get; } =
-        "Listing them needs the user's permission to read the section, which you can't give. Tell the user, and if they want it, they can run "
-        + GrantCli.Run("--read-section \"<section name>\"") + ", or accept the dialog that appears when you read one of the section's pages "
-        + "(get_page_content) in a client that supports it, such as Claude Code. Then repeat this call. A grant given after the section was renamed, moved or deleted doesn't list entries taken while it was protected before that.";
 
     /// <summary>The longest title shown, in UTF-16 characters.</summary>
     public const int MaxTitleChars = 1_000;
@@ -66,7 +57,6 @@ public sealed class ListJournalUseCase(IOneNoteGateway gateway, ReadAccess acces
         IReadOnlyList<ToolWarning> before =
         [
             .. InvalidSettings(snapshot) is { } invalid ? [invalid] : Array.Empty<ToolWarning>(),
-            .. NotListedWarnings(scan),
             .. hierarchyWarnings,
         ];
 
@@ -79,10 +69,9 @@ public sealed class ListJournalUseCase(IOneNoteGateway gateway, ReadAccess acces
             {
                 warnings.Add(More(entries[count - 1].TakenAtUtc, bySize: count < entries.Count));
             }
-
-            if (scan.Stopped && !(cut && filter.HasTimeRange))
+            else if (scan.Stopped)
             {
-                warnings.Add(Stopped(scan, filter, cut));
+                warnings.Add(Stopped(scan, filter));
             }
 
             var success = new ToolSuccess(null, new ToolMeta(context.CorrelationId, JournalEntries: entries[..count]), warnings);
@@ -186,41 +175,21 @@ public sealed class ListJournalUseCase(IOneNoteGateway gateway, ReadAccess acces
             "Ask the user to fix settings.json, or to update OneNoteMcp if a newer version wrote it.");
     }
 
-    private static IEnumerable<ToolWarning> NotListedWarnings(JournalScan scan)
-    {
-        if (scan.LeftOut == true)
-        {
-            yield return new ToolWarning(
-                ToolWarnings.ReadNotGranted,
-                "Some journal entries of password-protected sections without a read grant were left out. This is said of the whole journal, whatever objectId or limit was asked for.",
-                LeftOutUserAction);
-        }
-
-        if (scan.Skipped == true)
-        {
-            yield return new ToolWarning(
-                ToolWarnings.JournalEntriesSkipped,
-                "Some journal entry files couldn't be listed: damaged, in use, too slow to read, a link, not the entry their name says, or written by a newer version of OneNoteMcp. This is said of the whole journal.",
-                "If the entry you need isn't listed, tell the user, who can update OneNoteMcp or look at the journal folder.");
-        }
-    }
-
     private static ToolWarning More(string endTime, bool bySize) => new(
         ToolWarnings.MoreEntries,
         "There are more matching entries, older than the last one listed.",
         $"To see them, call list_journal again with the same arguments and endTime \"{endTime}\" (the last entry's takenAtUtc; that entry is listed again). If that returns nothing new, "
             + (bySize ? "ask the user to raise results.inlineMaxChars in settings.json: the list was cut to fit it." : "use a larger limit."));
 
-    private static ToolWarning Stopped(JournalScan scan, JournalFilter filter, bool cut)
+    private static ToolWarning Stopped(JournalScan scan, JournalFilter filter)
     {
         // Only ever the time of an entry the caller may see (JournalScan), so no left-out entry's time is given.
-        var resume = !cut && scan.ResumeAtUtc is { } at && !(at >= filter.EndUtc) ? SettingsWriter.Format(at) : null;
+        var resume = scan.ResumeAtUtc is { } at && !(at >= filter.EndUtc) ? SettingsWriter.Format(at) : null;
         return new ToolWarning(
             ToolWarnings.JournalScanStopped,
-            $"Looking through the journal took over {JournalListing.Budget.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s, so older entries weren't looked at"
-                + (filter.HasTimeRange ? "." : ", and whether any were left out or skipped isn't said."),
-            cut ? "Go on as moreEntries says."
-                : resume is not null ? $"To go on, call list_journal again with the same arguments and endTime \"{resume}\" (some entries may be listed again)."
+            $"Looking through the journal took over {JournalListing.Budget.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s, so older entries weren't looked at.",
+            resume is not null
+                ? $"To go on, call list_journal again with the same arguments and endTime \"{resume}\" (some entries may be listed again)."
                 : "Tell the user the journal folder is too slow, or holds too much, to search this way; an earlier endTime may still work.");
     }
 }

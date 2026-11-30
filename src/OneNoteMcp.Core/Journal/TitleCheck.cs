@@ -35,6 +35,8 @@ public sealed record TitleCheckResult(string? Hidden, IReadOnlyList<string> Sect
 /// <c>parentNamePath</c>: any protected one is protected; exactly one, unprotected, shows the title only when nothing open holds a
 /// protected section, because a protected and renamed or moved section could be the entry's own with a new one at its old name
 /// (one that was deleted, or moved to a notebook that isn't open, can't be seen).</item>
+/// <item>When a hierarchy entry's node isn't there, a live protected section in its notebook at <c>parentNamePath</c> plus the
+/// node's name is protected; nothing else found that way shows the title. A section group isn't protected, whatever it holds.</item>
 /// </list>
 /// </summary>
 public static class TitleCheck
@@ -70,7 +72,7 @@ public static class TitleCheck
             JournalEntry.HierarchyKind or JournalEntry.OnenoteBackupKind =>
                 nodes.Any(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal)) || notebooks.Any(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal))
                     ? TitleCheckResult.Shown
-                    : TitleCheckResult.Unknown,
+                    : Node(header, nodes),
             _ => TitleCheckResult.Unknown,
         };
     }
@@ -87,6 +89,17 @@ public static class TitleCheck
         return byName.Where(s => s.IsProtected).ToList() is { Count: > 0 } found ? Protected(found)
             : byName.Count == 1 && !anyProtected ? TitleCheckResult.Shown
             : TitleCheckResult.Unknown;
+    }
+
+    /// <summary>
+    /// A hierarchy entry's node whose ID is gone: its name path is <c>parentNamePath</c> and the node's name, which the entry's
+    /// title holds. A protected section there is the node, as far as can be told; anything else is unknown, never shown.
+    /// </summary>
+    private static TitleCheckResult Node(JournalEntryHeader header, List<OpenHierarchyNode> nodes)
+    {
+        var path = header.ParentNamePath.Length == 0 ? header.Title ?? string.Empty : header.ParentNamePath + "/" + header.Title;
+        var found = nodes.Where(n => n.IsSection && n.IsProtected && n.IsLive && JournalTargets.SamePath(n.NameSegments, path)).ToList();
+        return found.Count > 0 ? Protected(found) : TitleCheckResult.Unknown;
     }
 
     private static TitleCheckResult Protected(IEnumerable<OpenHierarchyNode> found) =>

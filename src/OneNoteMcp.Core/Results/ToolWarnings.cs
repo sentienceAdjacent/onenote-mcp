@@ -255,13 +255,6 @@ public static class ToolWarnings
     public const string JournalScanStopped = "journalScanStopped";
 
     /// <summary>
-    /// <c>list_journal</c> (backlog 27): some entry files couldn't be listed: damaged, in use, too slow, a link, not the entry their
-    /// name says, or written by a newer server. Never how many, and, like its <c>readNotGranted</c>, only with no time range and
-    /// the whole journal looked through.
-    /// </summary>
-    public const string JournalEntriesSkipped = "journalEntriesSkipped";
-
-    /// <summary>
     /// <c>list_journal</c> (backlog 27): OneNote's hierarchy couldn't be read, so no title was shown (<c>titleHidden: notChecked</c>).
     /// Names the error code only.
     /// </summary>

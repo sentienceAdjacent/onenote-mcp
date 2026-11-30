@@ -76,6 +76,8 @@ deferred: []
 
 ## Tasks & Acceptance
 
+These tasks describe the first build. What they, the intent contract's matrix and the Design Notes say of counts, `WithheldEntries`, skipped-file warnings, the COM call and its timing, and a plain entry protected now is superseded by the Plan Change Log.
+
 **Execution:**
 - [x] `src/OneNoteMcp.Core/Journal/JournalEntryHeader.cs` -- streaming reader over the gzip JSON: a small hand-written top-level tokenizer that captures wanted members (raw value capped at 64 KB, else unreadable), skips others without buffering (strings with escapes, nested values, scalars), stops at top-level `xml`, checks a 1 GiB decompressed cap and the token per buffer. A callback on `sectionKey` lets it stop before the blob when no grant is held (only after `schemaVersion` was read and isn't newer). `protected` with no `sectionKey`, an empty required member (`entryId`, `objectId`, `operation`), truncation or bad JSON is unreadable. -- stream past the XML
 - [x] `src/OneNoteMcp.Core/Journal/JournalFiles.cs` -- parse the GUID from an entry's name.
@@ -109,6 +111,11 @@ deferred: []
   3. Accepted: a page moved into a protected section keeps its old titles. 4. Name-path titles stay strict.
   5. Reader and listing hardened (256 members, 5 s a file, 20 s in all including the folder read, links never opened, required members before `xml`); `title` or `titleHidden` always; sections outside any notebook count.
   - Mutation check: 24 single-line mutants of these rules, each failing at least one test of the two list_journal test classes; two survived at first (the budget inside a file, the ID filter before rule 2's check) and got tests.
+- 2026-11-29, Phill's final answers (Inbox), relayed by the main session; they supersede point 1 above:
+  1. No left-out signal at all, and no whole-journal pass: a call stops once it has its entries. The skipped-files warning is dropped too, since a damaged or newer file may be a protected entry's. Case against: a damaged journal is silent here. Left: what reading time shows (Deferred, open).
+  2. A hierarchy or backup entry whose node's ID is gone: a protected section at its place and name makes it protected. A section group doesn't apply: it is never protected, and found by its ID its name is shown whatever it holds.
+  3. Accepted: an uncheckable plain entry (notebook closed, section renamed) is listed untitled. `restoredFrom` and `parentId` stay left out.
+  - Mutation check: 8 single-line mutants (5 of the place-and-name match, 3 of the cut and resume rules) each fail at least one test. Verified: build 0 warnings, 0 errors; "Passed! - Failed: 0, Passed: 4572, Skipped: 3, Total: 4575".
 
 ## Review Triage Log
 
@@ -125,6 +132,8 @@ deferred: []
 
 ## Design Notes
 
+Of the first build; superseded where the Plan Change Log differs.
+
 **Title check.** One root `sections` read, only when a listed plain entry has a title. The entry's notebook must be open (`NotebookKey`, `GrantKeys.Comparer`), else `notChecked`.
 - Page entry: its section is `parentId` in that notebook, recycle bin included: protected hides it, else shown. Not found by ID (a reopen or protecting changes the ID, AD-21): a live section at `parentNamePath` (ignoring case), if any such is protected, is `protectedSection`; exactly one, unprotected, shows the title only when no open notebook holds a protected section (review: was "that notebook"), because a protected and renamed or moved section could be the entry's own with a new one at its old name; anything else `notChecked`.
 - Hierarchy or backup entry: `objectId` in that notebook. A section group or the notebook itself shows its name; a section by its flag; not found is `notChecked`.
@@ -134,7 +143,7 @@ deferred: []
 
 **The count.** Phill's answer is followed: one count. A count after the ID filter would tell a caller without the grant whether an ID it holds, or a protected section (its ID is visible), has entries; so it is taken before that filter. A narrow time window still shows how many protected entries, of all sections together, fall in it.
 
-**Open for Phill** at the first build (answered 2026-11-29, see Plan Change Log; 4 is left for before 0.11 is tagged):
+**Open for Phill** at the first build (all answered or left as built 2026-11-29, see Plan Change Log):
 1. The count in a time window: a better rule may be no count (a fixed note instead) when `startTime` or `endTime` is given.
 2. A plain entry whose section is protected now: listed without its title, read as "from a password-protected section" in AD-8's sense (protected at the snapshot). The alternative is to treat it as protected and need the grant.
 3. The title stays hidden in a protected section even when the read grant is held.
@@ -150,10 +159,12 @@ deferred: []
 
 Status: built
 
+The lines below are of the first build, except where they say otherwise; the Plan Change Log has what replaced them.
+
 - **Change:** the read-only `list_journal` tool (contract 0.11, 36 tools), its streaming header reader, title check, tests, spine, skill and README.
 - **Files:** `Core/Journal/{JournalEntryHeader,JournalListing,TitleCheck}.cs` (new: reading, listing, titles), `Core/UseCases/ListJournalUseCase.cs` (new), `Xml/OpenHierarchyNodes.cs` (new), `Server/Tools/ListJournalTool.cs` (new), `ReadAccess`, `JournalFiles`, `JournalTargets`, `ToolMeta`, `ToolWarnings`, `ServerSetup` (additions); tests and contract snapshot; spine, memlog, guide, page-writes, hierarchy-writes, README.
 - **Review:** 7 findings, all patched (4 medium, 3 low); none deferred or rejected.
 - **Follow-up review:** by the rule (two or more medium patches) it would be recommended; three of the four were missing sentences in documents, and the fourth, the title check, is small and tested. Set true because the rule says so: the unverified risk is the title check across notebooks.
 - **Verification (first build, 2026-11-29):** build 0 warnings, 0 errors; `dotnet test tests/OneNoteMcp.Tests`: "Passed! - Failed: 0, Passed: 4528, Skipped: 3, Total: 4531" (the three skips are in `ProtectedByPathToolTests`, which this change doesn't touch).
-- **Not done:** the Fable review of the spine text and Phill's approval of it; the live check against OneNote (a lost ID found by page and by section ID; a title hidden after a section is protected, and after a reopen; with OneNote not running; a protected entry with and without a grant; a large real journal's scan time).
-- **Residual risks:** a section moved to a notebook that isn't open and protected there, with a new section at its old name, still shows the old title (needs no protected section in any open notebook). Scan speed on a 2 GB journal is unmeasured; the 20 s stop bounds it.
+- **Not done (as of the final answers):** the Fable recheck of the spine text and Phill's approval of it; the live check against OneNote (a lost ID found by page and by section ID; an entry not listed after its section is protected, its title after a reopen; with OneNote not running; a protected entry with and without a grant; a large real journal's scan time).
+- **Residual risks:** a section moved to a notebook that isn't open and protected there, with a new section at its old name, still shows the old title (needs no protected section in any open notebook). Scan speed on a 2 GB journal is unmeasured; the 20 s stop bounds it, except where one file-system call hangs (a dead network share).
