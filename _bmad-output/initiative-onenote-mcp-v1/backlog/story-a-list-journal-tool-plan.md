@@ -3,7 +3,7 @@ title: 'A list_journal tool'
 type: 'feature'
 ticket: '27'
 created: '2026-11-29'
-status: 'built'
+status: done
 baseline_revision: '93d8fead9b9e4d8020b38d9f24bf36d01a8659b6'
 route: 'full'
 route_source: 'auto'
