@@ -3,7 +3,7 @@ title: "A recording's Outline changes its hash on every read"
 type: 'bugfix'
 ticket: '34'
 created: '2026-11-28'
-status: 'built'
+status: done
 baseline_revision: '90dfec967da5603ab502e1b5b30c436bd8a0cffe'
 route: 'oneshot'
 route_source: 'auto'
