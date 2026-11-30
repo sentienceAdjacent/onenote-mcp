@@ -16,7 +16,7 @@ estimate: ""
 
 ## Description
 
-`restore_from_journal` doesn't check what OneNote kept. `RestoreFromJournalUseCase.CallAsync` (`src/OneNoteMcp.Core/UseCases/RestoreFromJournalUseCase.cs:324-371`) sends the content in one `UpdatePageContent` and builds `binaryMissing` from what it left out of the XML and, when OneNote refused the files, from the retry without them. It never re-reads the new page after a write that succeeds. So if OneNote accepts the XML but drops a recording (`one:MediaFile`) or other media in it, the restore answers `ok` with no `binaryMissing` for it.
+`restore_from_journal` doesn't check what OneNote kept. `CallAsync` of `RestoreFromJournalUseCase`'s nested `Restore` class (`src/OneNoteMcp.Core/UseCases/RestoreFromJournalUseCase.cs:324-371`) sends the content in one `UpdatePageContent` and builds `binaryMissing` from what it left out of the XML and, when OneNote refused the files, from the retry without them. It never re-reads the new page after a write that succeeds. So if OneNote accepts the XML but drops a recording (`one:MediaFile`) or other media in it, the restore answers `ok` with no `binaryMissing` for it.
 
 Read from the code by backlog 34's reviews (2026-11-28), not observed. It predates backlog 34, and applies to attachments and images too.
 

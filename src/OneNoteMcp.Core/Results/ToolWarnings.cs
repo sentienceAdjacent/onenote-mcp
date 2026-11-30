@@ -81,13 +81,14 @@ public static class ToolWarnings
     /// <summary>After a page write, an Outline that was sent has fewer media files (recordings) than were sent in it (AD-7; Phill, 2026-11-28, backlog 34).</summary>
     public const string MediaLost = "mediaLost";
 
-    /// <summary>The page (or, after a rename or reorder, the node) couldn't be re-read after a write that succeeded, so what OneNote kept wasn't checked (AD-7).</summary>
+    /// <summary>The page (or, after a rename or reorder, the node; after a restore from the journal, the new page) couldn't be re-read after a write that succeeded, so what OneNote kept wasn't checked (AD-7, AD-8).</summary>
     public const string ReadBackFailed = "readBackFailed";
 
     /// <summary>
     /// <c>restore_from_journal</c> restored the page without some of its binaries: images the snapshot lacked, and each
     /// attachment, media file or other object it couldn't send (no temporary copy left, a path outside the temp folder,
-    /// or refused by OneNote) (AD-8; 2.11 plan Q2). Counts by kind only, never IDs or content.
+    /// or refused by OneNote) (AD-8; 2.11 plan Q2), or each image, attachment or media file that was sent but wasn't on the
+    /// new page when it was re-read (backlog 35). Counts by kind only, never IDs or content.
     /// </summary>
     public const string BinaryMissing = "binaryMissing";
 
