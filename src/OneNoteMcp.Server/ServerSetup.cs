@@ -160,6 +160,13 @@ public static class ServerSetup
                 entry => OpenNotebookLog.Called(logger, entry));
         });
         services.AddSingleton(sp => new ListGrantsUseCase(sp.GetRequiredService<IOneNoteGateway>(), sp.GetRequiredService<SettingsStore>().Read, TimeProvider.System, sp.GetRequiredService<ReadAccess>()));
+        // Backlog 27: list_journal, reading the journal folder settings.json names, re-read at every call.
+        services.AddSingleton(sp => new ListJournalUseCase(
+            sp.GetRequiredService<IOneNoteGateway>(),
+            sp.GetRequiredService<ReadAccess>(),
+            sp.GetRequiredService<SettingsStore>().Read,
+            TimeProvider.System,
+            sp.GetRequiredService<ITextBlockMeasure>()));
 
         // Writes (AD-7): the machine-wide write lock (AD-18), logging each hold with IDs and timings only (AD-13); the
         // write-grant check, re-reading settings.json at every check (AD-10); and the step runner.
@@ -319,6 +326,7 @@ public static class ServerSetup
             .WithTools<OpenNotebookTool>(EnvelopeJson.Options)
             .WithTools<QuickFilingTool>(EnvelopeJson.Options)
             .WithTools<ListGrantsTool>(EnvelopeJson.Options)
+            .WithTools<ListJournalTool>(EnvelopeJson.Options)
             .WithTools<CreatePageTool>(EnvelopeJson.Options)
             .WithTools<UpdatePageContentTool>(EnvelopeJson.Options)
             .WithTools<DeletePageContentTool>(EnvelopeJson.Options)

@@ -84,6 +84,9 @@ internal sealed class VaultGateway : IOneNoteGateway
 
     public IEnumerable<string> ContentCalls => Calls.Where(c => c.StartsWith("GetPageContent:", StringComparison.Ordinal) || c.StartsWith("GetBinaryPageContent:", StringComparison.Ordinal));
 
+    /// <summary>When set, every GetHierarchy fails with it (backlog 27: list_journal's titles).</summary>
+    public OneNoteException? HierarchyError { get; set; }
+
     /// <summary>Renames or moves the Vault: its <c>path</c> changes, as OneNote reports after the user renames it.</summary>
     public void MoveVault(string newPath) => Find(VaultId)!.SetAttributeValue("path", newPath);
 
@@ -93,6 +96,11 @@ internal sealed class VaultGateway : IOneNoteGateway
     public Task<string> GetHierarchyAsync(string startNodeId, HierarchyScope scope, CancellationToken ct)
     {
         Calls.Add($"GetHierarchy:{startNodeId}:{scope}");
+        if (HierarchyError is { } error)
+        {
+            return Task.FromException<string>(error);
+        }
+
         if (startNodeId.Length == 0)
         {
             var root = new XElement(One + "Notebooks", Render(notebook, scope == HierarchyScope.Self ? HierarchyScope.Notebooks : scope, isStart: false));
@@ -463,6 +471,13 @@ internal sealed class VaultHarness : IDisposable
     {
         var useCase = new ListGrantsUseCase(Gateway, Settings.Read, Clock, Access);
         return Runner.RunAsync("list_grants", useCase, (c, ct) => useCase.ExecuteAsync(c, ct), Ct);
+    }
+
+    /// <summary>Backlog 27: <c>list_journal</c> over the harness's temporary journal folder.</summary>
+    public Task<CallToolResult> ListJournal(string objectId = "", string start = "", string end = "", int limit = 50, Action<string>? beforeOpen = null)
+    {
+        var useCase = new ListJournalUseCase(Gateway, Access, Settings.Read, Clock, EnvelopeMeasure.Instance) { BeforeOpen = beforeOpen };
+        return Runner.RunAsync("list_journal", useCase, (c, ct) => useCase.ExecuteAsync(c, objectId, start, end, limit, ct), Ct);
     }
 
     /// <summary>Stores a read grant for <paramref name="path"/> as the CLI would.</summary>
