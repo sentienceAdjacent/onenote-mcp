@@ -142,6 +142,48 @@ public static class RestoredPage
     public static bool HasTitle(string pageXml) =>
         OneNoteXml.RequireRoot(OneNoteXml.Parse(pageXml), "Page").Element(OneNoteXml.One + "Title") is not null;
 
+    /// <summary>No binaries of any kind.</summary>
+    public static IReadOnlyDictionary<string, int> NoBinaries { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// How many images, attachments and media files <paramref name="pageXml"/> holds anywhere, by kind; a kind it has none
+    /// of isn't listed (backlog 35). Ink isn't counted: whether OneNote keeps a page's ink as the same number of elements
+    /// isn't known. Throws <see cref="OneNoteXmlException"/> when the XML isn't a well-formed <c>one:Page</c>.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> Binaries(string pageXml)
+    {
+        ArgumentNullException.ThrowIfNull(pageXml);
+        var root = OneNoteXml.RequireRoot(OneNoteXml.Parse(pageXml), "Page");
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var element in root.Descendants())
+        {
+            var kind = element.Name == OneNoteXml.One + "Image" ? ImageKind
+                : element.Name == OneNoteXml.One + "InsertedFile" ? AttachmentKind
+                : element.Name == OneNoteXml.One + "MediaFile" ? MediaKind
+                : null;
+            if (kind is not null)
+            {
+                counts[kind] = counts.GetValueOrDefault(kind) + 1;
+            }
+        }
+
+        return counts;
+    }
+
+    /// <summary>
+    /// How many fewer of each kind in <paramref name="sent"/> (<see cref="Binaries"/> of the XML written) the re-read
+    /// <paramref name="afterXml"/> holds; a kind with no shortfall isn't listed (backlog 35). Counts over the whole page:
+    /// a new page has no IDs in common with what was sent. Throws <see cref="OneNoteXmlException"/> as
+    /// <see cref="Binaries"/> does.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> Lost(IReadOnlyDictionary<string, int> sent, string afterXml)
+    {
+        ArgumentNullException.ThrowIfNull(sent);
+        var after = Binaries(afterXml);
+        return sent.Where(k => k.Value > after.GetValueOrDefault(k.Key))
+            .ToDictionary(k => k.Key, k => k.Value - after.GetValueOrDefault(k.Key), StringComparer.Ordinal);
+    }
+
     private static IEnumerable<XElement> TopLevel(string pageXml)
     {
         ArgumentNullException.ThrowIfNull(pageXml);

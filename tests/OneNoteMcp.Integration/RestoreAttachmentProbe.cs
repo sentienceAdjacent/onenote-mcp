@@ -18,7 +18,7 @@ namespace OneNoteMcp.Integration;
 /// sent with only <c>pathCache</c> (its own temporary copy). On a fresh page in MCP Test's <c>Seed</c> section it inserts a
 /// small text file, lets <c>update_page_content</c> snapshot the page, restores that entry, and prints
 /// <c>RESULT restore-attachment: kept|dropped|error &lt;hex&gt;</c>: kept when the restored page holds the attachment,
-/// dropped when it doesn't (the restore's <c>binaryMissing</c> says whether it was never sent or OneNote refused it), error
+/// dropped when it doesn't (the restore's <c>binaryMissing</c> says whether it was never sent, OneNote refused it, or OneNote took it and the re-read didn't find it, backlog 35), error
 /// when the restore failed. Paths are never printed. The pages stay in Seed; the temporary files are deleted. Never run by
 /// the build.
 /// </summary>
@@ -90,7 +90,7 @@ public sealed class RestoreAttachmentProbe(ITestOutputHelper output) : IDisposab
             var kept = page.Descendants(One + "InsertedFile").Any();
             var warning = restored.Warnings.FirstOrDefault(w => w.Code == ToolWarnings.BinaryMissing);
             output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"restored page {restored.Meta.PageId}; binaryMissing={warning is not null} refusedByOneNote={warning?.Message.Contains("refused", StringComparison.Ordinal) ?? false}"));
+                $"restored page {restored.Meta.PageId}; binaryMissing={warning is not null} refusedByOneNote={warning?.Message.Contains("refused", StringComparison.Ordinal) ?? false} sentButNotKept={warning?.Message.Contains("Sent, but not on the new page", StringComparison.Ordinal) ?? false}"));
             result = kept ? "kept" : "dropped";
         }
         catch (OneNoteException ex)

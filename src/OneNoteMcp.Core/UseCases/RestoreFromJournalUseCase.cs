@@ -26,6 +26,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// <item value="7">Step 7: the <c>Recovered</c> section if needed, the page, the template objects deleted (Q4), the
 /// content written with the new page's own date. A write that carried kept attachments and was refused gets one more
 /// try without them, into the page only if it is still empty (Q2). A failure after the page exists names it (Q3).</item>
+/// <item>Between 7 and 8, under the lock (backlog 35): the new page is re-read, when the content written held an image,
+/// attachment or media file, and what it lacks is added to <c>binaryMissing</c>. Nothing is ever written because of it.</item>
 /// </list>
 /// Messages carry IDs, counts and the entry's file name only: never a title, page content or a protected entry's
 /// <c>parentNamePath</c> (AD-9, AD-13, AD-21).
@@ -44,12 +46,16 @@ public sealed class RestoreFromJournalUseCase : IUseCase
     public const string UnknownEntryUserAction =
         "Check the entry ID. Journal entries are kept for 30 days (journal.retentionDays), then pruned; an older entry can't be restored.";
 
+    /// <summary>The wait before the new page is re-read a second time, only when the first re-read holds fewer binaries than were sent (backlog 35).</summary>
+    public static readonly TimeSpan RecheckDelay = TimeSpan.FromSeconds(2);
+
     private readonly IOneNoteGateway gateway;
     private readonly WriteAccess access;
     private readonly WritePipeline pipeline;
     private readonly Func<SettingsSnapshot> settings;
     private readonly Func<string, bool> keepPathCache;
     private readonly Func<OneDriveFolders> oneDrive;
+    private readonly Func<TimeSpan, CancellationToken, Task> recheckDelay;
 
     /// <param name="gateway">The gateway.</param>
     /// <param name="access">The write-grant check (AD-6).</param>
@@ -57,7 +63,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
     /// <param name="settings">Reads <c>settings.json</c> for <c>journal.path</c>, at every call.</param>
     /// <param name="keepPathCache">Which attachment <c>pathCache</c>s may be sent (Q2); <see cref="RestoreAttachments.Keeps(string)"/> when null.</param>
     /// <param name="oneDrive">The OneDrive folders on this machine, for the protected-by-path rule (backlog 13); none known when null.</param>
-    public RestoreFromJournalUseCase(IOneNoteGateway gateway, WriteAccess access, WritePipeline pipeline, Func<SettingsSnapshot> settings, Func<string, bool>? keepPathCache = null, Func<OneDriveFolders>? oneDrive = null)
+    /// <param name="recheckDelay">The wait before the second re-read (<see cref="RecheckDelay"/>); <see cref="Task.Delay(TimeSpan, CancellationToken)"/> when null.</param>
+    public RestoreFromJournalUseCase(IOneNoteGateway gateway, WriteAccess access, WritePipeline pipeline, Func<SettingsSnapshot> settings, Func<string, bool>? keepPathCache = null, Func<OneDriveFolders>? oneDrive = null, Func<TimeSpan, CancellationToken, Task>? recheckDelay = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(access);
@@ -69,6 +76,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
         this.settings = settings;
         this.keepPathCache = keepPathCache ?? RestoreAttachments.Keeps;
         this.oneDrive = oneDrive ?? (() => OneDriveFolders.None);
+        this.recheckDelay = recheckDelay ?? Task.Delay;
     }
 
     public OperationClass Class => OperationClass.Create;
@@ -89,7 +97,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 retryable: false);
         }
 
-        var restore = new Restore(gateway, access, settings, keepPathCache, oneDrive, id);
+        var restore = new Restore(gateway, access, settings, keepPathCache, oneDrive, recheckDelay, id);
         var result = await pipeline.RunAsync(context, restore, ct).ConfigureAwait(false);
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ParentId: result.SectionId, PageId: result.PageId), result.Warnings);
     }
@@ -98,7 +106,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
     private sealed record Restored(string PageId, string SectionId, IReadOnlyList<ToolWarning> Warnings);
 
     /// <summary>The <c>Create</c> class's steps for one restore.</summary>
-    private sealed class Restore(IOneNoteGateway gateway, WriteAccess access, Func<SettingsSnapshot> settings, Func<string, bool> keepPathCache, Func<OneDriveFolders> oneDrive, Guid entryId) : WriteOperation<Restored>
+    private sealed class Restore(IOneNoteGateway gateway, WriteAccess access, Func<SettingsSnapshot> settings, Func<string, bool> keepPathCache, Func<OneDriveFolders> oneDrive, Func<TimeSpan, CancellationToken, Task> recheckDelay, Guid entryId) : WriteOperation<Restored>
     {
         private const string FileName = RecoveredSectionName + SectionFileNames.Extension;
 
@@ -108,6 +116,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
         private NotebookSection? target;
         private string? fallback;
         private string? createdPageId;
+        private RestoredPageXml? written;
+        private int refused;
 
         public override OperationClass Class => OperationClass.Create;
 
@@ -329,7 +339,6 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             var pageId = createdPageId;
 
             RestoredPageXml sent;
-            var refused = 0;
             try
             {
                 var date = await ClearTemplateAsync(pageId, ct).ConfigureAwait(false);
@@ -367,7 +376,73 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                     ex.Retryable);
             }
 
-            return new Restored(pageId, sectionId, Warnings(sent, refused));
+            written = sent;
+            return new Restored(pageId, sectionId, Warnings(sent, RestoredPage.NoBinaries));
+        }
+
+        /// <summary>
+        /// Backlog 35: compares the new page's images, attachments and media files with those in the XML finally sent, so
+        /// what restore left out or OneNote refused isn't counted again. A shortfall is re-read once more after
+        /// <see cref="RecheckDelay"/>, in case OneNote hadn't settled the page; the last read that answered decides. Reads
+        /// only: the write is never repeated. In a protected section it runs under the write grant (AD-7, AD-21).
+        /// </summary>
+        public override async Task<Restored> AfterCallAsync(Restored result, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            var sent = written ?? throw new InvalidOperationException("Step 7 hasn't written the page.");
+            var binaries = RestoredPage.Binaries(sent.Xml);
+            if (binaries.Count == 0)
+            {
+                return result;
+            }
+
+            var lost = await LostAsync(result.PageId, binaries, ct).ConfigureAwait(false);
+            if (lost.Count == 0)
+            {
+                return result;
+            }
+
+            var confirmed = true;
+            try
+            {
+                await recheckDelay(RecheckDelay, ct).ConfigureAwait(false);
+                lost = await LostAsync(result.PageId, binaries, ct).ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // The first re-read answered: whatever stops the second, its counts are reported (AD-8).
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                // The first re-read's counts stand: it did answer. The message says they weren't confirmed.
+                confirmed = false;
+            }
+
+            return result with { Warnings = Warnings(sent, lost, confirmed) };
+        }
+
+        /// <summary>The re-read threw (its deadline or a cancel included): the restore stands, with <c>readBackFailed</c>.</summary>
+        public override Restored AfterCallFailed(Restored result, Exception exception)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            ArgumentNullException.ThrowIfNull(exception);
+            var why = exception switch
+            {
+                OneNoteException one => one.Code.ToString(),
+                OperationCanceledException => "the write's deadline or a cancel",
+                _ => exception.GetType().Name,
+            };
+            return result with
+            {
+                Warnings = [.. result.Warnings, new ToolWarning(
+                    ToolWarnings.ReadBackFailed,
+                    $"The page was restored as {result.PageId}, but it couldn't be re-read afterwards ({why}), so whether OneNote kept the images, attachments and media sent wasn't checked.",
+                    "Don't restore the entry again: the new page exists. Read the page (get_page_content), or ask the user to look at it in OneNote if you can't read it, to check that its images, attachments and recordings are there.")],
+            };
+        }
+
+        private async Task<IReadOnlyDictionary<string, int>> LostAsync(string pageId, IReadOnlyDictionary<string, int> binaries, CancellationToken ct)
+        {
+            var after = await gateway.GetPageContentAsync(pageId, PageInfo.Basic, ct).ConfigureAwait(false);
+            return XmlReads.Readable(() => RestoredPage.Lost(binaries, after), $"GetPageContent({pageId})");
         }
 
         /// <summary>Q4: deletes each top-level object a template put on the new page, then returns the page's date for the content write.</summary>
@@ -397,7 +472,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             && ex.Code is not (ErrorCode.ModalDialogOpen or ErrorCode.ComBusy or ErrorCode.SectionLocked or ErrorCode.StaleWrite)
             && ex is not { Code: ErrorCode.Internal, ComHResult: null };
 
-        private List<ToolWarning> Warnings(RestoredPageXml sent, int refused)
+        private List<ToolWarning> Warnings(RestoredPageXml sent, IReadOnlyDictionary<string, int> lost, bool confirmed = true)
         {
             var warnings = new List<ToolWarning>();
             var counts = new Dictionary<string, int>(sent.Dropped, StringComparer.Ordinal);
@@ -407,18 +482,33 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 counts[RestoredPage.ImageKind] = counts.GetValueOrDefault(RestoredPage.ImageKind) + missingImages;
             }
 
+            // The advice for what was never sent, before the re-read's shortfall joins the counts: that has its own.
+            var advice = MissingBinaryAdvice(counts);
+            foreach (var (kind, count) in lost)
+            {
+                counts[kind] = counts.GetValueOrDefault(kind) + count;
+            }
+
             if (counts.Values.Sum() > 0)
             {
-                string[] order = [RestoredPage.ImageKind, RestoredPage.InkKind, RestoredPage.AttachmentKind, RestoredPage.MediaKind, RestoredPage.OtherKind];
-                var parts = order.Where(k => counts.GetValueOrDefault(k) > 0)
-                    .Select(k => string.Create(CultureInfo.InvariantCulture, $"{counts[k]} {k}"));
-                var message = $"The page was restored without some of its binaries ({string.Join(", ", parts)}).";
+                var message = $"The page was restored without some of its binaries ({ByKind(counts)}).";
                 if (refused > 0)
                 {
                     message += string.Create(CultureInfo.InvariantCulture, $" OneNote refused the {refused} attachment or media file(s) sent from their temporary copies, so the page was written without them.");
                 }
 
-                warnings.Add(new ToolWarning(ToolWarnings.BinaryMissing, message, MissingBinaryAdvice(counts)));
+                if (lost.Count > 0)
+                {
+                    message += $" Sent, but not on the new page when it was re-read after the write: {ByKind(lost)}.";
+                    if (!confirmed)
+                    {
+                        message += " A second re-read, to confirm that, didn't complete.";
+                    }
+
+                    advice = advice.Length == 0 ? LostAdvice : $"{advice} {LostAdvice}";
+                }
+
+                warnings.Add(new ToolWarning(ToolWarnings.BinaryMissing, message, advice));
             }
 
             if (fallback is { } used)
@@ -434,7 +524,17 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             return warnings;
         }
 
-        /// <summary>binaryMissing's userAction: one sentence per group of kinds actually missing, so the advice matches the counts.</summary>
+        /// <summary>binaryMissing's userAction for what the re-read didn't find (backlog 35): a re-read can be early, so look first.</summary>
+        private const string LostAdvice =
+            "For what was sent but wasn't on the re-read page, look at the new page first (get_page_content, or ask the user to look in OneNote if you can't read it): it may be there by now. Tell the user; if it's gone, add it again only from the original file.";
+
+        private static string ByKind(IReadOnlyDictionary<string, int> counts)
+        {
+            string[] order = [RestoredPage.ImageKind, RestoredPage.InkKind, RestoredPage.AttachmentKind, RestoredPage.MediaKind, RestoredPage.OtherKind];
+            return string.Join(", ", order.Where(k => counts.GetValueOrDefault(k) > 0).Select(k => string.Create(CultureInfo.InvariantCulture, $"{counts[k]} {k}")));
+        }
+
+        /// <summary>binaryMissing's userAction: one sentence per group of kinds left out or refused, so the advice matches the counts.</summary>
         private static string MissingBinaryAdvice(Dictionary<string, int> counts)
         {
             bool Any(params string[] kinds) => kinds.Any(k => counts.GetValueOrDefault(k) > 0);

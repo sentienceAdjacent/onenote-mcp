@@ -53,7 +53,18 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         new(InnerId, "Inner", "G", string.Empty),
     ];
 
+    private readonly List<TimeSpan> recheckDelays = [];
+
     private bool template;
+
+    /// <summary>What a re-read of the new page returns for the XML written to it (backlog 35): all of it, unless a test drops something.</summary>
+    private Func<string, string> kept = xml => xml;
+
+    /// <summary>The wait before the second re-read, with the call's token (backlog 35); none unless a test sets one.</summary>
+    private Func<CancellationToken, Task> wait = _ => Task.CompletedTask;
+
+    /// <summary>Runs in the wait before the second re-read, with the call's token (backlog 35).</summary>
+    private Action<CancellationToken>? onRecheck;
 
     public RestoreFromJournalToolTests()
     {
@@ -74,6 +85,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         gateway.Pages[PageId] = Snapshot;
         gateway.OnCreated = (_, id) => gateway.Pages[id] = NewPage(id, NewPageDate, template);
         gateway.OnDelete = (page, _) => gateway.Pages[page] = NewPage(page, ClearedDate, withTemplate: false);
+        gateway.OnUpdate = xml => gateway.Pages[(string)XDocument.Parse(xml).Root!.Attribute("ID")!] = kept(xml);
         Grant();
     }
 
@@ -695,6 +707,294 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Equal(OtherAdvice, WarningUserAction(root, "binaryMissing"));
     }
 
+    // --- Backlog 35: what OneNote kept of what was sent ----------------------------------------------------------------
+
+    private static readonly XNamespace One = OneNoteXml.Namespace2013;
+
+    private static XElement PageOf(string xml) => XDocument.Parse(xml).Root!;
+
+    /// <summary>The synthetic page with one attachment and one recording, both with a temporary copy, and its inline image.</summary>
+    private static string WithFiles(string cacheFile) => SnapshotWith(p =>
+        p.Descendants(One + "OEChildren").First().Add(
+            new XElement(One + "OE", new XElement(One + "InsertedFile", new XAttribute("pathCache", cacheFile), new XAttribute("preferredName", "secret-name.docx"))),
+            new XElement(One + "OE", new XElement(One + "MediaFile", new XAttribute("pathCache", cacheFile), new XAttribute("preferredName", "secret-name.wma")))));
+
+    private async Task WithCacheFileAsync(Func<string, Task> test)
+    {
+        var cacheFile = TempCopy();
+        try
+        {
+            await test(cacheFile);
+            await AssertLockFreeAsync();
+        }
+        finally
+        {
+            File.Delete(cacheFile);
+        }
+    }
+
+    /// <summary>OneNote takes the write and keeps everything but the elements named.</summary>
+    private void OneNoteDrops(params string[] names) =>
+        kept = xml =>
+        {
+            var page = PageOf(xml);
+            page.Descendants().Where(e => e.Name.Namespace == One && names.Contains(e.Name.LocalName)).Remove();
+            return page.ToString();
+        };
+
+    private int PageReads => gateway.PageCalls.Count(c => c.PageId == NewId);
+
+    [Theory]
+    [InlineData("MediaFile", "1 media")]
+    [InlineData("InsertedFile", "1 attachment")]
+    [InlineData("Image", "1 image")]
+    public async Task ABinaryOneNoteTookButDropped_IsCountedOnceByKind_WithOneWriteOnly(string element, string counted) =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            OneNoteDrops(element);
+
+            var result = await Tool().RestoreFromJournal(entryId, Ct);
+
+            var root = Ok(result);
+            Assert.Equal(["binaryMissing"], Codes(root));
+            Assert.Equal(
+                $"The page was restored without some of its binaries ({counted}). Sent, but not on the new page when it was re-read after the write: {counted}.",
+                Warning(root, "binaryMissing"));
+            Assert.Equal(LostAdvice, WarningUserAction(root, "binaryMissing"));
+            Assert.Single(gateway.UpdateCalls);
+            Assert.Equal([RestoreFromJournalUseCase.RecheckDelay], recheckDelays);
+            Assert.Equal(3, PageReads); // the template check, the re-read, and the second re-read
+            Assert.DoesNotContain("secret-name", result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
+            Assert.Equal(NewId, root.GetProperty("meta").GetProperty("pageId").GetString());
+        });
+
+    [Fact]
+    public async Task EveryBinaryKept_WarnsNothing_WithOneReReadAndNoWait() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.Empty(Codes(root));
+            Assert.Equal([(NewId, PageInfo.Basic), (NewId, PageInfo.Basic)], gateway.PageCalls);
+            Assert.Empty(recheckDelays);
+        });
+
+    [Fact]
+    public async Task NoBinarySent_IsNotReRead()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = SnapshotWith(p => p.Descendants(One + "Image").Remove()) });
+
+        Assert.Empty(Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+
+        Assert.Equal(1, PageReads); // the template check only
+    }
+
+    [Fact]
+    public async Task APageNotSettledYet_IsReReadOnceMore_AndAFullSecondReadWarnsNothing() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            OneNoteDrops("MediaFile");
+            onRecheck = _ => gateway.Pages[NewId] = gateway.UpdateCalls[^1].PageXml;
+
+            Assert.Empty(Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+
+            Assert.Single(recheckDelays);
+            Assert.Single(gateway.UpdateCalls);
+        });
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("xml")]
+    [InlineData("other")]
+    [InlineData("cancel")]
+    public async Task ASecondReReadThatFails_LeavesTheFirstOnesCounts(string how) =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            OneNoteDrops("MediaFile");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            onRecheck = token =>
+            {
+                switch (how)
+                {
+                    case "read":
+                        gateway.PageFailures[NewId] = new OneNoteException(ErrorCode.Timeout, "GetPageContent did not return within 30 s.");
+                        break;
+                    case "xml":
+                        gateway.Pages[NewId] = "not xml";
+                        break;
+                    case "other":
+                        gateway.PageFailures[NewId] = new ObjectDisposedException("gateway");
+                        break;
+                    default:
+                        cts.Cancel();
+                        token.ThrowIfCancellationRequested();
+                        break;
+                }
+            };
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, cts.Token));
+
+            Assert.Equal(["binaryMissing"], Codes(root));
+            Assert.Equal(
+                "The page was restored without some of its binaries (1 media). Sent, but not on the new page when it was re-read after the write: 1 media. A second re-read, to confirm that, didn't complete.",
+                Warning(root, "binaryMissing"));
+            Assert.Single(gateway.UpdateCalls);
+        });
+
+    [Fact]
+    public async Task TheWaitBeforeTheSecondReRead_GetsTheCallsToken_AndStopsWhenItIsCancelled() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            OneNoteDrops("MediaFile");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            var stopped = false;
+            wait = async token =>
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), token); // ends early only if the token given is cancelled
+                }
+                catch (OperationCanceledException)
+                {
+                    stopped = true;
+                    throw;
+                }
+            };
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, cts.Token));
+
+            Assert.True(stopped);
+            Assert.Equal(2, PageReads); // the template check and the first re-read: no second one
+            Assert.Equal(["binaryMissing"], Codes(root));
+            Assert.EndsWith("didn't complete.", Warning(root, "binaryMissing"), StringComparison.Ordinal);
+        });
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("xml")]
+    [InlineData("cancel")]
+    public async Task AReReadThatFails_DoesntFailTheRestore_AndKeepsWhatWasAlreadyCounted(string how) =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with
+            {
+                Xml = WithFiles(cacheFile),
+                MissingBinary = [new MissingBinary(MissingBinary.ImageKind, G(21), null)],
+            });
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            kept = xml =>
+            {
+                switch (how)
+                {
+                    case "read":
+                        gateway.PageFailures[NewId] = new OneNoteException(ErrorCode.Timeout, "GetPageContent did not return within 30 s.");
+                        break;
+                    case "cancel":
+                        gateway.PageFailures[NewId] = new OperationCanceledException();
+                        cts.Cancel();
+                        break;
+                    default:
+                        return "not xml";
+                }
+
+                return xml;
+            };
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, cts.Token));
+
+            Assert.Equal(["binaryMissing", "readBackFailed"], Codes(root));
+            Assert.Contains("(1 image)", Warning(root, "binaryMissing"), StringComparison.Ordinal);
+            var why = how switch { "read" => "Timeout", "cancel" => "the write's deadline or a cancel", _ => "InvalidXml" };
+            Assert.Equal(
+                $"The page was restored as {NewId}, but it couldn't be re-read afterwards ({why}), so whether OneNote kept the images, attachments and media sent wasn't checked.",
+                Warning(root, "readBackFailed"));
+            Assert.Equal(NewId, root.GetProperty("meta").GetProperty("pageId").GetString());
+            Assert.Single(gateway.UpdateCalls);
+            Assert.Empty(recheckDelays);
+        });
+
+    [Fact]
+    public async Task WhatRestoreLeftOut_AndWhatOneNoteDropped_AreAddedByKind_NeverCountedTwice() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            // Left out: one image the snapshot lacked, one recording with no temporary copy. Dropped: one image, one recording.
+            var gone = Path.Combine(Path.GetTempPath(), "{" + Guid.NewGuid().ToString("D") + "}.bin");
+            var page = PageOf(WithFiles(cacheFile));
+            page.Descendants(One + "OEChildren").First().Add(
+                new XElement(One + "OE", new XElement(One + "MediaFile", new XAttribute("pathCache", gone), new XAttribute("preferredName", "b.wma"))));
+            var entryId = WriteEntry(Plain() with
+            {
+                Xml = page.ToString(),
+                BinaryComplete = false,
+                MissingBinary = [new MissingBinary(MissingBinary.ImageKind, G(21), null), new MissingBinary(MissingBinary.MediaKind, G(90), null), new MissingBinary(MissingBinary.MediaKind, G(91), null)],
+            });
+            OneNoteDrops("Image", "MediaFile");
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.Equal(
+                "The page was restored without some of its binaries (2 image, 2 media). Sent, but not on the new page when it was re-read after the write: 1 image, 1 media.",
+                Warning(root, "binaryMissing"));
+            Assert.Equal($"{ImagesAdvice} {AttachmentsAdvice} {LostAdvice}", WarningUserAction(root, "binaryMissing"));
+        });
+
+    [Theory]
+    [InlineData(false, "(1 attachment, 1 media)")]
+    [InlineData(true, "(1 image, 1 attachment, 1 media)")]
+    public async Task FilesOneNoteRefused_ArentCountedAgainByTheReRead_WhichComparesTheWriteWithoutThem(bool dropImage, string counted) =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            gateway.UpdateFailures.Enqueue(new OneNoteException(ErrorCode.InvalidXml, "UpdatePageContent failed: hrInvalidXML.", unchecked((int)0x80042001)));
+            if (dropImage)
+            {
+                OneNoteDrops("Image");
+            }
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.Equal(["binaryMissing"], Codes(root));
+            var message = Warning(root, "binaryMissing");
+            Assert.Contains(counted, message, StringComparison.Ordinal);
+            Assert.Contains("OneNote refused the 2 attachment or media file(s)", message, StringComparison.Ordinal);
+            Assert.Equal(dropImage, message.EndsWith("re-read after the write: 1 image.", StringComparison.Ordinal));
+            Assert.Equal(2, gateway.UpdateCalls.Count); // the one empty-page retry, and nothing because of the re-read
+        });
+
+    [Fact]
+    public async Task InAProtectedSection_TheReReadRunsUnderTheWriteGrant_AndCountsOnly()
+    {
+        var entryId = await EntryAsync(ProtectedId);
+        OneNoteDrops("Image");
+        var prompt = new FakePrompt();
+
+        var result = await RestoreWithPrompt(prompt, entryId);
+
+        var root = Ok(result);
+        Assert.Equal(["binaryMissing"], Codes(root));
+        Assert.Contains("(1 image)", Warning(root, "binaryMissing"), StringComparison.Ordinal);
+        Assert.Empty(prompt.Order);
+        AssertNamesNothing(result);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task RestoredElsewhere_KeepsItsWarning_AfterAShortfall()
+    {
+        var entryId = await EntryAsync(SectionId);
+        sections.RemoveAll(s => s.Id == SectionId);
+        OneNoteDrops("Image");
+
+        Assert.Equal(["binaryMissing", "restoredElsewhere"], Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+    }
+
     [Fact]
     public async Task AttachmentKept_WhenItsTempCopyIsThere_IsSentWithPathCacheOnly()
     {
@@ -1117,7 +1417,15 @@ public sealed class RestoreFromJournalToolTests : IDisposable
             g,
             new WriteAccess(g, Store.Read),
             new WritePipeline(writeLock, g, cache, Store.Read, TimeProvider.System, dialog: new WriteGrantDialog(g, new SettingsWriter(Store, clock), clock)),
-            Store.Read);
+            Store.Read,
+            recheckDelay: RecheckAsync);
+    }
+
+    private Task RecheckAsync(TimeSpan delay, CancellationToken ct)
+    {
+        recheckDelays.Add(delay);
+        onRecheck?.Invoke(ct);
+        return wait(ct);
     }
 
     private RestoreFromJournalTool Tool(IOneNoteGateway? over = null) => new(new ToolRunner(NullLogger<ToolRunner>.Instance), UseCase(over));
@@ -1178,6 +1486,9 @@ public sealed class RestoreFromJournalToolTests : IDisposable
 
     private const string AttachmentsAdvice =
         "Attachments and media come back only while OneNote's temporary copy still exists; re-insert any that are missing from the original files.";
+
+    private const string LostAdvice =
+        "For what was sent but wasn't on the re-read page, look at the new page first (get_page_content, or ask the user to look in OneNote if you can't read it): it may be there by now. Tell the user; if it's gone, add it again only from the original file.";
 
     private const string OtherAdvice =
         "Other embedded content, such as HTML blocks and printouts, isn't restored; add it back by hand if you need it.";
