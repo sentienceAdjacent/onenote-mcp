@@ -16,12 +16,12 @@ estimate: ""
 
 ## Description
 
-`restore_from_journal` sends an attachment or recording only when its `pathCache` is a `{GUID}.bin` file directly in the user's temp folder (`RestoreAttachments.Keeps`; AD-8 Binaries, 2.11 plan Q2, Phill, 2026-11-12). On 2026-11-30 (01:52 UTC, build `3bee75e`), OneNote reported copies named like `000007SM.bin` in OneNote's cache folder instead, and a restore left out 1 attachment and 2 media although the copies existed. The question: may restore also send those copies, and under which rule? Not decided here.
+`restore_from_journal` sends an attachment or recording only when its `pathCache` is a `{GUID}.bin` file directly in the user's temp folder (`RestoreAttachments.Keeps`; AD-8 Binaries, 2.11 plan Q2, Phill, 2026-11-12). On 2026-11-30 (01:52 UTC, build `3bee75e`), OneNote reported copies named like `000007SM.bin` in OneNote's cache folder instead, and a restore left out 1 attachment and 2 media. The files were seen on disk at 01:53 UTC, about 30 s after the restore (the main session's check), not at the restore itself. The question: may restore also send those copies, and under which rule? Not decided here.
 
 The safety question, to be answered point by point:
 
 - **Which folder exactly.** How OneNote's cache path is found on a machine (fixed by version, a setting, the registry), and that a setting, a policy or a OneNote version can move it. A wrong guess either restores nothing or widens what may be read. Whether a read of the folder's location can itself be steered by someone else.
-- **Which file names.** Eight characters and `.bin`, not a GUID; which characters, whether the pattern is stable, and whether other OneNote data in that folder matches it (the folder holds OneNote's cache of every notebook, protected sections included).
+- **Which file names.** Eight characters and `.bin`, not a GUID; which characters, whether the pattern is stable, and whether other OneNote data in that folder matches it (inferred, not checked: the folder holds OneNote's cache of every notebook, protected sections included).
 - **Links and reparse points.** The file and the folder both go through `FilePathGate.Canonical`, as now: no network or device path, no link out of the folder; a cache folder that is itself a link or is redirected.
 - **Whose file it is.** Whether a cache file can be proven to belong to this page. A short name may be reused for another page's file after the entry was saved (inferred, not measured), so a restore could attach another page's content, a password-protected section's included (AD-21), or the wrong bytes. A GUID name makes that unlikely; an eight-character one doesn't.
 - **A forged path.** An entry's `pathCache` can be pointed at another file by whoever can edit the journal. The present rule limits that to OneNote's temporary copies; the cache folder would widen it.
