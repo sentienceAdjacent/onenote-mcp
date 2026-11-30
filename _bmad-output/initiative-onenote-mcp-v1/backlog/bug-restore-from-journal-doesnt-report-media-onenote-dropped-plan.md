@@ -3,7 +3,7 @@ title: "restore_from_journal doesn't report a recording OneNote accepted but dro
 type: 'bugfix'
 ticket: '35'
 created: '2026-11-29'
-status: 'built'
+status: done
 baseline_revision: '6f65674cbd7a10f8858233f028fc8826b7f0c2b6'
 route: 'oneshot'
 route_source: 'auto'
