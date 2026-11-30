@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Xml.Linq;
+using OneNoteMcp.Com;
 using OneNoteMcp.Com.Interop;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Access;
@@ -18,7 +21,8 @@ namespace OneNoteMcp.Integration.WriteProbes;
 /// timed-out call stops the run.
 /// <para>
 /// Steps: <see cref="CloudCreateRun.AllSteps"/>. <c>ONENOTE_MCP_PROBE_STEPS</c> selects some; steps that need A's notebook
-/// (b, c, f) or a run to list (g) then need <c>ONENOTE_MCP_PROBE_STAMP</c> too, unless a runs with them.
+/// (b, c, f, h) or a run to list (g) then need <c>ONENOTE_MCP_PROBE_STAMP</c> too, unless a runs with them.
+/// <see cref="CloudCreateRun.H"/> (the network off) runs only when it is selected by name.
 /// </para>
 /// </summary>
 [Collection(ThrowawayOpenState.Name)]
@@ -53,6 +57,11 @@ public sealed class CloudNotebookCreateProbes(ITestOutputHelper output)
         await s.StepAsync(CloudCreateRun.D, () => p.PlainFolderAsync('D', CreateFileType.cftNotebook));
         await s.StepAsync(CloudCreateRun.E, () => p.PlainFolderAsync('E', CreateFileType.cftNone));
         await s.StepAsync(CloudCreateRun.F, p.NameVariantsAsync);
+        if (run.Steps.Contains(CloudCreateRun.H))
+        {
+            await s.StepAsync(CloudCreateRun.H, p.OfflineAsync); // never in the default run
+        }
+
         await s.StepAsync(CloudCreateRun.G, p.LeftoversAsync);
 
         s.Finish();
@@ -70,13 +79,19 @@ internal sealed record CloudCreateRun(string Stamp, bool Reused, IReadOnlyList<s
     public const string F = "f-name-variants";
     public const string G = "g-leftovers";
 
+    public const string H = "h-offline";
+
+    /// <summary>The default run.</summary>
     public static readonly IReadOnlyList<string> AllSteps = [A, B, C, D, E, F, G];
 
-    private static readonly string[] NeedARun = [B, C, F, G];
+    /// <summary>What <c>ONENOTE_MCP_PROBE_STEPS</c> may name: the default run's steps, and <see cref="H"/>.</summary>
+    public static readonly IReadOnlyList<string> Selectable = [A, B, C, D, E, F, H, G];
+
+    private static readonly string[] NeedARun = [B, C, F, G, H];
 
     public string Hint =>
-        $"This run's stamp is {Stamp}. To rerun some of its steps, set ONENOTE_MCP_PROBE_STAMP={Stamp} and ONENOTE_MCP_PROBE_STEPS to those steps ({string.Join(", ", AllSteps.Skip(1))}). "
-        + $"At the end, look for the notebooks and OneDrive folders {string.Join(", ", TestNotebookGuard.CloudProbeLetters.Select(l => $"\"{TestNotebookGuard.CloudProbeName(l, Stamp)}\""))}.";
+        $"This run's stamp is {Stamp}. To rerun some of its steps, set ONENOTE_MCP_PROBE_STAMP={Stamp} and ONENOTE_MCP_PROBE_STEPS to those steps ({string.Join(", ", Selectable.Skip(1))}). "
+        + $"At the end, look for the notebooks and OneDrive folders {string.Join(", ", TestNotebookGuard.CloudProbeLetters.Select(l => $"\"{TestNotebookGuard.CloudProbeName(l, Stamp)}\""))}; \"{TestNotebookGuard.CloudProbeName(TestNotebookGuard.CloudProbeNeverLetter, Stamp)}\" should not exist.";
 
     /// <summary>Marks a stamp as one this scenario used, so a typo can't name a run that never was. Local, and empty.</summary>
     public static string Marker(string stamp) => Path.Combine(ProbeRecorder.ProbesDir, CloudNotebookCreateProbes.ScenarioName, stamp);
@@ -91,10 +106,10 @@ internal sealed record CloudCreateRun(string Stamp, bool Reused, IReadOnlyList<s
         var chosen = string.IsNullOrWhiteSpace(steps)
             ? AllSteps
             : steps.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var unknown = chosen.Where(c => !AllSteps.Contains(c)).ToList();
+        var unknown = chosen.Where(c => !Selectable.Contains(c)).ToList();
         if (unknown.Count > 0 || chosen.Count == 0)
         {
-            throw new InvalidOperationException($"ONENOTE_MCP_PROBE_STEPS names no step, or an unknown one ({string.Join(", ", unknown)}). The steps are: {string.Join(", ", AllSteps)}.");
+            throw new InvalidOperationException($"ONENOTE_MCP_PROBE_STEPS names no step, or an unknown one ({string.Join(", ", unknown)}). The steps are: {string.Join(", ", Selectable)}.");
         }
 
         if (string.IsNullOrWhiteSpace(reusedStamp))
@@ -190,6 +205,78 @@ internal static class CloudCreate
         e.Attributes().Where(a => !a.IsNamespaceDeclaration && a.Name.LocalName is not ("name" or "nickname" or "path")).ToDictionary(a => a.Name.LocalName, a => a.Value);
 
     private static string OwnName(string? name) => name is TestNotebookGuard.CloudProbeSectionName or PageTitle ? name : "other";
+}
+
+/// <summary>
+/// Whether the network reads as off, by two tests that must agree: no real interface is up with a default gateway, and a
+/// TCP connect to OneDrive's host fails. Adapter names are never recorded.
+/// </summary>
+internal sealed record NetworkState(int InterfacesUp, bool TcpConnects)
+{
+    private static readonly string[] VirtualMarkers = ["virtual", "hyper-v", "vethernet", "vmware", "virtualbox", "loopback", "wsl", "docker", "tap-", "wireguard", "wintun", "vpn"];
+
+    public bool InterfacesOff => InterfacesUp == 0;
+
+    public bool Off => InterfacesOff && !TcpConnects;
+
+    /// <summary>A non-loopback, non-tunnel, non-virtual interface that is up and has a default gateway.</summary>
+    public static bool IsRealUp(NetworkInterfaceType type, OperationalStatus status, bool hasGateway, string name, string description) =>
+        type is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+        && status == OperationalStatus.Up
+        && hasGateway
+        && !VirtualMarkers.Any(m => name.Contains(m, StringComparison.OrdinalIgnoreCase) || description.Contains(m, StringComparison.OrdinalIgnoreCase));
+
+    public static async Task<NetworkState> ReadAsync(CancellationToken ct)
+    {
+        var tcp = await TcpAsync(ct);
+        var up = NetworkInterface.GetAllNetworkInterfaces().Count(n => IsRealUp(n.NetworkInterfaceType, n.OperationalStatus, HasGateway(n), n.Name, n.Description));
+        return new NetworkState(up, tcp);
+    }
+
+    /// <summary>A TCP connect to OneDrive's host on 443, within 2 s; nothing is sent.</summary>
+    public static async Task<bool> TcpAsync(CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        using var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(TestNotebookGuard.CloudHost, 443, limit.Token);
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasGateway(NetworkInterface n)
+    {
+        try
+        {
+            return n.GetIPProperties().GatewayAddresses.Any(g => !g.Address.Equals(System.Net.IPAddress.Any) && !g.Address.Equals(System.Net.IPAddress.IPv6Any));
+        }
+        catch (NetworkInformationException)
+        {
+            return false; // it went away while being read
+        }
+    }
+}
+
+/// <summary>Reachable at every look for <paramref name="neededMs"/>; one miss starts again.</summary>
+internal sealed class OnlineStreak(long neededMs)
+{
+    private long? since;
+
+    public bool Observe(bool reachable, long atMs)
+    {
+        since = reachable ? since ?? atMs : null;
+        return since is { } start && atMs - start >= neededMs;
+    }
 }
 
 /// <summary>Backlog 26's steps.</summary>
@@ -457,19 +544,135 @@ internal sealed class CloudCreateSteps(ProbeSession s, string stamp, string clou
             $"Tell the team lead how OneNote's notebook list names the notebook now (\"{Name('A')}\" or \"{Name('A').ToUpperInvariant()}\", once or twice, or not at all), and whether {OneDrivePlace} still holds just one such folder. Change nothing. Then continue.");
     }
 
+    // --- H ----------------------------------------------------------------------------------------------------------
+
+    /// <summary>The limit of A's offline call: being offline may make it slow.</summary>
+    private const int OfflineCallSeconds = 100;
+
+    /// <summary>
+    /// With the network off: what <c>cftNone</c> returns at closed A's URL, which exists, and at H's, which never did; then
+    /// both again online. <c>cftNotebook</c> is never sent here. Between the pause and the wait's end no OneNote call is made.
+    /// </summary>
+    public async Task OfflineAsync()
+    {
+        if (await OpenIdAsync('A') is null)
+        {
+            NotProbed("h", "notebook A isn't open, so it can't be shown to exist before its close");
+            return;
+        }
+
+        if (!await PauseAsync(
+                "h-up-to-date",
+                $"The probe is about to close \"{Name('A')}\", then try to open it with the network off. {SyncText(Name('A'))} "
+                + $"Then click the page {ProbeSession.SafePage(cloud: true)} in OneNote. If it says \"Up to date\", continue (a \"OneNote is syncing changes\" box may show; leave it alone); otherwise answer \"skip\"."))
+        {
+            return;
+        }
+
+        if (!await CloseAsync("h-close-1", 'A'))
+        {
+            return;
+        }
+
+        // A's offline call has its own limit, so its own gateway: activated now, so the timed call doesn't include that.
+        var slow = s.CreateSideGateway(OfflineCallSeconds);
+        _ = await s.NotebooksAsync(slow);
+
+        var hint = s.RerunHint;
+        s.RerunHint = "If the network is off, turn it back on. " + hint; // in the pause and message if the run stops meanwhile
+        if (!await PauseAsync("h-go-offline", "Run the command the main session sent you, then just leave it. (If you don't want the network to go off, answer \"skip\".)"))
+        {
+            NotProbed("h-offline", "pause skipped: the network wasn't turned off");
+        }
+        else
+        {
+            await WhileOfflineAsync(slow);
+        }
+
+        await BackOnlineAsync();
+        s.RerunHint = hint;
+    }
+
+    private async Task WhileOfflineAsync(ComGateway slow)
+    {
+        var watch = Stopwatch.StartNew();
+        var state = await NetworkState.ReadAsync(ProbeSession.Ct);
+        while (!state.Off && watch.ElapsedMilliseconds < 180_000)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), ProbeSession.Ct);
+            state = await NetworkState.ReadAsync(ProbeSession.Ct);
+        }
+
+        s.Recorder.Row("h-network-off", Q, "-", null, null, new { state.Off, network = state, waitedMs = watch.ElapsedMilliseconds });
+        if (!state.Off)
+        {
+            NotProbed("h-offline", "the network never went off within 180 s");
+            return;
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(5), ProbeSession.Ct);
+        await OpenAsync("h-none-closed-offline", "A's URL while A is closed and the network is off", Url('A'), 'A', CreateFileType.cftNone, CreateSeconds, offline: true, callGateway: slow);
+        await OpenAsync("h-none-missing-offline", "a URL that never existed, while the network is off", Url(TestNotebookGuard.CloudProbeNeverLetter), TestNotebookGuard.CloudProbeNeverLetter, CreateFileType.cftNone, CreateSeconds, offline: true);
+    }
+
+    private async Task BackOnlineAsync()
+    {
+        var watch = Stopwatch.StartNew();
+        var streak = new OnlineStreak(10_000);
+        var online = streak.Observe(await NetworkState.TcpAsync(ProbeSession.Ct), watch.ElapsedMilliseconds);
+        while (!online && watch.ElapsedMilliseconds < 300_000)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), ProbeSession.Ct);
+            online = streak.Observe(await NetworkState.TcpAsync(ProbeSession.Ct), watch.ElapsedMilliseconds);
+        }
+
+        s.Recorder.Row("h-network-on", Q, "-", null, null, new { online, waitedMs = watch.ElapsedMilliseconds });
+        if (!online)
+        {
+            NotProbed("h-online", "OneDrive wasn't reachable for 10 s in a row within 300 s");
+            await PauseAsync(
+                "h-still-offline",
+                $"OneDrive still can't be reached, so the probe makes no more calls in this step. Turn the network back on, then tell the team lead whether OneNote's list shows \"{Name('A')}\". Change nothing in OneNote. Then continue.");
+            return;
+        }
+
+        await s.SettleAsync("h-network-on", Q);
+        if (await OpenIdAsync('A') is not null)
+        {
+            await CloseAsync("h-close-2", 'A'); // opened while offline
+        }
+
+        if (await OpenIdAsync('A') is null)
+        {
+            await OpenAsync("h-none-closed-online", "A's URL while A is closed, back online", Url('A'), 'A', CreateFileType.cftNone, CreateSeconds);
+        }
+        else
+        {
+            NotProbed("h-none-closed-online", "notebook A is still open");
+        }
+
+        var never = TestNotebookGuard.CloudProbeNeverLetter;
+        await OpenAsync("h-none-missing-online", "a URL that never existed, back online", Url(never), never, CreateFileType.cftNone, CreateSeconds);
+        await PauseAsync(
+            "h-after",
+            $"Tell the team lead: (1) whether OneNote's notebook list shows \"{Name('A')}\" once, with its content, and nothing named \"{Name(never)}\"; any dialog or error you saw; "
+            + $"(2) whether {OneDrivePlace} holds one \"{Name('A')}\" and no \"{Name(never)}\"; (3) {SyncText(Name('A'))} Change nothing. Then continue.");
+    }
+
     // --- G ----------------------------------------------------------------------------------------------------------
 
     public async Task LeftoversAsync()
     {
         var open = (await s.NotebooksAsync()).Elements(One + "Notebook").Select(n => CloudCreate.Letter(n, cloudBase, stamp)).OfType<char>().Select(Name).ToList();
         var folders = TestNotebookGuard.CloudProbeLetters.Select(Name).ToList();
-        s.Recorder.Row("g-leftovers", Q, "GetHierarchy", null, null, new { openInOneNote = open, closeByHand = open, deleteFromOneDriveIfThere = folders });
+        s.Recorder.Row("g-leftovers", Q, "GetHierarchy", null, null, new { openInOneNote = open, closeByHand = open, deleteFromOneDriveIfThere = folders, shouldNotExist = Name(TestNotebookGuard.CloudProbeNeverLetter) });
         await PauseAsync(
             "g-leftovers",
             (open.Count == 0
                 ? "None of this run's notebooks is open in OneNote. "
                 : $"Still open in OneNote: {Quoted(open)}. In OneNote, right-click each of these and choose Close This Notebook; close nothing else. ")
             + $"Then in {OneDrivePlace}, delete whichever of these folders exist: {Quoted(folders)} (and any numbered copy of them you reported). Delete nothing else. "
+            + $"\"{Name(TestNotebookGuard.CloudProbeNeverLetter)}\" should not exist in either place: if it does, tell the team lead first. "
             + $"Then {SyncText(TestNotebook.CloudNotebookName)} Then continue.");
     }
 
@@ -482,9 +685,11 @@ internal sealed class CloudCreateSteps(ProbeSession s, string stamp, string clou
     /// <summary>
     /// One guarded open or create and its row. Straight after the call returns it reads the returned ID's children (the read
     /// <c>create_notebook</c> makes for its emptiness check), before anything else; then it judges whose notebook that is,
-    /// and, for ours, reads it at each of <paramref name="seconds"/>. A notebook that isn't ours stops the run.
+    /// and, for ours, reads it at each of <paramref name="seconds"/>. A notebook that isn't ours stops the run. With
+    /// <paramref name="offline"/> the call is sent only while the network reads as off, and is marked valid only if it still
+    /// does after. <paramref name="callGateway"/> makes the one call under its own limit.
     /// </summary>
-    private async Task<OpenedNotebook> OpenAsync(string probe, string shape, string url, char letter, CreateFileType type, int[] seconds)
+    private async Task<OpenedNotebook> OpenAsync(string probe, string shape, string url, char letter, CreateFileType type, int[] seconds, bool offline = false, ComGateway? callGateway = null)
     {
         var method = $"OpenHierarchy({type})";
         var before = await s.NotebooksAsync();
@@ -498,14 +703,26 @@ internal sealed class CloudCreateSteps(ProbeSession s, string stamp, string clou
             return new OpenedNotebook(allowed, null);
         }
 
-        var focus = ProbeSession.Foreground();
-        var (attempt, id) = await ProbeSession.TryValueAsync(() => TestNotebook.OpenCloudProbeAsync(s.Gateway, check, ProbeSession.Ct));
-        var watch = Stopwatch.StartNew();
-        var focusKept = ProbeSession.Foreground() == focus;
-        if (!attempt.Ok)
+        var networkBefore = offline ? await NetworkState.ReadAsync(ProbeSession.Ct) : null;
+        if (networkBefore is { Off: false })
         {
-            await s.CheckTimeoutAsync(method, attempt); // stops the run on a timeout
+            s.Recorder.Row(probe, Q, method, new { shape }, null, new { notSent = true, invalid = true, stillOfflineBefore = false, networkBefore });
+            return new OpenedNotebook(ProbeSession.NotShownRefusal with { Message = "not sent: the network was on" }, null);
         }
+
+        var limit = s.LimitOf(callGateway);
+        var focus = ProbeSession.Foreground();
+        var (attempt, id) = await ProbeSession.TryValueAsync(() => TestNotebook.OpenCloudProbeAsync(callGateway ?? s.Gateway, check, ProbeSession.Ct));
+        var watch = Stopwatch.StartNew();
+        var networkRead = offline ? NetworkState.ReadAsync(ProbeSession.Ct) : null; // started now, so it doesn't delay the first read
+        var focusKept = ProbeSession.Foreground() == focus;
+        if (ProbeSession.Blocked(attempt, limit))
+        {
+            var atTimeout = networkRead is null ? null : await networkRead;
+            s.Recorder.Row($"{probe}-blocked", Q, method, new { shape }, attempt, new { limitSeconds = limit, networkBefore, networkAfter = atTimeout });
+        }
+
+        await s.CheckTimeoutAsync(method, attempt, limit); // stops the run on a timeout
 
         XElement? first = null;
         Attempt? firstRead = null;
@@ -524,6 +741,7 @@ internal sealed class CloudCreateSteps(ProbeSession s, string stamp, string clou
             await s.CheckTimeoutAsync("GetHierarchy", firstRead);
         }
 
+        var networkAfter = networkRead is null ? null : await networkRead;
         var after = await s.NotebooksAsync();
         var verdict = CloudCreate.Judge(id, first, after, openBefore, letter, cloudBase, stamp);
         if (verdict == CloudOpenVerdict.Unexpected)
@@ -552,6 +770,12 @@ internal sealed class CloudCreateSteps(ProbeSession s, string stamp, string clou
         s.Recorder.Row(probe, Q, method, new { shape, url, type = type.ToString() }, attempt, new
         {
             id = ours,
+            limitSeconds = limit,
+            stillOfflineBefore = networkBefore?.Off,
+            stillOfflineAfter = networkAfter?.Off,
+            invalid = offline ? networkAfter is not { Off: true } : (bool?)null,
+            networkBefore,
+            networkAfter,
             emptyId = attempt.Ok && string.IsNullOrEmpty(id),
             wasOpenBefore = oursBefore is not null,
             sameIdAsBefore = ours is null || oursBefore is null ? (bool?)null : ours == oursBefore,

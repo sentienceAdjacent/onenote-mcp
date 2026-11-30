@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using System.Xml.Linq;
 using OneNoteMcp.Com.Interop;
 using OneNoteMcp.Integration.WriteProbes;
@@ -16,6 +17,7 @@ public sealed class CloudCreateGuardTests
     private const string A = Base + "/probe26 A 1130-120000/";
     private const string D = Base + "/probe26 D 1130-120000/";
     private const string E = Base + "/probe26 E 1130-120000/";
+    private const string H = Base + "/probe26 H 1130-120000/";
     private const string NoSlash = Base + "/probe26 A 1130-120000";
     private const string OtherCase = Base + "/PROBE26 A 1130-120000/";
 
@@ -44,6 +46,7 @@ public sealed class CloudCreateGuardTests
     [InlineData(A, CreateFileType.cftNone)]
     [InlineData(D, CreateFileType.cftNotebook)]
     [InlineData(E, CreateFileType.cftNone)]
+    [InlineData(H, CreateFileType.cftNone)] // step h
     [InlineData(NoSlash, CreateFileType.cftNone)] // step F
     [InlineData(OtherCase, CreateFileType.cftNone)] // step F
     internal void Open_AllowsOnlyTheRunsUrls(string url, CreateFileType type) =>
@@ -52,6 +55,11 @@ public sealed class CloudCreateGuardTests
     [Theory]
     [InlineData(D, CreateFileType.cftNone)] // D is cftNotebook's
     [InlineData(E, CreateFileType.cftNotebook)] // E is cftNone's
+    [InlineData(H, CreateFileType.cftNotebook)] // H must never exist
+    [InlineData(H, CreateFileType.cftSection)]
+    [InlineData(Base + "/probe26 H 1130-120000", CreateFileType.cftNone)] // no variant of H
+    [InlineData(Base + "/PROBE26 H 1130-120000/", CreateFileType.cftNone)]
+    [InlineData(Base + "/probe26 H 1130-120001/", CreateFileType.cftNone)]
     [InlineData(NoSlash, CreateFileType.cftNotebook)] // a variant never creates
     [InlineData(OtherCase, CreateFileType.cftNotebook)]
     [InlineData(A, CreateFileType.cftFolder)]
@@ -158,6 +166,7 @@ public sealed class CloudCreateGuardTests
     {
         TestNotebookGuard.CheckCloudProbeNotebook("OpenHierarchy(cftSection)", "{N}", Notebooks(("{N}", A)), Stamp, only: 'A');
         AssertRefused(() => TestNotebookGuard.CheckCloudProbeNotebook("OpenHierarchy(cftSection)", "{N}", Notebooks(("{N}", D)), Stamp, only: 'A'));
+        AssertRefused(() => TestNotebookGuard.CheckCloudProbeNotebook("OpenHierarchy(cftSection)", "{N}", Notebooks(("{N}", H)), Stamp, only: 'A'));
         AssertRefused(() => TestNotebookGuard.CheckCloudProbeNotebook("OpenHierarchy(cftSection)", "{C}", Notebooks(("{N}", A)), Stamp, only: 'A'));
     }
 
@@ -243,6 +252,41 @@ public sealed class CloudCreateGuardTests
         Assert.DoesNotContain("https://d.docs", json, StringComparison.Ordinal);
     }
 
+    // --- The network --------------------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(NetworkInterfaceType.Wireless80211, OperationalStatus.Up, true, "Wi-Fi", "Some Wireless Adapter", true)]
+    [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Up, true, "Ethernet", "Some Controller", true)]
+    [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Up, false, "Ethernet", "Some Controller", false)] // no gateway
+    [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Down, true, "Ethernet", "Some Controller", false)]
+    [InlineData(NetworkInterfaceType.Loopback, OperationalStatus.Up, true, "x", "y", false)]
+    [InlineData(NetworkInterfaceType.Tunnel, OperationalStatus.Up, true, "x", "y", false)]
+    [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Up, true, "vEthernet (Default Switch)", "Hyper-V Virtual Ethernet Adapter", false)]
+    [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Up, true, "Ethernet 5", "VMware adapter", false)]
+    public void Network_RealInterfacesOnly(NetworkInterfaceType type, OperationalStatus status, bool gateway, string name, string description, bool expected) =>
+        Assert.Equal(expected, NetworkState.IsRealUp(type, status, gateway, name, description));
+
+    [Fact]
+    public void Network_IsOffOnlyWhenBothTestsSaySo()
+    {
+        Assert.True(new NetworkState(0, false).Off);
+        Assert.False(new NetworkState(0, true).Off);
+        Assert.False(new NetworkState(1, false).Off);
+        Assert.False(new NetworkState(1, true).Off);
+    }
+
+    [Fact]
+    public void OnlineStreak_NeedsTenSecondsInARow()
+    {
+        var streak = new OnlineStreak(10_000);
+        Assert.False(streak.Observe(true, 0));
+        Assert.False(streak.Observe(true, 9_999));
+        Assert.False(streak.Observe(false, 10_000)); // a miss starts again
+        Assert.False(streak.Observe(true, 11_000));
+        Assert.False(streak.Observe(true, 20_999));
+        Assert.True(streak.Observe(true, 21_000));
+    }
+
     // --- The run ------------------------------------------------------------------------------------------------------
 
     private static CloudCreateRun Plan(string? steps, string? stamp = null, bool exists = true) => CloudCreateRun.Plan(steps, stamp, Stamp, _ => exists);
@@ -256,6 +300,14 @@ public sealed class CloudCreateGuardTests
         Assert.Equal("1129-010203", Plan(CloudCreateRun.C, "1129-010203").Stamp);
         Assert.True(Plan(CloudCreateRun.C, "1129-010203").Reused);
         Assert.Equal([CloudCreateRun.A, CloudCreateRun.B], Plan(CloudCreateRun.A + "," + CloudCreateRun.B).Steps);
+    }
+
+    [Fact]
+    public void Plan_HOfflineOnlyWhenNamed()
+    {
+        Assert.DoesNotContain(CloudCreateRun.H, Plan(null).Steps);
+        Assert.Equal([CloudCreateRun.H], Plan(CloudCreateRun.H, "1129-010203").Steps);
+        Assert.Throws<InvalidOperationException>(() => Plan(CloudCreateRun.H)); // needs a run
     }
 
     [Theory]

@@ -1724,6 +1724,9 @@ internal static partial class TestNotebookGuard
     /// <summary>A, the notebook the probe creates; D and E, the plain folders the user makes.</summary>
     public const string CloudProbeLetters = "ADE";
 
+    /// <summary>The letter of step h's URL, which must never exist: <c>cftNone</c> only, and nothing is made there.</summary>
+    public const char CloudProbeNeverLetter = 'H';
+
     public static bool IsStamp(string? stamp) => stamp is not null && StampPattern().IsMatch(stamp);
 
     /// <summary>A stamped folder's name: <c>probe26 &lt;letter&gt; &lt;stamp&gt;</c>.</summary>
@@ -1768,7 +1771,7 @@ internal static partial class TestNotebookGuard
         }
 
         var leaf = match.Groups["leaf"].Value;
-        foreach (var letter in CloudProbeLetters)
+        foreach (var letter in CloudProbeLetters.Append(CloudProbeNeverLetter))
         {
             var name = CloudProbeName(letter, stamp);
             if (leaf == name || (letter == 'A' && leaf == name.ToUpperInvariant()))
@@ -1782,7 +1785,7 @@ internal static partial class TestNotebookGuard
 
     /// <summary>
     /// Refuses an open or create unless <paramref name="url"/> is, character for character, A's URL (<c>cftNone</c> or
-    /// <c>cftNotebook</c>), D's (<c>cftNotebook</c>), E's (<c>cftNone</c>), or one of step F's spellings of A's (<c>cftNone</c>).
+    /// <c>cftNotebook</c>), D's (<c>cftNotebook</c>), E's or H's (<c>cftNone</c>), or one of step F's spellings of A's (<c>cftNone</c>).
     /// The message never repeats the URL.
     /// </summary>
     public static void CheckCloudProbeOpen(string url, CreateFileType type, string notebooksXml, string stamp)
@@ -1798,7 +1801,7 @@ internal static partial class TestNotebookGuard
         var allowed = type switch
         {
             CreateFileType.cftNotebook => url == CloudProbeUrl(cloudBase, 'A', stamp) || url == CloudProbeUrl(cloudBase, 'D', stamp),
-            CreateFileType.cftNone => url == CloudProbeUrl(cloudBase, 'A', stamp) || url == CloudProbeUrl(cloudBase, 'E', stamp) || url == noSlash || url == otherCase,
+            CreateFileType.cftNone => url == CloudProbeUrl(cloudBase, 'A', stamp) || url == CloudProbeUrl(cloudBase, 'E', stamp) || url == CloudProbeUrl(cloudBase, CloudProbeNeverLetter, stamp) || url == noSlash || url == otherCase,
             _ => false,
         };
         if (!allowed)
