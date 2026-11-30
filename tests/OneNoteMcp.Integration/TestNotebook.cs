@@ -820,6 +820,106 @@ internal sealed class TestNotebook
         TestNotebookGuard.CheckNavigateTarget(method, hierarchyId, trees);
     }
 
+    // --- Backlog 26: a notebook at this run's stamped OneDrive URL (cloud-notebook-create) ----------------------------
+
+    /// <summary>
+    /// Backlog 26's guard for an open or create at a stamped OneDrive URL, alone: a live read must show MCP Test Cloud
+    /// open, and <paramref name="url"/> must be this run's own (<see cref="TestNotebookGuard.CheckCloudProbeOpen"/>). Throws a
+    /// <c>Refusing</c> <see cref="InvalidOperationException"/> before any COM call otherwise.
+    /// </summary>
+    public static async Task<CloudProbeOpen> CheckCloudProbeOpenAsync(ComGateway gateway, string url, CreateFileType type, string stamp, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        TestNotebookGuard.CheckCloudProbeOpen(url, type, await gateway.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, ct), stamp);
+        return new CloudProbeOpen(url, type);
+    }
+
+    /// <summary>The <c>OpenHierarchy</c> call for a URL and create type <see cref="CheckCloudProbeOpenAsync"/> passed (one call, no retry).</summary>
+    public static Task<string> OpenCloudProbeAsync(ComGateway gateway, CloudProbeOpen check, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        ArgumentNullException.ThrowIfNull(check);
+        return gateway.InvokeAsync(app => CloudProbeOpenCall(app, check), ct, retryOnDisconnect: false, method: $"OpenHierarchy({check.Type})");
+    }
+
+    /// <summary>Backlog 26's guarded <c>CloseNotebook</c> (<c>force</c> is always <c>false</c>): only a notebook at one of this run's stamped paths.</summary>
+    public static async Task CloseCloudProbeAsync(ComGateway gateway, string notebookId, string stamp, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        const string Method = "CloseNotebook";
+        TestNotebookGuard.CheckCloudProbeNotebook(Method, notebookId, await gateway.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, ct), stamp);
+        await gateway.InvokeAsync(
+            app =>
+            {
+                CloseCall(app, notebookId);
+                return true;
+            },
+            ct,
+            retryOnDisconnect: false,
+            method: Method);
+    }
+
+    /// <summary>Backlog 26's guarded <c>SyncHierarchy</c>: only a notebook at one of this run's stamped paths.</summary>
+    public static async Task SyncCloudProbeAsync(ComGateway gateway, string notebookId, string stamp, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        const string Method = "SyncHierarchy";
+        TestNotebookGuard.CheckCloudProbeNotebook(Method, notebookId, await gateway.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, ct), stamp);
+        await gateway.InvokeAsync(
+            app =>
+            {
+                SyncCall(app, notebookId);
+                return true;
+            },
+            ct,
+            retryOnDisconnect: false,
+            method: Method);
+    }
+
+    /// <summary>Backlog 26: creates the one section, <see cref="TestNotebookGuard.CloudProbeSectionName"/>, in this run's notebook A.</summary>
+    public static async Task<string> CreateCloudProbeSectionAsync(ComGateway gateway, string notebookId, string stamp, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        const string Method = "OpenHierarchy(cftSection)";
+        TestNotebookGuard.CheckCloudProbeNotebook(Method, notebookId, await gateway.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, ct), stamp, only: 'A');
+        return await gateway.InvokeAsync(
+            app =>
+            {
+                app.OpenHierarchy(TestNotebookGuard.CloudProbeSectionName + ".one", notebookId, out var id, CreateFileType.cftSection);
+                return id;
+            },
+            ct,
+            retryOnDisconnect: false,
+            method: Method);
+    }
+
+    /// <summary>
+    /// Backlog 26: a page write in this run's notebook A (<c>CreateNewPage</c>, or the new page's <c>UpdatePageContent</c>). A
+    /// live read must show <paramref name="targetId"/> as the one probe section, or a page in it
+    /// (<see cref="TestNotebookGuard.CheckCloudProbeContent"/>).
+    /// </summary>
+    public static async Task<TResult> WriteCloudProbeContentAsync<TResult>(
+        ComGateway gateway,
+        string notebookId,
+        string targetId,
+        Func<IApplication, TResult> write,
+        string method,
+        string stamp,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        TestNotebookGuard.CheckCloudProbeNotebook(method, notebookId, await gateway.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, ct), stamp, only: 'A');
+        TestNotebookGuard.CheckCloudProbeContent(method, targetId, await gateway.GetHierarchyAsync(notebookId, CoreScope.Pages, ct));
+        return await gateway.InvokeAsync(write, ct, retryOnDisconnect: false, method: method);
+    }
+
+    /// <summary>The one notebook-level <c>OpenHierarchy</c> call shape at a stamped URL: no parent, and the checked URL and type.</summary>
+    internal static string CloudProbeOpenCall(IApplication app, CloudProbeOpen check)
+    {
+        app.OpenHierarchy(check.Url, string.Empty, out var id, check.Type);
+        return id;
+    }
+
     /// <summary>
     /// The shared check: every target must be inside MCP Test, MCP Test Cloud or a live-verified throwaway, or, when
     /// <paramref name="created"/> is given, be an object this run made that is now gone from every notebook.
@@ -1616,6 +1716,136 @@ internal static partial class TestNotebookGuard
     [GeneratedRegex(@"^\\\\localhost\\(?<drive>[A-Za-z])\$(?<rest>\\.*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LocalhostAdminShare();
 
+    // --- Backlog 26: this run's stamped OneDrive URLs -----------------------------------------------------------------
+
+    /// <summary>The one section backlog 26's probe creates, in notebook A only.</summary>
+    public const string CloudProbeSectionName = "probe26 content";
+
+    /// <summary>A, the notebook the probe creates; D and E, the plain folders the user makes.</summary>
+    public const string CloudProbeLetters = "ADE";
+
+    public static bool IsStamp(string? stamp) => stamp is not null && StampPattern().IsMatch(stamp);
+
+    /// <summary>A stamped folder's name: <c>probe26 &lt;letter&gt; &lt;stamp&gt;</c>.</summary>
+    public static string CloudProbeName(char letter, string stamp) => $"probe26 {letter} {stamp}";
+
+    /// <summary>
+    /// <c>https://d.docs.live.net/&lt;cid&gt;/&lt;parent&gt;</c> of the open MCP Test Cloud, as its live path spells it. Throws when it
+    /// isn't open, or its path isn't exactly account, one parent folder and <c>MCP Test Cloud</c>, with nothing encoded.
+    /// </summary>
+    public static string CloudProbeBase(string notebooksXml)
+    {
+        var id = FindCloudNotebookId(notebooksXml) ?? throw new InvalidOperationException("Refusing: MCP Test Cloud isn't open.");
+        var match = CloudProbeBasePattern().Match(NotebookPath(notebooksXml, id) ?? string.Empty);
+        if (!match.Success || match.Groups["parent"].Value is "." or "..")
+        {
+            throw new InvalidOperationException("Refusing: MCP Test Cloud's path isn't one parent folder in the account's OneDrive.");
+        }
+
+        return match.Groups["base"].Value;
+    }
+
+    /// <summary>The exact URL the probe sends: <c>&lt;base&gt;/probe26 &lt;letter&gt; &lt;stamp&gt;/</c>.</summary>
+    public static string CloudProbeUrl(string cloudBase, char letter, string stamp) => $"{cloudBase}/{CloudProbeName(letter, stamp)}/";
+
+    /// <summary>Step F's two other spellings of A's URL: without the trailing slash, and with the folder's letters in upper case.</summary>
+    public static (string NoSlash, string OtherCase) CloudProbeVariants(string cloudBase, string stamp) =>
+        ($"{cloudBase}/{CloudProbeName('A', stamp)}", $"{cloudBase}/{CloudProbeName('A', stamp).ToUpperInvariant()}/");
+
+    /// <summary>
+    /// The letter whose stamped folder <paramref name="path"/> (a live notebook path) is, or null. Compared character for
+    /// character, except for the account ID's case (OneNote spells it both ways), one trailing slash, and, for A only,
+    /// step F's upper-case spelling. Never a prefix, a deeper path, another stamp or an encoded form.
+    /// </summary>
+    public static char? CloudProbeLetter(string? path, string cloudBase, string stamp)
+    {
+        if (string.IsNullOrEmpty(path) || !IsStamp(stamp) || CloudProbePathPattern().Match(path) is not { Success: true } match
+            || CloudProbePathPattern().Match(cloudBase + "/x") is not { Success: true } wanted
+            || !string.Equals(match.Groups["cid"].Value, wanted.Groups["cid"].Value, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(match.Groups["parent"].Value, wanted.Groups["parent"].Value, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var leaf = match.Groups["leaf"].Value;
+        foreach (var letter in CloudProbeLetters)
+        {
+            var name = CloudProbeName(letter, stamp);
+            if (leaf == name || (letter == 'A' && leaf == name.ToUpperInvariant()))
+            {
+                return letter;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Refuses an open or create unless <paramref name="url"/> is, character for character, A's URL (<c>cftNone</c> or
+    /// <c>cftNotebook</c>), D's (<c>cftNotebook</c>), E's (<c>cftNone</c>), or one of step F's spellings of A's (<c>cftNone</c>).
+    /// The message never repeats the URL.
+    /// </summary>
+    public static void CheckCloudProbeOpen(string url, CreateFileType type, string notebooksXml, string stamp)
+    {
+        var method = $"OpenHierarchy({type})";
+        if (!IsStamp(stamp))
+        {
+            throw new InvalidOperationException($"Refusing {method}: no run stamp.");
+        }
+
+        var cloudBase = CloudProbeBase(notebooksXml);
+        var (noSlash, otherCase) = CloudProbeVariants(cloudBase, stamp);
+        var allowed = type switch
+        {
+            CreateFileType.cftNotebook => url == CloudProbeUrl(cloudBase, 'A', stamp) || url == CloudProbeUrl(cloudBase, 'D', stamp),
+            CreateFileType.cftNone => url == CloudProbeUrl(cloudBase, 'A', stamp) || url == CloudProbeUrl(cloudBase, 'E', stamp) || url == noSlash || url == otherCase,
+            _ => false,
+        };
+        if (!allowed)
+        {
+            throw new InvalidOperationException($"Refusing {method}: the URL isn't one of this run's stamped ones for that create type.");
+        }
+    }
+
+    /// <summary>
+    /// Refuses a close, sync or section create unless <paramref name="notebookId"/> is exactly one open notebook whose live
+    /// path is this run's stamped one (<see cref="CloudProbeLetter"/>), for <paramref name="only"/> when given.
+    /// </summary>
+    public static void CheckCloudProbeNotebook(string method, string notebookId, string notebooksXml, string stamp, char? only = null)
+    {
+        var cloudBase = CloudProbeBase(notebooksXml);
+        var matches = string.IsNullOrEmpty(notebookId)
+            ? []
+            : XDocument.Parse(notebooksXml).Root!.Elements(One + "Notebook").Where(n => (string?)n.Attribute("ID") == notebookId).ToList();
+        var letter = matches.Count == 1 ? CloudProbeLetter((string?)matches[0].Attribute("path"), cloudBase, stamp) : null;
+        if (letter is null || (only is not null && letter != only))
+        {
+            throw new InvalidOperationException($"Refusing {method}: the target isn't an open notebook at this run's stamped path.");
+        }
+    }
+
+    /// <summary>
+    /// Refuses a page write unless <paramref name="targetId"/> is the one live section named
+    /// <see cref="CloudProbeSectionName"/> directly in the notebook of <paramref name="treeXml"/>, or a page in it.
+    /// </summary>
+    public static void CheckCloudProbeContent(string method, string targetId, string treeXml)
+    {
+        var sections = XDocument.Parse(treeXml).Root!.Elements(One + "Section")
+            .Where(s => (string?)s.Attribute("name") == CloudProbeSectionName && (string?)s.Attribute("isInRecycleBin") != "true")
+            .ToList();
+        if (string.IsNullOrEmpty(targetId) || sections.Count != 1
+            || !sections[0].Elements(One + "Page").Where(p => (string?)p.Attribute("isInRecycleBin") != "true").Prepend(sections[0]).Any(e => (string?)e.Attribute("ID") == targetId))
+        {
+            throw new InvalidOperationException($"Refusing {method}: the target isn't this run's section or a page in it.");
+        }
+    }
+
+    [GeneratedRegex(@"\A(?<base>https://d\.docs\.live\.net/[0-9a-f]{8,}/(?<parent>[^/\\%?#]+))/MCP Test Cloud/?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CloudProbeBasePattern();
+
+    [GeneratedRegex(@"\A(?i:https://d\.docs\.live\.net)/(?<cid>[0-9a-fA-F]{8,})/(?<parent>[^/\\%?#]+)/(?<leaf>[^/\\%?#]+)/?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CloudProbePathPattern();
+
     // --- Spike 4.12: navigation guard ---------------------------------------------------------------------------------
 
     /// <summary>
@@ -1739,6 +1969,22 @@ internal static partial class TestNotebookGuard
             throw new InvalidOperationException($"Refusing to create MCP Test: {folder} is not empty. Open it in OneNote, or empty it.");
         }
     }
+}
+
+/// <summary>
+/// Backlog 26: a URL and create type that passed <see cref="TestNotebook.CheckCloudProbeOpenAsync"/>, which alone makes it.
+/// </summary>
+internal sealed class CloudProbeOpen
+{
+    internal CloudProbeOpen(string url, CreateFileType type)
+    {
+        Url = url;
+        Type = type;
+    }
+
+    public string Url { get; }
+
+    public CreateFileType Type { get; }
 }
 
 /// <summary>
