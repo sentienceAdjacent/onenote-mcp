@@ -60,6 +60,9 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     /// <summary>What a re-read of the new page returns for the XML written to it (backlog 35): all of it, unless a test drops something.</summary>
     private Func<string, string> kept = xml => xml;
 
+    /// <summary>The wait before the second re-read, with the call's token (backlog 35); none unless a test sets one.</summary>
+    private Func<CancellationToken, Task> wait = _ => Task.CompletedTask;
+
     /// <summary>Runs in the wait before the second re-read, with the call's token (backlog 35).</summary>
     private Action<CancellationToken>? onRecheck;
 
@@ -837,8 +840,40 @@ public sealed class RestoreFromJournalToolTests : IDisposable
             var root = Ok(await Tool().RestoreFromJournal(entryId, cts.Token));
 
             Assert.Equal(["binaryMissing"], Codes(root));
-            Assert.Contains("(1 media)", Warning(root, "binaryMissing"), StringComparison.Ordinal);
+            Assert.Equal(
+                "The page was restored without some of its binaries (1 media). Sent, but not on the new page when it was re-read after the write: 1 media. A second re-read, to confirm that, didn't complete.",
+                Warning(root, "binaryMissing"));
             Assert.Single(gateway.UpdateCalls);
+        });
+
+    [Fact]
+    public async Task TheWaitBeforeTheSecondReRead_GetsTheCallsToken_AndStopsWhenItIsCancelled() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            OneNoteDrops("MediaFile");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            var stopped = false;
+            wait = async token =>
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), token); // ends early only if the token given is cancelled
+                }
+                catch (OperationCanceledException)
+                {
+                    stopped = true;
+                    throw;
+                }
+            };
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, cts.Token));
+
+            Assert.True(stopped);
+            Assert.Equal(2, PageReads); // the template check and the first re-read: no second one
+            Assert.Equal(["binaryMissing"], Codes(root));
+            Assert.EndsWith("didn't complete.", Warning(root, "binaryMissing"), StringComparison.Ordinal);
         });
 
     [Theory]
@@ -1390,7 +1425,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     {
         recheckDelays.Add(delay);
         onRecheck?.Invoke(ct);
-        return Task.CompletedTask;
+        return wait(ct);
     }
 
     private RestoreFromJournalTool Tool(IOneNoteGateway? over = null) => new(new ToolRunner(NullLogger<ToolRunner>.Instance), UseCase(over));

@@ -402,6 +402,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 return result;
             }
 
+            var confirmed = true;
             try
             {
                 await recheckDelay(RecheckDelay, ct).ConfigureAwait(false);
@@ -411,10 +412,11 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             catch (Exception)
 #pragma warning restore CA1031
             {
-                // The first re-read's counts stand: it did answer.
+                // The first re-read's counts stand: it did answer. The message says they weren't confirmed.
+                confirmed = false;
             }
 
-            return result with { Warnings = Warnings(sent, lost) };
+            return result with { Warnings = Warnings(sent, lost, confirmed) };
         }
 
         /// <summary>The re-read threw (its deadline or a cancel included): the restore stands, with <c>readBackFailed</c>.</summary>
@@ -470,7 +472,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             && ex.Code is not (ErrorCode.ModalDialogOpen or ErrorCode.ComBusy or ErrorCode.SectionLocked or ErrorCode.StaleWrite)
             && ex is not { Code: ErrorCode.Internal, ComHResult: null };
 
-        private List<ToolWarning> Warnings(RestoredPageXml sent, IReadOnlyDictionary<string, int> lost)
+        private List<ToolWarning> Warnings(RestoredPageXml sent, IReadOnlyDictionary<string, int> lost, bool confirmed = true)
         {
             var warnings = new List<ToolWarning>();
             var counts = new Dictionary<string, int>(sent.Dropped, StringComparer.Ordinal);
@@ -498,6 +500,11 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 if (lost.Count > 0)
                 {
                     message += $" Sent, but not on the new page when it was re-read after the write: {ByKind(lost)}.";
+                    if (!confirmed)
+                    {
+                        message += " A second re-read, to confirm that, didn't complete.";
+                    }
+
                     advice = advice.Length == 0 ? LostAdvice : $"{advice} {LostAdvice}";
                 }
 

@@ -30,18 +30,20 @@ deferred: []
 ## Implementation Notes
 
 - Oneshot: estimated at about 100 lines of product code in two files; it came to about 150 with comments, in a pattern the codebase already has.
-- Red first (2026-11-29, with only the constructor's delay parameter added): 14 of the 72 `RestoreFromJournalToolTests` cases failed, all of the 16 new ones but two that hold either way (nothing sent isn't re-read; refused files aren't counted again when the image is kept). With the build, 72 of 72 pass, after correcting one new test's own expectation (unreadable XML is `InvalidXml`, not `Internal`).
-- Choices, open for Phill:
+- Red first (2026-11-29, with only the constructor's delay parameter added): 14 of the 72 `RestoreFromJournalToolTests` cases failed (56 existing, 16 new): all of the new ones but two that hold either way (nothing sent isn't re-read; refused files aren't counted again when the image is kept). With the build, 72 of 72 passed (74 after the review's two added cases, 75 after the last fixes, Plan Change Log), after correcting one new test's own expectation (unreadable XML is `InvalidXml`, not `Internal`).
+- Choices, put to Phill and kept as built (Phill, 2026-11-29):
   1. **`binaryMissing`, with a sentence of its own**, not a new warning code: the ticket's acceptance names it, and a caller needs one count per kind. Case against: `binaryMissing` so far meant what is known not to have been sent; a re-read is an observation that can be early, and one code mixes certain with probable. The sentence and the advice separate them.
   2. **Protected section: checked and counted as elsewhere.** Case against: a caller with only the write grant learns a count about a page it can't read, whose binaries it didn't send itself (unlike `imageLost`). `binaryMissing` already tells it counts of that page.
   3. **One more read 2 s later on a shortfall**, against a false warning. Case against: 2 s is not measured, it holds the write lock, and a slower page still gives a false warning (the advice says to look first).
   4. **Ink isn't checked.** Case against: dropped ink is still silent.
   5. **A failed re-read is `readBackFailed`**, as after a page write. Case against: a caller that treats it as a failure might restore again; its userAction says not to.
 - Cost: one GetPageContent (piBasic) under the lock when something was sent, two plus 2 s on a shortfall. A read that times out abandons an STA thread, as any read does (AD-3).
-- A client cancel or the deadline during the re-read now gives `ok` with `readBackFailed` (the page is written), as after a page write.
+- A client cancel or the deadline during the first re-read gives `ok` with `readBackFailed` (the page is written), as after a page write. During the 2 s wait or the second re-read it gives `ok` with the first re-read's counts in `binaryMissing`, saying the second didn't complete. During the content write it is an error with `outcomeUnknown`, as before.
 - Also fixed, as asked with the build (nits the Fable review left on backlog 34): this ticket's wording of where `CallAsync` is, and the `delete_page_content` description ("doesn't hold" instead of "can lack" a recording's audio). `RestoreAttachmentProbe`'s text and output name the new case (compiled, not run).
 
 ## Plan Change Log
+
+- 2026-11-29, after the Fable review and the first live restore (Phill, Inbox, relayed by the main session): the five choices stay; AD-18's list, AD-21's and AD-8's wording, this plan's cancel sentence and test counts, the ticket's line range and the guide's advice corrected; the `binaryMissing` message says when the second re-read didn't complete, and a test shows the wait gets the call's token and stops. Red first: 5 of 75 failed (four for the message; the fifth, the wait's, for its message too). The wait's test also fails with `CancellationToken.None` passed instead. 75 pass. Merged `origin/main`. Backlog 34's live-check record corrected, the live restore recorded, backlog 36 filed.
 
 ## Review Triage Log
 
@@ -66,7 +68,7 @@ deferred: []
 
 - **Summary:** after a restore's content write, the new page is re-read and the images, attachments and media files it lacks of those sent are added to `binaryMissing`, counts by kind. Nothing is written because of it; a failed re-read is `readBackFailed`.
 - **Files:** `RestoreFromJournalUseCase.cs` (the re-read, the warning); `RestoredPage.cs` (counts); `ToolWarnings.cs`, `RestoreFromJournalTool.cs`, `DeletePageContentTool.cs` (text); `RestoreFromJournalToolTests.cs`; `RestoreAttachmentProbe.cs` (text and output, not run); spine, memlog, ticket 35's wording, the guide, the README.
-- **Review:** quick lens, 7 findings: patched 1 medium and 5 low, rejected 1 (the sitting hasn't happened, by design), deferred 0. `followup_review_recommended` is false by the workflow's count; the spine edit has had no Fable review.
+- **Review:** quick lens, 7 findings: patched 1 medium and 5 low, rejected 1 (the sitting hasn't happened, by design), deferred 0. `followup_review_recommended` is false by the workflow's count. A Fable review followed (Plan Change Log).
 - **Verification:** `dotnet build OneNoteMcp.slnx -warnaserror`: 0 warnings, 0 errors. `dotnet test tests/OneNoteMcp.Tests`: Failed 0, Passed 4409, Skipped 3, Total 4412 (2026-11-29, final tree).
-- **Remaining:** the live restore of a page with a recording (kept or not, plays or not, whether the first re-read was early); Phill's answers on the five choices in Implementation Notes.
+- **Remaining:** a live restore that sends a recording (kept or not, plays or not, whether the first re-read was early): the first one (2026-11-30 01:52 UTC) left the files out before sending, so the re-read isn't exercised live.
 - **Residual risk:** whether a page reads back complete right after the write was seen once, for an attachment; a slow page could still give a false warning after 2 s.

@@ -16,7 +16,7 @@ estimate: ""
 
 ## Description
 
-`restore_from_journal` doesn't check what OneNote kept. `CallAsync` of `RestoreFromJournalUseCase`'s nested `Restore` class (`src/OneNoteMcp.Core/UseCases/RestoreFromJournalUseCase.cs:324-371`) sends the content in one `UpdatePageContent` and builds `binaryMissing` from what it left out of the XML and, when OneNote refused the files, from the retry without them. It never re-reads the new page after a write that succeeds. So if OneNote accepts the XML but drops a recording (`one:MediaFile`) or other media in it, the restore answers `ok` with no `binaryMissing` for it.
+`restore_from_journal` doesn't check what OneNote kept. `CallAsync` of `RestoreFromJournalUseCase`'s nested `Restore` class (`src/OneNoteMcp.Core/UseCases/RestoreFromJournalUseCase.cs:324-371` at `6f65674`, before the fix) sends the content in one `UpdatePageContent` and builds `binaryMissing` from what it left out of the XML and, when OneNote refused the files, from the retry without them. It never re-reads the new page after a write that succeeds. So if OneNote accepts the XML but drops a recording (`one:MediaFile`) or other media in it, the restore answers `ok` with no `binaryMissing` for it.
 
 Read from the code by backlog 34's reviews (2026-11-28), not observed. It predates backlog 34, and applies to attachments and images too.
 
@@ -45,5 +45,6 @@ Verify: a unit test in which the new page reads back without a sent `one:MediaFi
 
 ## Notes
 
+- 2026-11-30 01:52 UTC: the first live restore (build `3bee75e`) left the attachment and both recordings out before sending, so the `Verify:` sitting's questions stay open (spine Deferred; backlog 36).
 - Filed 2026-11-28; Phill chose to file it (Inbox, 2026-11-28, relayed by the main session).
 - Whether the re-read reports under `binaryMissing` or a read-back warning of its own, and what it does in a protected section, is for the build to propose.
