@@ -44,6 +44,7 @@ deferred: []
 ## Plan Change Log
 
 - 2026-11-29, after the Fable review and the first live restore (Phill, Inbox, relayed by the main session): the five choices stay; AD-18's list, AD-21's and AD-8's wording, this plan's cancel sentence and test counts, the ticket's line range and the guide's advice corrected; the `binaryMissing` message says when the second re-read didn't complete, and a test shows the wait gets the call's token and stops. Red first: 5 of 75 failed (four for the message; the fifth, the wait's, for its message too). The wait's test also fails with `CancellationToken.None` passed instead. 75 pass. Merged `origin/main`. Backlog 34's live-check record corrected, the live restore recorded, backlog 36 filed.
+- 2026-11-30 UTC, live recheck (build `ef5d559` over stdio by script, one page, one recording): a restore (481 ms) kept the recording, same bytes and `MediaIndex` count; `binaryMissing` named only the .wav (1 media), left out before sending (OneNote's cache folder, backlog 36). No false warning, so the re-read ran and found the recording complete; the 2 s recheck didn't run. Not seen live: a shortfall. Whether the restored recording plays: not checked yet. Spine Deferred rows closed: the live exclusion check in "`one:MediaFile@pathCache` in the hash"; narrowed: "Whether OneNote keeps a recording that `restore_from_journal` sends, and whether it plays".
 
 ## Review Triage Log
 
@@ -70,5 +71,5 @@ deferred: []
 - **Files:** `RestoreFromJournalUseCase.cs` (the re-read, the warning); `RestoredPage.cs` (counts); `ToolWarnings.cs`, `RestoreFromJournalTool.cs`, `DeletePageContentTool.cs` (text); `RestoreFromJournalToolTests.cs`; `RestoreAttachmentProbe.cs` (text and output, not run); spine, memlog, ticket 35's wording, the guide, the README.
 - **Review:** quick lens, 7 findings: patched 1 medium and 5 low, rejected 1 (the sitting hasn't happened, by design), deferred 0. `followup_review_recommended` is false by the workflow's count. A Fable review followed (Plan Change Log).
 - **Verification:** `dotnet build OneNoteMcp.slnx -warnaserror`: 0 warnings, 0 errors. `dotnet test tests/OneNoteMcp.Tests`: Failed 0, Passed 4409, Skipped 3, Total 4412 (2026-11-29, final tree).
-- **Remaining:** a live restore that sends a recording (kept or not, plays or not, whether the first re-read was early): the first one (2026-11-30 01:52 UTC) left the files out before sending, so the re-read isn't exercised live.
-- **Residual risk:** whether a page reads back complete right after the write was seen once, for an attachment; a slow page could still give a false warning after 2 s.
+- **Remaining:** whether a restored recording plays (not checked yet). One was kept live (2026-11-30, Plan Change Log); a shortfall on the re-read hasn't been seen live.
+- **Residual risk:** whether a page reads back complete right after the write was seen twice, once for an attachment and once for a recording; a slow page could still give a false warning after 2 s.

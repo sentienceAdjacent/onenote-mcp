@@ -27,9 +27,9 @@ The safety question, to be answered point by point:
 - **A forged path.** An entry's `pathCache` can be pointed at another file by whoever can edit the journal. The present rule limits that to OneNote's temporary copies; the cache folder would widen it.
 - **What it changes.** AD-8's Q2 rule (Phill, 2026-11-12), including "it only ever sends OneNote's own temp copies"; also whether the README's and guide's account of the temporary copies needs the second form. They describe only `{GUID}.bin` in the temp folder today.
 
-Also unknown: what decides which form OneNote reports (seen: `{GUID}.bin` before a OneNote restart on 2026-11-28, the cache folder on 2026-11-30), how long a cache copy lives, and whether OneNote accepts one as `pathCache`.
+Also unknown: what decides which form OneNote reports (seen: `{GUID}.bin` before a OneNote restart on 2026-11-28, the cache folder on 2026-11-30 at 01:52 UTC, and at about 02:06 UTC both at once on one page: a fresh recording's in the temp folder, a dropped .wav's in the cache folder), how long a cache copy lives, and whether OneNote accepts one as `pathCache`.
 
-Who waits: anyone who restores a page whose attachment or recording OneNote reports from its cache folder; and backlog 35's open live check, while OneNote reports that form.
+Who waits: anyone who restores a page whose attachment or recording OneNote reports from its cache folder.
 
 ## Acceptance Criteria
 
