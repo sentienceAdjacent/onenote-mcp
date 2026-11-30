@@ -88,7 +88,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
         // stripped), so a schema the SDK serialises differently from the registration fails here too.
         var expected = ContractSnapshot.Tools();
         var actual = tools.Select(t => t.ProtocolTool).OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
-        Assert.Equal(35, actual.Count);
+        Assert.Equal(36, actual.Count);
         Assert.Equal(expected.Count, actual.Count);
         for (var i = 0; i < actual.Count; i++)
         {
@@ -277,7 +277,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     {
         var tools = await Client.ListToolsAsync(cancellationToken: Ct);
 
-        Assert.Equal(35, tools.Count);
+        Assert.Equal(36, tools.Count);
         foreach (var tool in tools)
         {
             Assert.True(
@@ -341,6 +341,40 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ListJournal_FindsALostEntryIdByThePagesId_ThroughTheServer()
+    {
+        // Backlog 27: the ID a lost meta.journalEntryId held comes back, in the form restore_from_journal takes, and no content.
+        var entry = new Core.Journal.JournalEntry
+        {
+            EntryId = Guid.NewGuid(),
+            Operation = "update_page_content",
+            OperationClass = "PageWrite",
+            ObjectId = "{P}{1}{E1}",
+            NotebookPath = @"C:\notebooks\MCP Test",
+            NotebookName = "MCP Test",
+            ParentId = "{S}{1}{B0}",
+            ParentNamePath = "Notes",
+            Title = "Lost page",
+            TakenAtUtc = DateTime.UtcNow,
+            BinaryComplete = true,
+            Xml = "<one:Page>SECRET-CONTENT</one:Page>",
+        };
+        new Core.Journal.JournalStore(() => throw new InvalidOperationException()).WriteTo(dir.Combine("journal"), entry);
+
+        var result = await Client.CallToolAsync("list_journal", new Dictionary<string, object?> { ["objectId"] = "{P}{1}{E1}" }, cancellationToken: Ct);
+
+        Assert.NotEqual(true, result.IsError);
+        var listed = Assert.Single(result.StructuredContent!.Value.GetProperty("meta").GetProperty("journalEntries").EnumerateArray());
+        Assert.Equal(entry.EntryId.ToString("D"), listed.GetProperty("entryId").GetString());
+        Assert.NotNull(Core.Journal.JournalFiles.Find(dir.Combine("journal"), Guid.Parse(listed.GetProperty("entryId").GetString()!)));
+        Assert.DoesNotContain("SECRET-CONTENT", result.StructuredContent.Value.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("{P}{1}{E1}", StringComparison.Ordinal) || m.Contains("Lost page", StringComparison.Ordinal));
+
+        var tooMany = await Client.CallToolAsync("list_journal", new Dictionary<string, object?> { ["limit"] = 201 }, cancellationToken: Ct);
+        AssertInvalidArgument(tooMany);
+    }
+
+    [Fact]
     public async Task AToolWithoutArguments_RefusesAnyName()
     {
         var result = await Client.CallToolAsync("list_grants", new Dictionary<string, object?> { ["x"] = 1 }, cancellationToken: Ct);
@@ -361,9 +395,9 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     }
 
     [Fact]
-    public void SnapshotToolNames_AreAllThirtyFiveTools()
+    public void SnapshotToolNames_AreAllThirtySixTools()
     {
-        Assert.Equal(35, SnapshotToolNames().Count);
+        Assert.Equal(36, SnapshotToolNames().Count);
     }
 
     [Theory]
@@ -441,9 +475,9 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     [Fact]
     public void SnapshotToolProperties_CoverEveryToolWithArguments()
     {
-        // Every tool but list_grants and get_windows, which take no arguments; 81 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9).
-        Assert.Equal(33, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
-        Assert.Equal(81, SnapshotToolProperties().Count);
+        // Every tool but list_grants and get_windows, which take no arguments; 85 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27).
+        Assert.Equal(34, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
+        Assert.Equal(85, SnapshotToolProperties().Count);
     }
 
     [Theory]

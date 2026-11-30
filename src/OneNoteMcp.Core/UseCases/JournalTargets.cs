@@ -24,7 +24,8 @@ internal static class JournalTargets
         return [.. live.Where(g => SamePath([.. g.Groups, g.Name], namePath))];
     }
 
-    private static bool SamePath(IReadOnlyList<string> own, string namePath)
+    /// <summary>Whether the groups and name <paramref name="own"/> equal <paramref name="namePath"/>.</summary>
+    internal static bool SamePath(IReadOnlyList<string> own, string namePath)
     {
         if (string.IsNullOrEmpty(namePath))
         {

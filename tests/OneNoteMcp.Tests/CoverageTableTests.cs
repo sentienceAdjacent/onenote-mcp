@@ -9,7 +9,7 @@ namespace OneNoteMcp.Tests;
 /// Initiative Done when 4, story 4.10 (Decision OQ1 a): every member of the hand-declared <see cref="IApplication"/> (slots
 /// 7-35) has a row in the spine's "Coverage of <c>IApplication</c>" table naming a released tool or a dated "Not exposed"
 /// Decision; every tool a row names is in the contract snapshot (released = in <c>tool-contract.json</c> on main); and every
-/// contract tool is named in some row, except the two that never call COM. The table is the one source: a drifting table fails CI.
+/// contract tool is named in some row, except the three that name no member of their own. The table is the one source: a drifting table fails CI.
 /// </summary>
 public sealed class CoverageTableTests
 {
@@ -17,8 +17,11 @@ public sealed class CoverageTableTests
     private const string TableHeading = "## Coverage of `IApplication`";
     private const int FirstSlot = 7;
 
-    /// <summary>Contract tools that call no <c>IApplication</c> member, so no row names them (they never call COM).</summary>
-    private static readonly string[] ToolsWithoutCom = ["list_grants", "read_result"];
+    /// <summary>
+    /// Contract tools that name no <c>IApplication</c> member of their own, so no row names them: <c>read_result</c> never calls
+    /// COM, and <c>list_grants</c> and <c>list_journal</c> only read the hierarchy (<c>GetHierarchy</c>) beside what they list.
+    /// </summary>
+    private static readonly string[] ToolsWithoutCom = ["list_grants", "list_journal", "read_result"];
 
     /// <summary>A backticked lowercase name in a Tool cell: a tool name, unless it is one of <see cref="ArgumentNames"/>.</summary>
     private static readonly Regex ToolName = new(@"`(?<name>[a-z]+(?:_[a-z]+)*)`", RegexOptions.CultureInvariant);

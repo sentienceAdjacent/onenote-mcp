@@ -35,6 +35,8 @@ namespace OneNoteMcp.Core.Results;
 /// JSON text read with <c>read_result</c> (AD-20). When it still wouldn't fit, its <see cref="Withheld"/> list moves the same way
 /// (D189), as <see cref="WithheldCount"/> and <see cref="WithheldResultId"/>: a JSON array of the section IDs.
 /// <c>get_windows</c> (story 4.6) reports OneNote's open windows in <see cref="Windows"/>, an empty list when none is open.
+/// <c>list_journal</c> (backlog 27) reports the journal entries it lists in <see cref="JournalEntries"/> and how many it withheld in
+/// <see cref="WithheldEntries"/>, both always on its success, an empty list and 0 included.
 /// They are null, and so omitted on the wire, on every other result.
 /// </summary>
 public sealed record ToolMeta(
@@ -63,7 +65,30 @@ public sealed record ToolMeta(
     string? FilteredResultId = null,
     IReadOnlyList<WindowListing>? Windows = null,
     int? WithheldCount = null,
-    string? WithheldResultId = null);
+    string? WithheldResultId = null,
+    IReadOnlyList<JournalListingEntry>? JournalEntries = null,
+    int? WithheldEntries = null);
+
+/// <summary>
+/// One recovery-journal entry as <c>list_journal</c> shows it (AD-8; backlog 27): its plain metadata only, never content, a file
+/// path or name, or a section key. <see cref="EntryId"/> is what <c>restore_from_journal</c> takes (for
+/// <see cref="SnapshotKind"/> <c>page</c> only). <see cref="TakenAtUtc"/> is the time in the entry's file name, UTC ISO-8601.
+/// <see cref="Title"/> is cut to 1,000 characters and present only when the entry's section was found unprotected now;
+/// otherwise <see cref="TitleHidden"/> is <c>protectedSection</c> or <c>notChecked</c> (an entry with no title has neither).
+/// </summary>
+public sealed record JournalListingEntry(
+    string EntryId,
+    string Operation,
+    string OperationClass,
+    string SnapshotKind,
+    string ObjectId,
+    string NotebookName,
+    string ParentNamePath,
+    string TakenAtUtc,
+    bool BinaryComplete,
+    string? RecycleBinId = null,
+    string? Title = null,
+    string? TitleHidden = null);
 
 /// <summary>
 /// One grant as <c>list_grants</c> shows it (AD-6, AD-10). <see cref="Kind"/> is <c>readSection</c> for an AD-21 read

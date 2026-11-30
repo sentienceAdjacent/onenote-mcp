@@ -122,6 +122,14 @@ public static partial class JournalFiles
     /// <summary>True when <paramref name="fileName"/> is an entry's temporary name, left by a write that didn't finish.</summary>
     public static bool IsTemp(string fileName) => TempPattern().IsMatch(fileName ?? string.Empty);
 
+    /// <summary>The entry ID in an entry's name (32 hex digits or dashed); false for any other name.</summary>
+    public static bool TryParseEntryId(string fileName, out Guid entryId)
+    {
+        entryId = Guid.Empty;
+        return EntryPattern().Match(fileName ?? string.Empty) is { Success: true } match
+            && Guid.TryParse(match.Groups["id"].Value, out entryId);
+    }
+
     /// <summary>
     /// The UTC time in an entry's name, its temporary name or its backup's name; false for any other name, or one whose
     /// timestamp isn't a real date.
@@ -156,7 +164,7 @@ public static partial class JournalFiles
 
     /// <summary>An entry's name: a timestamp, a process ID and a GUID (32 hex digits, or dashed).</summary>
     [GeneratedRegex(
-        @"^(?<ts>\d{8}T\d{9})-\d+-(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json\.gz$",
+        @"^(?<ts>\d{8}T\d{9})-\d+-(?<id>[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json\.gz$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     public static partial Regex EntryPattern();
 

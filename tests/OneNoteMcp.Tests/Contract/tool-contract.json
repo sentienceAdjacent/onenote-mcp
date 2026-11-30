@@ -594,6 +594,84 @@
                 "null"
               ],
               "default": null
+            },
+            "journalEntries": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "entryId": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operationClass": {
+                    "type": "string"
+                  },
+                  "snapshotKind": {
+                    "type": "string"
+                  },
+                  "objectId": {
+                    "type": "string"
+                  },
+                  "notebookName": {
+                    "type": "string"
+                  },
+                  "parentNamePath": {
+                    "type": "string"
+                  },
+                  "takenAtUtc": {
+                    "type": "string"
+                  },
+                  "binaryComplete": {
+                    "type": "boolean"
+                  },
+                  "recycleBinId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "titleHidden": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "entryId",
+                  "operation",
+                  "operationClass",
+                  "snapshotKind",
+                  "objectId",
+                  "notebookName",
+                  "parentNamePath",
+                  "takenAtUtc",
+                  "binaryComplete"
+                ]
+              },
+              "default": null
+            },
+            "withheldEntries": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "default": null
             }
           },
           "required": [
@@ -1201,6 +1279,41 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": "envelope",
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
+      }
+    },
+    {
+      "name": "list_journal",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectId": {
+            "type": "string",
+            "default": ""
+          },
+          "startTime": {
+            "type": "string",
+            "default": ""
+          },
+          "endTime": {
+            "type": "string",
+            "default": ""
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50
+          }
+        },
         "additionalProperties": false
       },
       "outputSchema": "envelope",

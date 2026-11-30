@@ -160,6 +160,20 @@ public sealed class ReadAccess
     public IReadOnlyList<ProtectedSectionGrant> OnceGrants() => windows.Live(clock.GetUtcNow());
 
     /// <summary>
+    /// For <c>list_journal</c> (AD-21; backlog 27): which section keys a read grant is held for now, as a predicate that keeps
+    /// answering for this moment (the call's start). It holds for a stored grant of <paramref name="snapshot"/>, the call's one
+    /// read of <c>settings.json</c>, that is unexpired, or a <c>once</c> window open now; never for an empty key, and never by
+    /// <see cref="GrantKeys.SameLocation"/>. Never asks and never stores.
+    /// </summary>
+    public Func<string, bool> HeldReadGrants(SettingsSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var now = clock.GetUtcNow();
+        var open = windows.Live(now).Select(w => w.Key).ToHashSet(GrantKeys.Comparer);
+        return key => key.Length > 0 && (Stored(snapshot, key, now) is not null || open.Contains(key));
+    }
+
+    /// <summary>
     /// A target-scoped read of <paramref name="objectId"/> (a page, or any hierarchy object): resolves the section that
     /// owns it through a <c>GetHierarchyParent</c> chain (AD-6), then that section's <c>encrypted</c> and <c>path</c>
     /// from <c>GetHierarchy</c>. An object that isn't inside a section (a section, section group or notebook) needs no

@@ -241,4 +241,28 @@ public static class ToolWarnings
     /// couldn't run: its reads failed, no window was open, or the <c>window</c> argument's window was gone. The call stays ok.
     /// </summary>
     public const string LandingUnconfirmed = "landingUnconfirmed";
+
+    /// <summary>
+    /// <c>list_journal</c> (backlog 27): there are more matching entries than it returned (the limit, or the text block's size).
+    /// Its userAction gives the <c>endTime</c> to call again with, the last entry's time, so that entry comes again.
+    /// </summary>
+    public const string MoreEntries = "moreEntries";
+
+    /// <summary>
+    /// <c>list_journal</c> (backlog 27): its time to open files ran out. Its userAction gives the <c>endTime</c> to go on with, a
+    /// whole UTC second, rounded up so that it isn't an entry's own time.
+    /// </summary>
+    public const string JournalScanStopped = "journalScanStopped";
+
+    /// <summary>
+    /// <c>list_journal</c> (backlog 27): entry files it looked at but couldn't list, counted: damaged, in use or not the entry
+    /// their name says (unreadable), or written by a newer server (newer).
+    /// </summary>
+    public const string JournalEntriesSkipped = "journalEntriesSkipped";
+
+    /// <summary>
+    /// <c>list_journal</c> (backlog 27): OneNote's hierarchy couldn't be read, so no title was shown (<c>titleHidden: notChecked</c>).
+    /// Names the error code only.
+    /// </summary>
+    public const string TitlesNotChecked = "titlesNotChecked";
 }
