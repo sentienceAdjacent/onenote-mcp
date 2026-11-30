@@ -1,34 +1,42 @@
 namespace OneNoteMcp.Core.Journal;
 
 /// <summary>What <c>list_journal</c> lists: an ID to match ordinally (empty for any), an inclusive UTC time range over the file names' times, and how many entries.</summary>
-public sealed record JournalFilter(string ObjectId, DateTime? StartUtc, DateTime? EndUtc, int Limit);
+public sealed record JournalFilter(string ObjectId, DateTime? StartUtc, DateTime? EndUtc, int Limit)
+{
+    /// <summary>True when a start or an end was given: the listing then says nothing about what it left out.</summary>
+    public bool HasTimeRange => StartUtc is not null || EndUtc is not null;
+}
 
-/// <summary>What a listing left out among the entries it looked at: protected ones without a read grant, damaged ones, and ones a newer server wrote.</summary>
-public sealed record JournalLeftOut(int Withheld, int Unreadable, int Newer);
-
-/// <summary>One listed entry, the UTC time in its file's name, and what was left out among the entries newer than it.</summary>
-public sealed record JournalListed(JournalEntryHeader Header, DateTime TakenAtUtc, JournalLeftOut LeftOut);
+/// <summary>One listed entry, the UTC time in its file's name, and why its title may not be shown (null when it may).</summary>
+public sealed record JournalListed(JournalEntryHeader Header, DateTime TakenAtUtc, string? TitleHidden);
 
 /// <summary>
-/// One listing, newest first. <see cref="More"/>: there are matches beyond the limit, and <see cref="LeftOut"/> then covers only
-/// what is newer than the last entry listed. <see cref="StoppedAtUtc"/>: the deadline passed, and this is the time of the
-/// newest entry not looked at.
+/// One listing, newest first. <see cref="More"/>: there are matches beyond the limit. <see cref="Stopped"/>: the time ran out;
+/// <see cref="ResumeAtUtc"/> is then the time of the last entry looked at that the caller may see, or null when there was none.
+/// It is never the time of an entry left out. <see cref="LeftOut"/> and <see cref="Skipped"/>: whether the journal holds
+/// protected entries the caller may not see, and files that couldn't be listed. Both are null unless no time range was given
+/// and the whole journal was looked through, so that neither depends on the ID, the limit, a range or where the time ran out.
 /// </summary>
-public sealed record JournalScan(IReadOnlyList<JournalListed> Entries, bool More, JournalLeftOut LeftOut, DateTime? StoppedAtUtc);
+public sealed record JournalScan(IReadOnlyList<JournalListed> Entries, bool More, bool Stopped, DateTime? ResumeAtUtc, bool? LeftOut, bool? Skipped);
 
 /// <summary>
 /// Lists the journal's entries newest first from their plain metadata (AD-8; backlog 27), for <c>list_journal</c>. The names
 /// come from one read of the folder; the time in the name orders and filters them, so a file outside the range is never
-/// opened. Each remaining file's header is read (<see cref="JournalEntryHeader"/>) until one entry more than the limit matched,
-/// or <see cref="Budget"/> has passed (checked between files; at least one file is always looked at). Nothing is ever written,
-/// and no lock is taken: other processes write and prune the same folder, so a file that vanished is skipped silently.
-/// <para>What is withheld or unreadable is counted before the ID filter, so the counts never tell whether an entry the caller
-/// may not see has the ID asked for.</para>
+/// opened. Nothing is ever written, and no lock is taken: other processes write and prune the same folder, so a file that
+/// vanished is skipped silently. A link is never opened.
+/// <para>
+/// With a time range, reading stops once one entry more than the limit matched. Without one, every file's header is read, even
+/// after the list is full: whether anything was left out is one yes or no for the whole journal (Phill, 2026-11-29), and an
+/// answer for less of it, or work that ended at the first such entry, would tell when a left-out entry was taken.
+/// </para>
 /// </summary>
 public sealed class JournalListing
 {
-    /// <summary>How long one listing may go on opening files.</summary>
+    /// <summary>How long one listing may go on reading the folder and opening files.</summary>
     public static readonly TimeSpan Budget = TimeSpan.FromSeconds(20);
+
+    /// <summary>How long one file may take before it counts as unreadable, so one hostile file can't use up the budget.</summary>
+    public static readonly TimeSpan FileBudget = TimeSpan.FromSeconds(5);
 
     private readonly string folder;
     private readonly TimeProvider clock;
@@ -44,55 +52,91 @@ public sealed class JournalListing
     /// <summary>Test seam: runs with the file's path before each is opened.</summary>
     internal Action<string>? BeforeOpen { get; set; }
 
+    /// <summary>Test seam: runs with the path of each file the folder read meets.</summary>
+    internal Action<string>? WhileEnumerating { get; set; }
+
     /// <summary>
-    /// Runs the listing. <paramref name="granted"/> says whether a read grant is held for a section key. Throws
-    /// <see cref="ErrorCode.JournalFailed"/>, with no path in the message, when the folder can't be listed; a missing folder is
-    /// an empty journal.
+    /// Runs the listing. <paramref name="granted"/> says whether a read grant is held for a section key;
+    /// <paramref name="check"/> is asked for each plain entry (<see cref="TitleCheck"/>). Throws
+    /// <see cref="ErrorCode.JournalFailed"/>, with no path in the message, when the folder can't be listed in time; a missing
+    /// folder is an empty journal.
     /// </summary>
-    public JournalScan Scan(JournalFilter filter, Func<string, bool> granted, CancellationToken ct)
+    public JournalScan Scan(JournalFilter filter, Func<string, bool> granted, Func<JournalEntryHeader, TitleCheckResult> check, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(granted);
+        ArgumentNullException.ThrowIfNull(check);
 
         var start = clock.GetTimestamp();
         var listed = new List<JournalListed>();
-        var leftOut = new JournalLeftOut(0, 0, 0);
-        var first = true;
-        foreach (var file in Files(filter))
+        bool more = false, leftOut = false, skipped = false;
+        DateTime? lastSeen = null;
+        foreach (var file in Files(filter, start, ct))
         {
             ct.ThrowIfCancellationRequested();
-            if (!first && clock.GetElapsedTime(start) >= Budget)
+            var fileStart = clock.GetTimestamp();
+            var status = JournalHeaderStatus.Unreadable;
+            JournalEntryHeader? header = null;
+            if (OutOfTime(start))
             {
-                return new JournalScan(listed, false, leftOut, file.TakenAtUtc);
+                status = JournalHeaderStatus.OutOfTime;
+            }
+            else if (!file.IsLink)
+            {
+                BeforeOpen?.Invoke(file.Path);
+                (status, header) = JournalEntryHeader.Read(file.Path, file.EntryId, granted, ct, () =>
+                    OutOfTime(start) ? JournalHeaderStatus.OutOfTime
+                    : clock.GetElapsedTime(fileStart) >= FileBudget ? JournalHeaderStatus.Unreadable
+                    : null);
             }
 
-            first = false;
-            BeforeOpen?.Invoke(file.Path);
-            var (status, header) = JournalEntryHeader.Read(file.Path, file.EntryId, granted, ct);
             switch (status)
             {
+                case JournalHeaderStatus.OutOfTime:
+                    return new JournalScan(listed, more, true, lastSeen, null, null);
                 case JournalHeaderStatus.Withheld:
-                    leftOut = leftOut with { Withheld = leftOut.Withheld + 1 };
+                    leftOut = true;
                     break;
-                case JournalHeaderStatus.Unreadable:
-                    leftOut = leftOut with { Unreadable = leftOut.Unreadable + 1 };
+                case JournalHeaderStatus.Unreadable or JournalHeaderStatus.Newer:
+                    skipped = true;
                     break;
-                case JournalHeaderStatus.Newer:
-                    leftOut = leftOut with { Newer = leftOut.Newer + 1 };
-                    break;
-                case JournalHeaderStatus.Ok when Matches(header!, filter.ObjectId):
-                    if (listed.Count == filter.Limit)
+                case JournalHeaderStatus.Ok:
+                    var checkedEntry = header!.SectionKey is null ? check(header) : TitleCheckResult.Protected([]);
+                    if (header.SectionKey is null && checkedEntry.IsProtected && !(checkedEntry.SectionKeys.Count > 0 && checkedEntry.SectionKeys.All(granted)))
                     {
-                        return new JournalScan(listed, true, listed[^1].LeftOut, null);
+                        // Protected since the snapshot: left out as any protected entry is (Phill, 2026-11-29).
+                        leftOut = true;
+                        break;
                     }
 
-                    listed.Add(new JournalListed(header!, file.TakenAtUtc, leftOut));
+                    lastSeen = file.TakenAtUtc;
+                    if (more || !Matches(header, filter.ObjectId))
+                    {
+                        break;
+                    }
+
+                    if (listed.Count < filter.Limit)
+                    {
+                        listed.Add(new JournalListed(header, file.TakenAtUtc, checkedEntry.Hidden));
+                        break;
+                    }
+
+                    more = true;
+                    if (filter.HasTimeRange)
+                    {
+                        return new JournalScan(listed, true, false, null, null, null);
+                    }
+
                     break;
             }
         }
 
-        return new JournalScan(listed, false, leftOut, null);
+        return filter.HasTimeRange
+            ? new JournalScan(listed, more, false, null, null, null)
+            : new JournalScan(listed, more, false, null, leftOut, skipped);
     }
+
+    private bool OutOfTime(long start) => clock.GetElapsedTime(start) >= Budget;
 
     private static bool Matches(JournalEntryHeader header, string objectId) =>
         objectId.Length == 0
@@ -101,9 +145,9 @@ public sealed class JournalListing
         || string.Equals(header.ParentId, objectId, StringComparison.Ordinal);
 
     /// <summary>The entry files in the time range, newest first; the name, descending, breaks a tie. A name whose timestamp isn't a real date isn't an entry's, as for the pruner.</summary>
-    private List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc)> Files(JournalFilter filter)
+    private List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc, bool IsLink)> Files(JournalFilter filter, long start, CancellationToken ct)
     {
-        var files = new List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc)>();
+        var files = new List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc, bool IsLink)>();
         try
         {
             if (!Directory.Exists(folder))
@@ -111,15 +155,27 @@ public sealed class JournalListing
                 return files;
             }
 
-            foreach (var path in Directory.EnumerateFiles(folder, "*" + JournalFiles.Extension, SearchOption.TopDirectoryOnly))
+            foreach (var info in new DirectoryInfo(folder).EnumerateFiles("*" + JournalFiles.Extension, SearchOption.TopDirectoryOnly))
             {
-                var name = Path.GetFileName(path);
+                WhileEnumerating?.Invoke(info.FullName);
+                ct.ThrowIfCancellationRequested();
+                if (OutOfTime(start))
+                {
+                    // The folder's order isn't by time, so part of it can't be listed newest first.
+                    throw new OneNoteException(
+                        ErrorCode.JournalFailed,
+                        $"Reading the journal folder took over {Budget.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)} s.",
+                        userAction: "Tell the user that the journal folder is too slow, or holds too many files, to list.",
+                        retryable: false);
+                }
+
+                var name = info.Name;
                 if (JournalFiles.TryParseEntryId(name, out var entryId)
                     && JournalFiles.TryParseTimestamp(name, out var takenAtUtc)
                     && !(takenAtUtc < filter.StartUtc)
                     && !(takenAtUtc > filter.EndUtc))
                 {
-                    files.Add((path, name, entryId, takenAtUtc));
+                    files.Add((info.FullName, name, entryId, takenAtUtc, info.Attributes.HasFlag(FileAttributes.ReparsePoint) && info.LinkTarget is not null));
                 }
             }
         }

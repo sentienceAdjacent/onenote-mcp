@@ -57,7 +57,7 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Equal("Open", entries[2].GetProperty("parentNamePath").GetString());
         Assert.StartsWith("2026-11-06T11:01:00", entries[2].GetProperty("takenAtUtc").GetString(), StringComparison.Ordinal);
         Assert.Equal(["Group", "Open", "Title 1"], entries.Select(Title));
-        Assert.Equal(0, root.GetProperty("meta").GetProperty("withheldEntries").GetInt32());
+        Assert.Equal(["correlationId", "journalEntries"], root.GetProperty("meta").EnumerateObject().Select(p => p.Name).Order());
         Assert.Empty(root.GetProperty("warnings").EnumerateArray());
         AssertNoSecrets(result, "MISSING-ID", "BACKUP-FILE", V.NotebookPath.Replace(@"\", @"\\", StringComparison.Ordinal), page.RestoredFrom!.Value.ToString());
         Assert.Equal(["GetHierarchy::Sections"], h.Gateway.Calls);
@@ -67,7 +67,7 @@ public sealed class ListJournalToolTests : IDisposable
     public async Task AnEntryWithoutTheOptionalMembers_HasEveryMemberTheOutputSchemaRequires()
     {
         // Nulls are omitted on the wire, so a required null member would make a validating client refuse the result.
-        Write(Plain(1) with { Title = null });
+        Write(Plain(1) with { ParentId = "{GONE}" });
 
         var entry = Assert.Single(Entries(Grants.Ok(await h.ListJournal())));
 
@@ -92,14 +92,30 @@ public sealed class ListJournalToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AnUnknownId_AnEmptyJournal_OrAMissingFolder_IsAnEmptyList_WithNoComCall()
+    public async Task AnUnknownId_AnEmptyJournal_OrAMissingFolder_IsAnEmptyList()
     {
         Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
         Write(Plain(1));
         Assert.Empty(Entries(Grants.Ok(await h.ListJournal("{NONE}"))));
         Directory.Delete(folder, recursive: true);
         Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
-        Assert.Empty(h.Gateway.Calls);
+    }
+
+    [Fact]
+    public async Task EveryCall_MakesTheSameOneComCall_WhateverTheJournalHolds()
+    {
+        // So neither the call nor its failure's warning tells that an entry needing the check exists.
+        Grants.Ok(await h.ListJournal());
+        Write(Vault(1));
+        Grants.Ok(await h.ListJournal());
+        Write(Plain(2) with { ParentId = V.VaultId });
+        Grants.Ok(await h.ListJournal("{NONE}"));
+        Assert.Equal(Enumerable.Repeat("GetHierarchy::Sections", 3), h.Gateway.Calls);
+
+        h.Gateway.HierarchyError = new OneNoteException(ErrorCode.OneNoteNotRunning, "x");
+        Assert.Contains("titlesNotChecked", Grants.WarningCodes(Grants.Ok(await h.ListJournal("{NONE}"))));
+        Directory.Delete(folder, recursive: true);
+        Assert.Equal(["titlesNotChecked"], Grants.WarningCodes(Grants.Ok(await h.ListJournal())));
     }
 
     [Fact]
@@ -149,7 +165,10 @@ public sealed class ListJournalToolTests : IDisposable
 
         Assert.Equal([all[0].EntryId, all[1].EntryId], Entries(root).Select(Id));
         Assert.Equal(["moreEntries"], Grants.WarningCodes(root));
-        Assert.Equal(3, opened.Count); // it stops early
+        Assert.Equal(5, opened.Count); // with no range the whole journal is looked through, for the one yes or no
+        opened.Clear();
+        Assert.Equal(2, Entries(Grants.Ok(await h.ListJournal(start: "2026-11-06T11:00", limit: 2, beforeOpen: opened.Add))).Count);
+        Assert.Equal(3, opened.Count); // with one it stops early
         var last = Entries(root)[1].GetProperty("takenAtUtc").GetString()!;
         Assert.Contains(last, Warning(root, "moreEntries").GetProperty("userAction").GetString(), StringComparison.Ordinal);
         Assert.Equal([all[1].EntryId, all[2].EntryId], Entries(Grants.Ok(await h.ListJournal(end: last, limit: 2))).Select(Id));
@@ -237,52 +256,128 @@ public sealed class ListJournalToolTests : IDisposable
 
     // --- Protected entries -------------------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task AProtectedEntry_WithNoGrant_IsLeftOut_AndOnlyCounted()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task LeftOutEntries_AreOneYesOrNo_TheSameHoweverMany(int count)
     {
-        var hidden = Write(Vault(1));
-        Write(Plain(2));
-        Write(Vault(3));
+        for (var i = 0; i < count; i++)
+        {
+            Write(Vault(i));
+        }
+
+        Write(Plain(10));
 
         var result = await h.ListJournal();
 
         var root = Grants.Ok(result);
         Assert.Single(Entries(root));
-        Assert.Equal(2, root.GetProperty("meta").GetProperty("withheldEntries").GetInt32());
         Assert.Equal(["readNotGranted"], Grants.WarningCodes(root));
+        Assert.Equal(
+            "Some journal entries of password-protected sections without a read grant were left out. This is said of the whole journal, whatever objectId or limit was asked for.",
+            Warning(root, "readNotGranted").GetProperty("message").GetString());
+        Assert.Equal(ListJournalUseCase.LeftOutUserAction, Warning(root, "readNotGranted").GetProperty("userAction").GetString());
+        Assert.Contains("renamed, moved or deleted", ListJournalUseCase.LeftOutUserAction, StringComparison.Ordinal);
         Grants.AssertNothingLeaks(result);
-        AssertNoSecrets(result, hidden.EntryId.ToString(), hidden.ObjectId, "VAULT-TITLE");
+        AssertNoSecrets(result, "VAULT-TITLE", V.VaultPageId, "withheld");
     }
 
     [Theory]
-    [InlineData(V.VaultPageId)]
-    [InlineData(V.VaultId)]
-    [InlineData("{NONE}")]
-    [InlineData("{P2}{1}{E1}")]
-    public async Task TheCount_IsTheSame_WhateverIdIsAskedFor(string id)
+    [InlineData(V.VaultPageId, 50)]
+    [InlineData(V.VaultId, 1)]
+    [InlineData("{NONE}", 50)]
+    [InlineData("{P2}{1}{E1}", 1)]
+    [InlineData("", 1)]
+    [InlineData("", 200)]
+    public async Task TheLeftOutFlag_IsOfTheWholeJournal_WhateverIdAndLimit(string id, int limit)
     {
-        // Taken before the ID filter: it never tells whether a protected entry has the ID.
+        // The left-out entry is the oldest: an early stop at the limit, or the ID filter, would miss it.
         Write(Vault(1));
         Write(Plain(2) with { ObjectId = "{P2}{1}{E1}" });
+        Write(Plain(3));
+        Write(Plain(4));
 
-        var root = Grants.Ok(await h.ListJournal(id));
-
-        Assert.Equal(1, root.GetProperty("meta").GetProperty("withheldEntries").GetInt32());
-        Assert.Equal(id == "{P2}{1}{E1}" ? 1 : 0, Entries(root).Count);
+        Assert.Contains("readNotGranted", Grants.WarningCodes(Grants.Ok(await h.ListJournal(id, limit: limit))));
     }
 
     [Fact]
-    public async Task ACutList_CountsOnlyWhatIsNewerThanItsLastEntry()
+    public async Task TheLeftOutFlag_OfAPlainEntryProtectedNow_IsTakenBeforeTheIdFilterToo()
     {
-        Write(Vault(1));
+        Write(Plain(1) with { ParentId = V.VaultId });
         Write(Plain(2));
+
+        Assert.Equal(["readNotGranted"], Grants.WarningCodes(Grants.Ok(await h.ListJournal("{NONE}"))));
+        Assert.Equal(["readNotGranted"], Grants.WarningCodes(Grants.Ok(await h.ListJournal(V.VaultId))));
+    }
+
+    [Fact]
+    public async Task WithNothingLeftOut_TheresNoFlag()
+    {
+        Write(Plain(1));
+        Assert.Empty(Grants.WarningCodes(Grants.Ok(await h.ListJournal())));
+    }
+
+    [Theory]
+    [InlineData("2026-11-06T11:00", "")]
+    [InlineData("", "2026-11-06T13:00")]
+    [InlineData("2026-11-06T11:00", "2026-11-06T13:00")]
+    public async Task WithATimeRange_NothingIsSaidAboutLeftOutOrSkippedEntries(string start, string end)
+    {
+        Write(Plain(1));
+        Write(Plain(2));
+        var without = Grants.Ok(await h.ListJournal(start: start, end: end));
         Write(Vault(3));
-        Write(Plain(4));
-        Write(Vault(5));
+        Write(Plain(4) with { ParentId = V.VaultId });
+        Write(Plain(5) with { SchemaVersion = 2 });
+        File.WriteAllText(Path.Combine(folder, JournalFiles.EntryName(T0.AddMinutes(6), 1, Guid.NewGuid())), "damaged");
 
-        var root = Grants.Ok(await h.ListJournal(limit: 1));
+        var with = Grants.Ok(await h.ListJournal(start: start, end: end));
 
-        Assert.Equal(1, root.GetProperty("meta").GetProperty("withheldEntries").GetInt32());
+        Assert.Equal(Comparable(without), Comparable(with));
+    }
+
+    [Fact]
+    public async Task AResumeCall_SaysNothingAboutThem()
+    {
+        Write(Plain(1));
+        Write(Vault(2));
+        Write(Plain(3));
+        var first = Grants.Ok(await h.ListJournal(limit: 1));
+        Assert.Equal(["readNotGranted", "moreEntries"], Grants.WarningCodes(first));
+
+        var resumed = Grants.Ok(await h.ListJournal(end: Entries(first)[0].GetProperty("takenAtUtc").GetString()!, limit: 2));
+
+        Assert.Equal(2, Entries(resumed).Count);
+        Assert.Empty(Grants.WarningCodes(resumed));
+    }
+
+    [Fact]
+    public async Task ALeftOutPlainEntry_CantBeToldFromALeftOutProtectedOne()
+    {
+        using var other = new VaultHarness();
+        Write(Plain(1));
+        new JournalStore(other.Settings.Read).Write(Plain(1) with { EntryId = Assert.Single(Entries(Grants.Ok(await h.ListJournal()))).GetProperty("entryId").GetGuid() });
+        Write(Vault(2));
+        new JournalStore(other.Settings.Read).Write(Plain(2) with { ParentId = V.VaultId, ParentNamePath = "Vault" });
+
+        Assert.Equal(Comparable(Grants.Ok(await h.ListJournal())), Comparable(Grants.Ok(await other.ListJournal())));
+        Assert.Equal(h.Gateway.Calls.Distinct(), other.Gateway.Calls.Distinct());
+    }
+
+    [Fact]
+    public async Task TheFlag_IsTheSame_AfterASizeCut()
+    {
+        using var small = new VaultHarness(inlineMaxChars: 20_000);
+        var store = new JournalStore(small.Settings.Read);
+        store.Write(Vault(0) with { TakenAtUtc = T0.AddDays(-1) });
+        for (var i = 0; i < 100; i++)
+        {
+            store.Write(Plain(i) with { TakenAtUtc = T0.AddSeconds(i), Title = new string('x', 900) });
+        }
+
+        var root = Grants.Ok(await small.ListJournal(limit: 200));
+
+        Assert.InRange(Entries(root).Count, 1, 99);
         Assert.Equal(["readNotGranted", "moreEntries"], Grants.WarningCodes(root));
     }
 
@@ -302,9 +397,8 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Equal("{R}", entry.GetProperty("recycleBinId").GetString());
         Assert.Null(Title(entry));
         Assert.Equal("protectedSection", entry.GetProperty("titleHidden").GetString());
-        Assert.Equal(1, root.GetProperty("meta").GetProperty("withheldEntries").GetInt32());
+        Assert.Contains("readNotGranted", Grants.WarningCodes(root));
         AssertNoSecrets(result, "VAULT-TITLE", "Vault.one");
-        Assert.Empty(h.Gateway.Calls);
 
         h.Clock.Advance(TimeSpan.FromHours(2));
         Assert.Empty(Entries(Grants.Ok(await h.ListJournal(V.VaultPageId))));
@@ -320,6 +414,30 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGrantThatExpiresMidCall_CountsForTheWholeCall(bool stored)
+    {
+        Write(Vault(1));
+        Write(Vault(2));
+        Write(Plain(3) with { ParentId = V.VaultId });
+        if (stored)
+        {
+            h.Grant(V.VaultPath, V.VaultId, h.Clock.GetUtcNow().AddMinutes(5));
+        }
+        else
+        {
+            Grants.Ok(await h.PageContent(V.VaultPageId, new FakePrompt(FakePrompt.Accept(V.VaultName, ReadGrantLifetime.Once))));
+        }
+
+        var root = Grants.Ok(await h.ListJournal(beforeOpen: _ => h.Clock.Advance(TimeSpan.FromMinutes(10))));
+
+        Assert.Equal(3, Entries(root).Count);
+        Assert.Empty(Grants.WarningCodes(root));
+        Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
+    }
+
     [Fact]
     public async Task AGrantForAnotherSpellingOfThePath_DoesNotCount()
     {
@@ -332,12 +450,10 @@ public sealed class ListJournalToolTests : IDisposable
     // --- Titles ------------------------------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData(V.VaultId, "Open", "protectedSection")] // the section's ID, protected now
-    [InlineData("{OLD}", "Vault", "protectedSection")] // a new ID since it was protected, found by name path
     [InlineData("{OLD}", "Open", "notChecked")] // could be the protected one, renamed: the notebook holds protected sections
     [InlineData("{OLD}", "Gone", "notChecked")]
     [InlineData("", "", "notChecked")]
-    public async Task APlainEntry_WhoseSectionIsProtectedNow_OrCantBeTold_IsListedWithoutItsTitle(string parentId, string path, string hidden)
+    public async Task APlainEntry_WhoseSectionsProtectionCantBeTold_IsListedWithoutItsTitle(string parentId, string path, string hidden)
     {
         Write(Plain(1) with { ParentId = parentId, ParentNamePath = path, Title = "PLAIN-TITLE" });
 
@@ -347,6 +463,61 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Null(Title(entry));
         Assert.Equal(hidden, entry.GetProperty("titleHidden").GetString());
         AssertNoSecrets(result, "PLAIN-TITLE");
+    }
+
+    [Theory]
+    [InlineData(V.VaultId, "Open")] // the section's ID, protected now
+    [InlineData("{OLD}", "Vault")] // a new ID since it was protected, found by name path
+    public async Task APlainEntry_WhoseSectionIsProtectedNow_NeedsAGrantForItsCurrentKey(string parentId, string path)
+    {
+        Write(Plain(1) with { ParentId = parentId, ParentNamePath = path, Title = "PLAIN-TITLE" });
+        Write(Plain(2) with { SnapshotKind = JournalEntry.HierarchyKind, ObjectId = V.VaultId, ParentId = V.NotebookId, Title = "PLAIN-TITLE" });
+
+        Assert.Empty(Entries(Grants.Ok(await h.ListJournal())));
+        h.Gateway.MoveVault(@"C:\vaults\Renamed.one");
+        h.Grant(V.VaultPath, V.VaultId); // the old key
+        var root = Grants.Ok(await h.ListJournal());
+        Assert.Empty(Entries(root));
+        Assert.Equal(["readNotGranted"], Grants.WarningCodes(root));
+
+        h.Grant(@"C:\vaults\Renamed.one", V.VaultId);
+        var result = await h.ListJournal();
+        Assert.Equal(["protectedSection", "protectedSection"], Entries(Grants.Ok(result)).Select(e => e.GetProperty("titleHidden").GetString()));
+        Assert.Empty(Grants.WarningCodes(Grants.Ok(result)));
+        AssertNoSecrets(result, "PLAIN-TITLE");
+    }
+
+    [Fact]
+    public async Task APlainEntry_WhoseSectionIsProtectedNow_IsListed_WhenOneNoteCantBeRead()
+    {
+        Write(Plain(1) with { ParentId = V.VaultId });
+        h.Gateway.HierarchyError = new OneNoteException(ErrorCode.OneNoteNotRunning, "x");
+
+        Assert.Equal("notChecked", Assert.Single(Entries(Grants.Ok(await h.ListJournal()))).GetProperty("titleHidden").GetString());
+    }
+
+    [Fact]
+    public void TitleCheck_SeveralProtectedSectionsFound_NamesEveryKey()
+    {
+        var open = OpenHierarchyNodes.Find(NotebookXml("<one:Section ID='{S}' name='a' path='C:\\n\\a.one' encrypted='true'/><one:Section ID='{S}' name='b' path='C:\\n\\b.one' encrypted='true'/>"), _ => false);
+        var result = TitleCheck.Check(Header("page", "{P}", "{S}", "a"), open);
+        Assert.Equal([@"C:\n\a.one", @"C:\n\b.one"], result.SectionKeys);
+
+        var entry = Write(Plain(1) with { ParentId = "{S}" });
+        JournalScan Scan(params string[] granted) => new JournalListing(folder, h.Clock).Scan(new JournalFilter(string.Empty, null, null, 50), granted.Contains, x => TitleCheck.Check(x, open), TestContext.Current.CancellationToken);
+        Assert.Empty(Scan(@"C:\n\a.one").Entries); // one of two isn't enough
+        Assert.Equal(entry.EntryId, Assert.Single(Scan(@"C:\n\a.one", @"C:\n\b.one").Entries).Header.EntryId);
+    }
+
+    [Theory]
+    [InlineData("{LOOSE}", "x", "protectedSection")] // the entry's section, open outside any notebook
+    [InlineData("{OLD}", "G/S", "notChecked")] // a protected section open outside any notebook stops the name-path match
+    [InlineData("{S}", "x", null)]
+    public void TitleCheck_IncludesSectionsOutsideAnyNotebook(string parentId, string path, string? expected)
+    {
+        var xml = $"<one:Notebooks xmlns:one='{OneNoteXml.Namespace2013}'><one:Notebook ID='{{NB}}' name='N' path='C:\\n\\'><one:SectionGroup ID='{{G}}' name='G'><one:Section ID='{{S}}' name='S' path='C:\\n\\s.one'/></one:SectionGroup></one:Notebook>"
+            + "<one:OpenSections><one:Section ID='{LOOSE}' name='L' path='C:\\l\\L.one' encrypted='true'/></one:OpenSections></one:Notebooks>";
+        Assert.Equal(expected, TitleCheck.Check(Header("page", "{P}", parentId, path), OpenHierarchyNodes.Find(xml, _ => false)).Hidden);
     }
 
     [Fact]
@@ -407,7 +578,7 @@ public sealed class ListJournalToolTests : IDisposable
             NotebookXml("<one:Section ID='{MOVED}' name='m' path='C:\\m\\m.one' encrypted='true'/>").Replace("'C:\\n\\'", "'C:\\m\\'", StringComparison.Ordinal),
             _ => false);
 
-        Assert.Equal(expected, TitleCheck.Hidden(Header("page", "{P}", parentId, path), [.. Open(string.Empty), .. other]));
+        Assert.Equal(expected, TitleCheck.Check(Header("page", "{P}", parentId, path), [.. Open(string.Empty), .. other]).Hidden);
     }
 
     [Fact]
@@ -421,16 +592,19 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Equal("Cancelled", result.StructuredContent!.Value.GetProperty("error").GetProperty("code").GetString());
     }
 
-    [Fact]
-    public async Task AnEntryWithNoTitle_NeedsNoComCall_AndHasNeitherField()
+    [Theory]
+    [InlineData(V.OpenSectionId, "", null)]
+    [InlineData(V.OpenSectionId, null, null)]
+    [InlineData("{GONE}", "", "notChecked")]
+    [InlineData("{GONE}", null, "notChecked")]
+    public async Task AnUntitledEntry_HasATitleOrTitleHidden_AsATitledOneWould(string parentId, string? title, string? hidden)
     {
-        Write(Plain(1) with { Title = string.Empty });
+        Write(Plain(1) with { ParentId = parentId, ParentNamePath = "Gone", Title = title });
 
         var entry = Assert.Single(Entries(Grants.Ok(await h.ListJournal())));
 
-        Assert.Null(Title(entry));
-        Assert.False(entry.TryGetProperty("titleHidden", out _));
-        Assert.Empty(h.Gateway.Calls);
+        Assert.Equal(hidden is null ? string.Empty : null, Title(entry));
+        Assert.Equal(hidden, entry.TryGetProperty("titleHidden", out var value) ? value.GetString() : null);
     }
 
     [Theory]
@@ -440,11 +614,11 @@ public sealed class ListJournalToolTests : IDisposable
     [InlineData("{OLD}", "OneNote_RecycleBin/Binned", "notChecked")] // the recycle bin isn't a live place
     [InlineData("{BINNED}", "x", null)] // but a section there is found by its ID
     public void TitleCheck_InANotebookWithNoProtectedSection(string parentId, string path, string? expected) =>
-        Assert.Equal(expected, TitleCheck.Hidden(Header("page", "{P}", parentId, path), Open(string.Empty)));
+        Assert.Equal(expected, TitleCheck.Check(Header("page", "{P}", parentId, path), Open(string.Empty)).Hidden);
 
     [Fact]
     public void TitleCheck_AProtectedSectionInTheRecycleBin_StopsTheNamePathMatch() =>
-        Assert.Equal("notChecked", TitleCheck.Hidden(Header("page", "{P}", "{OLD}", "G/S"), Open("encrypted=\"true\"")));
+        Assert.Equal("notChecked", TitleCheck.Check(Header("page", "{P}", "{OLD}", "G/S"), Open("encrypted=\"true\"")).Hidden);
 
     [Theory]
     [InlineData("hierarchy", "{G}", null)]
@@ -454,19 +628,19 @@ public sealed class ListJournalToolTests : IDisposable
     [InlineData("hierarchy", "{GONE}", "notChecked")]
     [InlineData("somethingNew", "{S}", "notChecked")]
     public void TitleCheck_AHierarchyEntry_GoesByItsNode(string kind, string objectId, string? expected) =>
-        Assert.Equal(expected, TitleCheck.Hidden(Header(kind, objectId, "{NB}", string.Empty), Open("encrypted=\"true\"")));
+        Assert.Equal(expected, TitleCheck.Check(Header(kind, objectId, "{NB}", string.Empty), Open("encrypted=\"true\"")).Hidden);
 
     [Fact]
     public void TitleCheck_AnIdFoundProtectedAndNot_IsProtected()
     {
         var xml = NotebookXml("<one:Section ID='{S}' name='a' path='C:\\n\\a.one'/><one:Section ID='{S}' name='b' path='C:\\n\\b.one' encrypted='true'/>");
-        Assert.Equal("protectedSection", TitleCheck.Hidden(Header("page", "{P}", "{S}", "a"), OpenHierarchyNodes.Find(xml, _ => false)));
+        Assert.Equal("protectedSection", TitleCheck.Check(Header("page", "{P}", "{S}", "a"), OpenHierarchyNodes.Find(xml, _ => false)).Hidden);
     }
 
     // --- Files that can't be listed ----------------------------------------------------------------------------------
 
     [Fact]
-    public async Task DamagedNewerAndMisnamedFiles_AreSkippedAndCounted_AVanishedOneIsNot()
+    public async Task DamagedNewerAndMisnamedFiles_AreSkippedAndSaid_AVanishedOneIsNot()
     {
         var good = Write(Plain(1));
         File.WriteAllBytes(Path.Combine(folder, JournalFiles.EntryName(T0.AddMinutes(2), 1, Guid.NewGuid())), Encoding.UTF8.GetBytes("damaged"));
@@ -489,8 +663,7 @@ public sealed class ListJournalToolTests : IDisposable
         Assert.Equal(good.EntryId, Id(Assert.Single(Entries(root))));
         Assert.Equal(["journalEntriesSkipped"], Grants.WarningCodes(root));
         var message = Warning(root, "journalEntriesSkipped").GetProperty("message").GetString()!;
-        Assert.Contains("3 unreadable", message, StringComparison.Ordinal);
-        Assert.Contains("1 newer", message, StringComparison.Ordinal);
+        Assert.DoesNotMatch("[0-9]", message);
     }
 
     [Fact]
@@ -530,39 +703,211 @@ public sealed class ListJournalToolTests : IDisposable
         var root = Grants.Ok(await h.ListJournal());
 
         Assert.Single(Entries(root));
-        Assert.Equal(1, root.GetProperty("meta").GetProperty("withheldEntries").GetInt32());
+        Assert.Contains("readNotGranted", Grants.WarningCodes(root));
         Assert.Contains(why, Warning(root, "settingsInvalid").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void TheBudget_StopsTheScan_ButNeverBeforeTheFirstFile()
+    public void TheBudget_StopsTheScan_AtTheLastEntryTheCallerMaySee()
     {
-        var newest = Write(Plain(3));
-        var second = Write(Plain(2));
         Write(Plain(1));
+        Write(Vault(2)); // where the time runs out
+        Write(Vault(3));
+        var seen = Write(Plain(4));
+        Write(Vault(5));
         var clock = new SteppedClock();
-        var first = new JournalListing(folder, clock) { BeforeOpen = _ => clock.Step(TimeSpan.FromSeconds(21)) };
-        var scan = first.Scan(new JournalFilter(string.Empty, null, null, 50), _ => false, TestContext.Current.CancellationToken);
-        Assert.Equal(newest.EntryId, Assert.Single(scan.Entries).Header.EntryId);
-        Assert.Equal(second.TakenAtUtc, scan.StoppedAtUtc);
-        Assert.False(scan.More);
+        var opened = 0;
+        var scan = Scan(clock, _ =>
+        {
+            if (++opened == 3)
+            {
+                clock.Step(TimeSpan.FromSeconds(21));
+            }
+        });
+
+        Assert.Equal(seen.EntryId, Assert.Single(scan.Entries).Header.EntryId);
+        Assert.Equal(seen.TakenAtUtc, scan.ResumeAtUtc); // never 11:02, 11:03 or 11:05
+        Assert.Equal((true, false, null, null), (scan.Stopped, scan.More, scan.LeftOut, scan.Skipped));
     }
 
     [Fact]
-    public async Task AStoppedScan_SaysWhereToGoOn_RoundedUpToTheSecond()
+    public void TheBudget_IsCheckedInsideAFile_AndASlowFileIsSkipped()
     {
-        Write(Plain(3));
-        Write(Plain(2) with { TakenAtUtc = T0.AddMinutes(2).AddMilliseconds(250) });
+        Write(Plain(2) with { CorrelationId = new string('c', 200_000) });
+        var older = Write(Plain(1));
         var clock = new SteppedClock();
-        var useCase = new ListJournalUseCase(h.Gateway, h.Access, h.Settings.Read, clock, EnvelopeMeasure.Instance) { BeforeOpen = _ => clock.Step(TimeSpan.FromSeconds(21)) };
+        JournalScan Run(TimeSpan step)
+        {
+            var first = true;
+            clock = new SteppedClock();
+            return Scan(clock, _ =>
+            {
+                if (first)
+                {
+                    first = false;
+                    clock.OnRead = () => clock.Step(step);
+                }
+                else
+                {
+                    clock.OnRead = null;
+                }
+            });
+        }
 
-        var success = await useCase.ExecuteAsync(new ToolCallContext("c"), string.Empty, string.Empty, string.Empty, 50, TestContext.Current.CancellationToken);
+        // Each clock read during the first file moves it: past 5 s that file is given up and the next is listed.
+        var skipped = Run(TimeSpan.FromSeconds(1));
+        Assert.Equal(older.EntryId, Assert.Single(skipped.Entries).Header.EntryId);
+        Assert.Equal((false, true), (skipped.Stopped, skipped.Skipped));
 
-        Assert.Single(success.Meta.JournalEntries!);
-        var warning = Assert.Single(success.Warnings);
-        Assert.Equal("journalScanStopped", warning.Code);
-        Assert.Contains("2026-11-06T11:02:01", warning.UserAction, StringComparison.Ordinal);
-        Assert.DoesNotContain("11:02:00.250", warning.UserAction, StringComparison.Ordinal);
+        // Past 20 s the listing stops.
+        var stopped = Run(TimeSpan.FromSeconds(21));
+        Assert.Empty(stopped.Entries);
+        Assert.Equal((true, null), (stopped.Stopped, stopped.ResumeAtUtc));
+    }
+
+    [Fact]
+    public void TheBudget_EndsInsideAFile_ThatIsItselfQuickEnough()
+    {
+        Write(Plain(1));
+        Write(Plain(2));
+        var clock = new SteppedClock();
+        var opened = 0;
+        var scan = Scan(clock, _ => clock.Step(TimeSpan.FromSeconds(++opened == 1 ? 17 : 3.5)));
+
+        Assert.Empty(scan.Entries); // the first is too slow; the second starts at 17 s and passes 20 s while it is read
+        Assert.True(scan.Stopped);
+    }
+
+    [Fact]
+    public void AStoppedSearchForAnId_GoesOnFromTheLastEntrySeen_MatchingOrNot()
+    {
+        Write(Plain(1));
+        var seen = Write(Plain(2));
+        var clock = new SteppedClock();
+        var opened = 0;
+        var listing = new JournalListing(folder, clock) { BeforeOpen = _ => clock.Step(TimeSpan.FromSeconds(++opened == 2 ? 21 : 0)) };
+
+        var scan = listing.Scan(new JournalFilter("{NONE}", null, null, 50), _ => false, _ => TitleCheckResult.Shown, TestContext.Current.CancellationToken);
+
+        Assert.Empty(scan.Entries);
+        Assert.Equal(seen.TakenAtUtc, scan.ResumeAtUtc);
+    }
+
+    [Fact]
+    public void TheBudgetAndTheToken_AreCheckedWhileTheFolderIsRead()
+    {
+        Write(Plain(1));
+        Write(Plain(2));
+        var clock = new SteppedClock();
+        var slow = new JournalListing(folder, clock) { WhileEnumerating = _ => clock.Step(TimeSpan.FromSeconds(21)) };
+        var error = Assert.Throws<OneNoteException>(() => slow.Scan(new JournalFilter(string.Empty, null, null, 50), _ => false, _ => TitleCheckResult.Unknown, TestContext.Current.CancellationToken));
+        Assert.Equal(ErrorCode.JournalFailed, error.Code);
+        Assert.DoesNotContain(folder, error.Message, StringComparison.OrdinalIgnoreCase);
+
+        using var source = new CancellationTokenSource();
+        var met = 0;
+        var cancelled = new JournalListing(folder, new SteppedClock()) { WhileEnumerating = _ => { met++; source.Cancel(); } };
+        Assert.Throws<OperationCanceledException>(() => cancelled.Scan(new JournalFilter(string.Empty, null, null, 50), _ => false, _ => TitleCheckResult.Unknown, source.Token));
+        Assert.Equal(1, met);
+    }
+
+    [Fact]
+    public async Task AStoppedScan_AdvisesNoTimePastTheCallers_AndNoFlag()
+    {
+        Write(Plain(1));
+        Write(Vault(2));
+        Write(Plain(3) with { TakenAtUtc = T0.AddMinutes(3).AddMilliseconds(250) });
+        Write(Plain(4));
+        Write(Vault(5));
+
+        async Task<(Core.Results.ToolSuccess Success, Core.Results.ToolWarning Warning)> Run(string end, int stopAt, int limit = 50)
+        {
+            var clock = new SteppedClock();
+            var opened = 0;
+            var useCase = new ListJournalUseCase(h.Gateway, h.Access, h.Settings.Read, clock, EnvelopeMeasure.Instance)
+            {
+                BeforeOpen = _ =>
+                {
+                    if (++opened == stopAt)
+                    {
+                        clock.Step(TimeSpan.FromSeconds(21));
+                    }
+                },
+            };
+            var success = await useCase.ExecuteAsync(new ToolCallContext("c"), string.Empty, string.Empty, end, limit, TestContext.Current.CancellationToken);
+            return (success, Assert.Single(success.Warnings, w => w.Code == "journalScanStopped"));
+        }
+
+        // Stopped in the left-out entry at 11:02: the advice is the last entry seen, 11:03:00.250, exactly.
+        var open = await Run(string.Empty, 4);
+        Assert.Contains("endTime \"2026-11-06T11:03:00.250Z\"", open.Warning.UserAction, StringComparison.Ordinal);
+        Assert.DoesNotContain(open.Success.Warnings, w => w.Code == "readNotGranted");
+        Assert.Contains("isn't said", open.Warning.Message, StringComparison.Ordinal);
+
+        // With that endTime and a stop right after it there's nothing to go on with: never the caller's own or a later time.
+        var resumed = await Run("2026-11-06T11:03:00.250Z", 2);
+        Assert.DoesNotContain("endTime \"", resumed.Warning.UserAction, StringComparison.Ordinal);
+        Assert.DoesNotContain("isn't said", resumed.Warning.Message, StringComparison.Ordinal);
+
+        // The list was full when the time ran out: moreEntries has the endTime, this has none.
+        var full = await Run(string.Empty, 4, limit: 1);
+        Assert.Contains(full.Success.Warnings, w => w.Code == "moreEntries");
+        Assert.DoesNotContain("endTime", full.Warning.UserAction, StringComparison.Ordinal);
+
+        // Nothing seen at all.
+        Assert.DoesNotContain("endTime \"", (await Run(string.Empty, 1)).Warning.UserAction, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Resuming_AtTheSameMillisecond_AndMillisecondsApart_LosesNothing()
+    {
+        var all = new[] { 0, 0, 0, 1, 2, 2, 3 }.Select(ms => Write(Plain(1) with { TakenAtUtc = T0.AddMilliseconds(ms) })).Select(e => e.EntryId).ToHashSet();
+        var found = new HashSet<Guid>();
+        var end = string.Empty;
+        for (var call = 0; call < 10; call++)
+        {
+            var root = Grants.Ok(await h.ListJournal(end: end, limit: 4));
+            found.UnionWith(Entries(root).Select(Id));
+            if (!Grants.WarningCodes(root).Contains("moreEntries"))
+            {
+                break;
+            }
+
+            var next = Entries(root)[^1].GetProperty("takenAtUtc").GetString()!;
+            Assert.NotEqual(end, next);
+            Assert.Contains($"endTime \"{next}\"", Warning(root, "moreEntries").GetProperty("userAction").GetString(), StringComparison.Ordinal);
+            end = next;
+        }
+
+        Assert.Equal(all, found);
+
+        // More at one millisecond than the limit: the advice says to use a larger one, which then works.
+        var stuck = Grants.Ok(await h.ListJournal(end: "2026-11-06T11:00:00.000Z", limit: 2));
+        Assert.Contains("larger limit", Warning(stuck, "moreEntries").GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.Equal(3, Entries(Grants.Ok(await h.ListJournal(end: "2026-11-06T11:00:00.000Z", limit: 3))).Count);
+    }
+
+    [Fact]
+    public async Task ALinkedEntryFile_IsNeverOpened()
+    {
+        var target = PathOf(Write(Plain(1)));
+        var outside = h.SettingsPath + ".entry";
+        File.Move(target, outside);
+        try
+        {
+            File.CreateSymbolicLink(target, outside);
+        }
+        catch (IOException)
+        {
+            Assert.Skip("This user may not create symbolic links.");
+        }
+
+        var opened = new List<string>();
+        var root = Grants.Ok(await h.ListJournal(beforeOpen: opened.Add));
+
+        Assert.Empty(Entries(root));
+        Assert.Empty(opened);
+        Assert.Equal(["journalEntriesSkipped"], Grants.WarningCodes(root));
     }
 
     [Fact]
@@ -608,6 +953,13 @@ public sealed class ListJournalToolTests : IDisposable
         new JournalStore(h.Settings.Read).Write(entry);
         return entry;
     }
+
+    private JournalScan Scan(TimeProvider clock, Action<string> beforeOpen) =>
+        new JournalListing(folder, clock) { BeforeOpen = beforeOpen }.Scan(new JournalFilter(string.Empty, null, null, 50), _ => false, _ => TitleCheckResult.Shown, TestContext.Current.CancellationToken);
+
+    /// <summary>A result without what differs on every call.</summary>
+    private static string Comparable(JsonElement root) =>
+        root.GetRawText().Replace(root.GetProperty("meta").GetProperty("correlationId").GetString()!, "CORRELATION", StringComparison.Ordinal);
 
     private string PathOf(JournalEntry entry) => JournalFiles.Find(folder, entry.EntryId)!;
 
@@ -675,7 +1027,13 @@ public sealed class ListJournalToolTests : IDisposable
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-        public override long GetTimestamp() => ticks;
+        public Action? OnRead { get; set; }
+
+        public override long GetTimestamp()
+        {
+            OnRead?.Invoke();
+            return ticks;
+        }
 
         public void Step(TimeSpan by) => ticks += by.Ticks;
     }

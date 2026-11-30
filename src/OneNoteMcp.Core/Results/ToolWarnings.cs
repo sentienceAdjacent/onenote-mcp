@@ -249,14 +249,15 @@ public static class ToolWarnings
     public const string MoreEntries = "moreEntries";
 
     /// <summary>
-    /// <c>list_journal</c> (backlog 27): its time to open files ran out. Its userAction gives the <c>endTime</c> to go on with, a
-    /// whole UTC second, rounded up so that it isn't an entry's own time.
+    /// <c>list_journal</c> (backlog 27): its time to look through the journal ran out. Its userAction gives the <c>endTime</c> to go
+    /// on with, always the time of an entry the caller may see, never of one left out.
     /// </summary>
     public const string JournalScanStopped = "journalScanStopped";
 
     /// <summary>
-    /// <c>list_journal</c> (backlog 27): entry files it looked at but couldn't list, counted: damaged, in use or not the entry
-    /// their name says (unreadable), or written by a newer server (newer).
+    /// <c>list_journal</c> (backlog 27): some entry files couldn't be listed: damaged, in use, too slow, a link, not the entry their
+    /// name says, or written by a newer server. Never how many, and, like its <c>readNotGranted</c>, only with no time range and
+    /// the whole journal looked through.
     /// </summary>
     public const string JournalEntriesSkipped = "journalEntriesSkipped";
 

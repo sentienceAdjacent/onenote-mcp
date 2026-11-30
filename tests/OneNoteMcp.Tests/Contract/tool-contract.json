@@ -665,13 +665,6 @@
                 ]
               },
               "default": null
-            },
-            "withheldEntries": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "default": null
             }
           },
           "required": [

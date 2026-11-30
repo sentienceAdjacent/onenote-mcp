@@ -5,18 +5,36 @@ using OneNoteMcp.Xml;
 namespace OneNoteMcp.Core.Journal;
 
 /// <summary>
-/// Whether <c>list_journal</c> may show a plain entry's title (AD-21; backlog 27): only when the section it came from is found
-/// live and unprotected now, since a section protected after the snapshot would otherwise show its page's title here. Pure over
-/// one <c>GetHierarchy</c> read of the open notebooks (<see cref="OpenHierarchyNodes"/>); it fails closed.
+/// What <see cref="TitleCheck"/> found: <see cref="Hidden"/> is why the title isn't shown (null when it may be), and
+/// <see cref="SectionKeys"/> the current <c>SectionKey</c>s of the protected sections it found, when that is why.
+/// </summary>
+public sealed record TitleCheckResult(string? Hidden, IReadOnlyList<string> SectionKeys)
+{
+    /// <summary>The section is found live and unprotected.</summary>
+    public static TitleCheckResult Shown { get; } = new(null, []);
+
+    /// <summary>Whether the section is protected now couldn't be told.</summary>
+    public static TitleCheckResult Unknown { get; } = new(TitleCheck.NotChecked, []);
+
+    /// <summary>True when the entry's section is protected now.</summary>
+    public bool IsProtected => Hidden == TitleCheck.ProtectedSection;
+
+    public static TitleCheckResult Protected(IReadOnlyList<string> sectionKeys) => new(TitleCheck.ProtectedSection, sectionKeys);
+}
+
+/// <summary>
+/// Whether a plain entry's section is protected now (AD-21; backlog 27). If it is, the entry is listed only under a read grant
+/// for that section's current <c>SectionKey</c>, without its title (Phill, 2026-11-29); if that can't be told, it is listed without
+/// its title. Pure over one <c>GetHierarchy</c> read of everything open (<see cref="OpenHierarchyNodes"/>); it fails closed.
 /// <list type="bullet">
-/// <item>The entry's notebook must be open, by its <c>NotebookKey</c>.</item>
-/// <item>A page's section is its <c>parentId</c> in that notebook, the recycle bin included. When that ID isn't there (a reopen
-/// or protecting the section changes it), the live sections at <c>parentNamePath</c>: one protected hides the title; exactly one,
-/// unprotected, shows it only when no open notebook holds a protected section, because a protected and renamed or moved section
-/// could be the entry's own with a new one at its old name (one moved to a notebook that isn't open can't be seen).</item>
-/// <item>A <c>hierarchy</c> or <c>onenoteBackup</c> entry's node is its <c>objectId</c>: a section goes by its protection, a section
-/// group or the notebook itself shows its name.</item>
-/// <item>An ID found protected in any open notebook counts as protected.</item>
+/// <item>A page entry's section is its <c>parentId</c>; a <c>hierarchy</c> or <c>onenoteBackup</c> entry's node is its <c>objectId</c>.
+/// One found protected in any open notebook, or open outside any, is protected.</item>
+/// <item>Otherwise the entry's notebook must be open, by its <c>NotebookKey</c>, and hold that ID, the recycle bin included (a
+/// section group or the notebook itself has no protection).</item>
+/// <item>When a page's <c>parentId</c> isn't there (a reopen or protecting the section changes it), the live sections at
+/// <c>parentNamePath</c>: any protected one is protected; exactly one, unprotected, shows the title only when nothing open holds a
+/// protected section, because a protected and renamed or moved section could be the entry's own with a new one at its old name
+/// (one that was deleted, or moved to a notebook that isn't open, can't be seen).</item>
 /// </list>
 /// </summary>
 public static class TitleCheck
@@ -27,53 +45,50 @@ public static class TitleCheck
     /// <summary>Whether the entry's section is protected now couldn't be told.</summary>
     public const string NotChecked = "notChecked";
 
-    /// <summary>Why <paramref name="header"/>'s title is hidden (<see cref="ProtectedSection"/> or <see cref="NotChecked"/>); null when it may be shown.</summary>
-    public static string? Hidden(JournalEntryHeader header, IReadOnlyList<OpenHierarchyNotebook> open)
+    /// <summary>What the check finds for the plain entry <paramref name="header"/>.</summary>
+    public static TitleCheckResult Check(JournalEntryHeader header, IReadOnlyList<OpenHierarchyNotebook> open)
     {
         ArgumentNullException.ThrowIfNull(header);
         ArgumentNullException.ThrowIfNull(open);
-        if (header.SectionKey is not null)
-        {
-            return ProtectedSection;
-        }
 
-        // Protected anywhere hides it: a section moved to another open notebook keeps its ID, and may be protected there.
-        var sectionId = header.SnapshotKind == JournalEntry.PageKind ? header.ParentId : header.ObjectId;
+        // Protected anywhere counts: a section moved to another open notebook keeps its ID, and may be protected there.
+        var nodeId = header.SnapshotKind == JournalEntry.PageKind ? header.ParentId : header.ObjectId;
         var everywhere = open.SelectMany(n => n.Nodes).ToList();
-        if (sectionId.Length > 0 && everywhere.Any(n => n.IsProtected && string.Equals(n.Id, sectionId, StringComparison.Ordinal)))
+        if (nodeId.Length > 0
+            && everywhere.Where(n => n.IsProtected && string.Equals(n.Id, nodeId, StringComparison.Ordinal)).ToList() is { Count: > 0 } byId)
         {
-            return ProtectedSection;
+            return Protected(byId);
         }
 
         var notebooks = open
             .Where(n => GrantKeys.NotebookKey(n.Path) is { Length: > 0 } key && GrantKeys.Comparer.Equals(key, header.NotebookPath))
             .ToList();
         var nodes = notebooks.SelectMany(n => n.Nodes).ToList();
-        switch (header.SnapshotKind)
+        return header.SnapshotKind switch
         {
-            case JournalEntry.PageKind:
-                return Page(header, nodes, everywhere.Any(n => n.IsProtected));
-            case JournalEntry.HierarchyKind or JournalEntry.OnenoteBackupKind:
-                return nodes.Any(n => string.Equals(n.Id, header.ObjectId, StringComparison.Ordinal))
-                    || notebooks.Any(n => string.Equals(n.Id, header.ObjectId, StringComparison.Ordinal))
-                        ? null
-                        : NotChecked;
-            default:
-                return NotChecked;
-        }
+            JournalEntry.PageKind => Page(header, nodes, everywhere.Any(n => n.IsProtected)),
+            JournalEntry.HierarchyKind or JournalEntry.OnenoteBackupKind =>
+                nodes.Any(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal)) || notebooks.Any(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal))
+                    ? TitleCheckResult.Shown
+                    : TitleCheckResult.Unknown,
+            _ => TitleCheckResult.Unknown,
+        };
     }
 
-    private static string? Page(JournalEntryHeader header, List<OpenHierarchyNode> nodes, bool anyProtected)
+    private static TitleCheckResult Page(JournalEntryHeader header, List<OpenHierarchyNode> nodes, bool anyProtected)
     {
         var sections = nodes.Where(n => n.IsSection).ToList();
         if (header.ParentId.Length > 0 && sections.Any(s => string.Equals(s.Id, header.ParentId, StringComparison.Ordinal)))
         {
-            return null;
+            return TitleCheckResult.Shown;
         }
 
         var byName = sections.Where(s => s.IsLive && JournalTargets.SamePath(s.NameSegments, header.ParentNamePath)).ToList();
-        return byName.Any(s => s.IsProtected) ? ProtectedSection
-            : byName.Count == 1 && !anyProtected ? null
-            : NotChecked;
+        return byName.Where(s => s.IsProtected).ToList() is { Count: > 0 } found ? Protected(found)
+            : byName.Count == 1 && !anyProtected ? TitleCheckResult.Shown
+            : TitleCheckResult.Unknown;
     }
+
+    private static TitleCheckResult Protected(IEnumerable<OpenHierarchyNode> found) =>
+        TitleCheckResult.Protected([.. found.Select(n => GrantKeys.SectionKey(n.Path))]);
 }

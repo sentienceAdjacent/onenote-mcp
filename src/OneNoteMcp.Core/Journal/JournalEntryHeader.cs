@@ -9,10 +9,13 @@ public enum JournalHeaderStatus
     /// <summary>The header was read; its entry is plain, or the caller holds a read grant for its section.</summary>
     Ok,
 
-    /// <summary>A protected entry whose section the caller holds no read grant for: nothing of it is returned.</summary>
+    /// <summary>
+    /// A protected entry whose section the caller holds no read grant for: nothing of it is returned. Any file in which a
+    /// <c>sectionKey</c> without a grant was met is this, whatever else is wrong with it, so damage never tells it apart.
+    /// </summary>
     Withheld,
 
-    /// <summary>Damaged, in use, or not the entry its file name says.</summary>
+    /// <summary>Damaged, in use, a link, too slow to read, or not the entry its file name says.</summary>
     Unreadable,
 
     /// <summary>Its <c>schemaVersion</c> is newer than <see cref="JournalEntry.CurrentSchemaVersion"/>.</summary>
@@ -20,6 +23,9 @@ public enum JournalHeaderStatus
 
     /// <summary>The file was gone when it was opened (pruned meanwhile).</summary>
     Vanished,
+
+    /// <summary>The listing's time ran out while the file was being read.</summary>
+    OutOfTime,
 }
 
 /// <summary>
@@ -31,6 +37,8 @@ public enum JournalHeaderStatus
 /// (<see cref="JournalEntry"/>'s declaration order). A protected entry's <c>protected</c> blob is passed over, never kept or
 /// decrypted, and isn't even reached when the caller holds no grant for the <c>sectionKey</c> before it. Every other member it
 /// doesn't want is skipped without being kept. It fails closed: what it isn't sure of is <see cref="JournalHeaderStatus.Unreadable"/>.
+/// <c>schemaVersion</c>, <c>takenAtUtc</c> and <c>binaryComplete</c> must have come before <c>xml</c> (or the end), so an altered
+/// file with <c>xml</c> moved ahead of <c>sectionKey</c> isn't taken for a plain entry.
 /// </para>
 /// </summary>
 public sealed record JournalEntryHeader
@@ -40,6 +48,9 @@ public sealed record JournalEntryHeader
 
     /// <summary>The most an entry may decompress to before its reading is given up.</summary>
     internal const long DecompressedCap = 1024L * 1024 * 1024;
+
+    /// <summary>The most members an entry's top level may have; a real entry has about 20.</summary>
+    internal const int MemberCap = 256;
 
     /// <summary>How much is decompressed at a time; the token is checked once per buffer.</summary>
     internal const int BufferSize = 16 * 1024;
@@ -76,17 +87,22 @@ public sealed record JournalEntryHeader
 
     /// <summary>
     /// Reads the header of the entry file at <paramref name="path"/>, which must hold entry <paramref name="entryId"/> (the GUID
-    /// in its name). <paramref name="granted"/> says whether a read grant is held for a section key. Throws only
-    /// <see cref="OperationCanceledException"/>; the file is opened read-only and never changed.
+    /// in its name). <paramref name="granted"/> says whether a read grant is held for a section key. <paramref name="stop"/> is
+    /// asked once per buffer: a status ends the read with it. Throws only <see cref="OperationCanceledException"/>; the file is
+    /// opened read-only and never changed.
     /// </summary>
-    public static (JournalHeaderStatus Status, JournalEntryHeader? Header) Read(string path, Guid entryId, Func<string, bool> granted, CancellationToken ct)
+    public static (JournalHeaderStatus Status, JournalEntryHeader? Header) Read(string path, Guid entryId, Func<string, bool> granted, CancellationToken ct, Func<JournalHeaderStatus?>? stop = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             using var gzip = new GZipStream(file, CompressionMode.Decompress);
-            return Read(gzip, entryId, granted, ct);
+            return Read(gzip, entryId, granted, ct, stop: stop);
+        }
+        catch (StoppedException ex)
+        {
+            return (ex.Status, null);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -99,15 +115,21 @@ public sealed record JournalEntryHeader
     }
 
     /// <summary>The header in <paramref name="json"/>, an entry's decompressed JSON. Throws <see cref="JsonException"/>, or what the stream throws.</summary>
-    internal static (JournalHeaderStatus Status, JournalEntryHeader? Header) Read(Stream json, Guid entryId, Func<string, bool> granted, CancellationToken ct, long cap = DecompressedCap)
+    internal static (JournalHeaderStatus Status, JournalEntryHeader? Header) Read(Stream json, Guid entryId, Func<string, bool> granted, CancellationToken ct, long cap = DecompressedCap, Func<JournalHeaderStatus?>? stop = null)
     {
         ArgumentNullException.ThrowIfNull(json);
         ArgumentNullException.ThrowIfNull(granted);
-        return new Reader(json, entryId, granted, cap, ct).Read();
+        return new Reader(json, entryId, granted, cap, stop, ct).Read();
+    }
+
+    /// <summary>The caller's <c>stop</c> ended the read.</summary>
+    private sealed class StoppedException(JournalHeaderStatus status) : Exception
+    {
+        public JournalHeaderStatus Status => status;
     }
 
     /// <summary>One read: a small JSON tokenizer over a byte buffer, keeping only what it captures.</summary>
-    private sealed class Reader(Stream json, Guid entryId, Func<string, bool> granted, long cap, CancellationToken ct)
+    private sealed class Reader(Stream json, Guid entryId, Func<string, bool> granted, long cap, Func<JournalHeaderStatus?>? stop, CancellationToken ct)
     {
         /// <summary>System.Text.Json's default, so an entry <see cref="JournalStore.ReadMetadata"/> refuses as too deep is refused here.</summary>
         private const int MaxDepth = 64;
@@ -121,6 +143,7 @@ public sealed record JournalEntryHeader
 
         private JournalEntryHeader header = new();
         private bool hasProtected;
+        private int members;
 
         public (JournalHeaderStatus Status, JournalEntryHeader? Header) Read()
         {
@@ -135,6 +158,11 @@ public sealed record JournalEntryHeader
             {
                 while (true)
                 {
+                    if (++members > MemberCap)
+                    {
+                        throw Bad();
+                    }
+
                     var name = Capture<string>(SkipString);
                     SkipWhiteSpace();
                     Expect(':');
@@ -202,11 +230,9 @@ public sealed record JournalEntryHeader
                 case "sectionKey":
                     header = header with { SectionKey = Wanted<string?>(name) };
 
-                    // Before the blob, which may be tens of MB: no grant, so nothing more of the entry is needed. Only once the
-                    // members that decide "unreadable" and "newer" were read, as JournalEntry's order puts them.
-                    return header.SectionKey is not null && seen.Contains("schemaVersion") && Required() && Status() is JournalHeaderStatus.Withheld
-                        ? JournalHeaderStatus.Withheld
-                        : null;
+                    // Before the blob, which may be tens of MB: no grant, so nothing more of the entry is needed, and whatever
+                    // else is wrong with the file mustn't tell it from any other withheld entry.
+                    return header.SectionKey is { } key && !granted(key) ? JournalHeaderStatus.Withheld : null;
                 case "protected":
                     First(name);
                     if (Peek() == '"')
@@ -226,6 +252,9 @@ public sealed record JournalEntryHeader
                 case "title":
                     header = header with { Title = Wanted<string?>(name) };
                     return null;
+                case "takenAtUtc":
+                    Wanted<DateTime>(name);
+                    return null;
                 case "binaryComplete":
                     header = header with { BinaryComplete = Wanted<bool>(name) };
                     return null;
@@ -236,7 +265,8 @@ public sealed record JournalEntryHeader
         }
 
         private bool Required() =>
-            header.EntryId != Guid.Empty && header.ObjectId.Length > 0 && header.Operation.Length > 0;
+            header.EntryId != Guid.Empty && header.ObjectId.Length > 0 && header.Operation.Length > 0
+            && seen.Contains("schemaVersion") && seen.Contains("takenAtUtc") && seen.Contains("binaryComplete");
 
         private JournalHeaderStatus Status()
         {
@@ -247,7 +277,7 @@ public sealed record JournalEntryHeader
                 return JournalHeaderStatus.Unreadable;
             }
 
-            return header.SectionKey is { } key && !granted(key) ? JournalHeaderStatus.Withheld : JournalHeaderStatus.Ok;
+            return JournalHeaderStatus.Ok;
         }
 
         private (JournalHeaderStatus Status, JournalEntryHeader? Header) Result()
@@ -291,6 +321,11 @@ public sealed record JournalEntryHeader
             if (position == length)
             {
                 ct.ThrowIfCancellationRequested();
+                if (stop?.Invoke() is { } stopped)
+                {
+                    throw new StoppedException(stopped);
+                }
+
                 position = 0;
                 length = json.Read(buffer, 0, buffer.Length);
                 total += length;

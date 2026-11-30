@@ -72,7 +72,7 @@ deferred: []
 - `src/OneNoteMcp.Xml/EncryptedSections.cs` (`IsProtected` internal, includes the notebook's path), `NotebookSections.cs`, `HierarchyElements.cs` -- what the new Xml reader reuses.
 - `UseCases/ListGrantsUseCase.cs`, `Server/Tools/ListGrantsTool.cs`, `FindMetaTool.cs` -- models. `LargeResults/ITextBlockMeasure.cs` (`TextBlock(ToolSuccess)`); `ToolCallContext.Results.InlineMaxChars` (fall back to the settings' value when null). `ServerSetup.cs` -- registration.
 - `Results/ToolMeta.cs`, `Results/ToolWarnings.cs` -- additive. `meta.withheldCount` means sections: don't reuse it.
-- Tests: `ProtectedSectionKit.cs` (VaultGateway, kit with Clock, Grant, Settings, Runner), `SoftDeleteEntriesTests.cs`, `JournalTests.cs`, `TempDirectory.cs`, `TestSettings.cs`. Constants to update: `ToolContractTests` tool list, `CoverageTableTests.ToolsWithoutCom` (its meaning becomes "name no IApplication member of their own"; `list_grants` already calls GetHierarchy), `McpSdkBindingTests` counts (33 tools and 81 properties become 34 and 85), `PluginPackagingTests` (skill and README must name the tool). `Contract/tool-contract.json`: regenerate from the failing test's replacement, contractVersion stays 0.11.
+- Tests: `ProtectedSectionKit.cs` (VaultGateway, kit with Clock, Grant, Settings, Runner), `SoftDeleteEntriesTests.cs`, `JournalTests.cs`, `TempDirectory.cs`, `TestSettings.cs`. Constants to update: `ToolContractTests` tool list, `CoverageTableTests.ToolsWithoutCom` (its meaning becomes "name no IApplication member of their own"; `list_grants` already calls GetHierarchy), `McpSdkBindingTests` counts (35 tools become 36; those with properties 33 become 34, 81 properties become 85), `PluginPackagingTests` (skill and README must name the tool). `Contract/tool-contract.json`: regenerate from the failing test's replacement, contractVersion stays 0.11.
 
 ## Tasks & Acceptance
 
@@ -103,6 +103,13 @@ deferred: []
 
 ## Plan Change Log
 
+- 2026-11-29, Phill's answers (Inbox) and the Fable and code reviews, relayed by the main session. They replace what the intent contract and Design Notes say of the count, the plain entry protected now and the COM call:
+  1. Left-out entries: one yes or no (`readNotGranted`), over the whole journal, before the ID filter; nothing with a time range or when the 20 s ran out. `meta.withheldEntries` removed. The skipped files' counts became the same kind of yes or no, since such a file may be a protected entry's. `journalScanStopped` gives only a visible entry's time. Case against: a call with no range now opens every file (up to 20 s), where it stopped early.
+  2. A plain entry whose section is protected now needs the grant for the current `SectionKey`. The COM read comes first, on every call. Known cost: what can't be checked is listed, so a closed notebook's left-out plain entries appear (Deferred).
+  3. Accepted: a page moved into a protected section keeps its old titles. 4. Name-path titles stay strict.
+  5. Reader and listing hardened (256 members, 5 s a file, 20 s in all including the folder read, links never opened, required members before `xml`); `title` or `titleHidden` always; sections outside any notebook count.
+  - Mutation check: 24 single-line mutants of these rules, each failing at least one test of the two list_journal test classes; two survived at first (the budget inside a file, the ID filter before rule 2's check) and got tests.
+
 ## Review Triage Log
 
 ### 2026-11-29 — Review pass
@@ -127,7 +134,7 @@ deferred: []
 
 **The count.** Phill's answer is followed: one count. A count after the ID filter would tell a caller without the grant whether an ID it holds, or a protected section (its ID is visible), has entries; so it is taken before that filter. A narrow time window still shows how many protected entries, of all sections together, fall in it.
 
-**Open for Phill** (built as stated, easy to change):
+**Open for Phill** at the first build (answered 2026-11-29, see Plan Change Log; 4 is left for before 0.11 is tagged):
 1. The count in a time window: a better rule may be no count (a fixed note instead) when `startTime` or `endTime` is given.
 2. A plain entry whose section is protected now: listed without its title, read as "from a password-protected section" in AD-8's sense (protected at the snapshot). The alternative is to treat it as protected and need the grant.
 3. The title stays hidden in a protected section even when the read grant is held.
@@ -147,6 +154,6 @@ Status: built
 - **Files:** `Core/Journal/{JournalEntryHeader,JournalListing,TitleCheck}.cs` (new: reading, listing, titles), `Core/UseCases/ListJournalUseCase.cs` (new), `Xml/OpenHierarchyNodes.cs` (new), `Server/Tools/ListJournalTool.cs` (new), `ReadAccess`, `JournalFiles`, `JournalTargets`, `ToolMeta`, `ToolWarnings`, `ServerSetup` (additions); tests and contract snapshot; spine, memlog, guide, page-writes, hierarchy-writes, README.
 - **Review:** 7 findings, all patched (4 medium, 3 low); none deferred or rejected.
 - **Follow-up review:** by the rule (two or more medium patches) it would be recommended; three of the four were missing sentences in documents, and the fourth, the title check, is small and tested. Set true because the rule says so: the unverified risk is the title check across notebooks.
-- **Verification (2026-11-29):** build 0 warnings, 0 errors; `dotnet test tests/OneNoteMcp.Tests`: "Passed! - Failed: 0, Passed: 4528, Skipped: 3, Total: 4531" (the three skips are in `ProtectedByPathToolTests`, which this change doesn't touch).
+- **Verification (first build, 2026-11-29):** build 0 warnings, 0 errors; `dotnet test tests/OneNoteMcp.Tests`: "Passed! - Failed: 0, Passed: 4528, Skipped: 3, Total: 4531" (the three skips are in `ProtectedByPathToolTests`, which this change doesn't touch).
 - **Not done:** the Fable review of the spine text and Phill's approval of it; the live check against OneNote (a lost ID found by page and by section ID; a title hidden after a section is protected, and after a reopen; with OneNote not running; a protected entry with and without a grant; a large real journal's scan time).
 - **Residual risks:** a section moved to a notebook that isn't open and protected there, with a new section at its old name, still shows the old title (needs no protected section in any open notebook). Scan speed on a 2 GB journal is unmeasured; the 20 s stop bounds it.
