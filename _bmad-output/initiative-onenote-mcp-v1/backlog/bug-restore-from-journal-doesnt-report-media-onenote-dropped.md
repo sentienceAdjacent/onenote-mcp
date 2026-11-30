@@ -46,6 +46,6 @@ Verify: a unit test in which the new page reads back without a sent `one:MediaFi
 ## Notes
 
 - 2026-11-30 01:52 UTC: the first live restore (build `3bee75e`) left the attachment and both recordings out before sending, so the `Verify:` sitting's questions stay open (spine Deferred; backlog 36).
-- 2026-11-30, about 02:06 UTC, live recheck (build `ef5d559`): a restore kept a recording, with no false warning; whether it plays is not checked yet (spine Deferred).
+- 2026-11-30, about 02:07 UTC, live recheck (build `ef5d559`): a restore kept a recording, with no false warning. On 2026-11-30 at 02:11 UTC Phill opened the restored page (the hierarchy showed it as the page being viewed) and its recording played for the 4 seconds he had recorded; it was of silence, so only that it plays for the right length is known, not its sound (one sample). The original page's recording was not played. (Spine Deferred.)
 - Filed 2026-11-28; Phill chose to file it (Inbox, 2026-11-28, relayed by the main session).
 - Whether the re-read reports under `binaryMissing` or a read-back warning of its own, and what it does in a protected section, is for the build to propose.
