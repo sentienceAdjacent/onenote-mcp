@@ -44,7 +44,8 @@ public static partial class SettingsGuard
     /// Reads the journal folder the server uses now (<c>journal.path</c>, else the default). Called only after the settings
     /// checks; when it is null or throws, only the default journal folder is guarded.
     /// </param>
-    public static string? Decide(string? hookInput, string settingsPath, Func<string>? journalPath = null)
+    /// <param name="folders">The Windows folders for the journal checks; null is this user's.</param>
+    public static string? Decide(string? hookInput, string settingsPath, Func<string>? journalPath = null, GuardFolders? folders = null)
     {
         try
         {
@@ -62,7 +63,7 @@ public static partial class SettingsGuard
             {
                 string?[] paths = [String(input, "file_path"), String(input, "notebook_path")];
                 return paths.Any(p => IsSettingsPath(p, settingsPath)) ? Reason
-                    : JournalGuard.Create(journalPath, settingsPath) is var files && paths.Any(files.DeniesFile) ? JournalGuard.Reason
+                    : JournalGuard.Create(journalPath, settingsPath, folders) is var files && paths.Any(files.DeniesFile) ? JournalGuard.Reason
                     : null;
             }
 
@@ -72,7 +73,7 @@ public static partial class SettingsGuard
                 return NamesSettings(command, settingsPath) ? Reason
                     : RunsGrant(command) ? GrantReason
                     : RunsPurge(command) ? PurgeReason
-                    : JournalGuard.Create(journalPath, settingsPath).DeniesCommand(tool, command) ? JournalGuard.Reason
+                    : JournalGuard.Create(journalPath, settingsPath, folders).DeniesCommand(tool, command) ? JournalGuard.Reason
                     : null;
             }
 

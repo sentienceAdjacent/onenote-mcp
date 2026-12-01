@@ -14,7 +14,12 @@ public sealed class JournalGuardTests : IDisposable
     private const string Name = "20261107T101112123-77-0123456789abcdef0123456789abcdef";
     private const string Backup = Moved + @"\backups\" + Name + ".one";
 
-    private static readonly string Own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp");
+    private const string Profile = @"C:\Users\someone";
+    private const string Own = Profile + @"\AppData\Local\OneNoteMcp";
+
+    // Made up, so no check looks at the real user's folders.
+    private static readonly GuardFolders Folders = new(
+        Profile + @"\AppData\Local", Profile + @"\AppData\Roaming", Profile, [Profile, Profile + @"\AppData\Local", Profile + @"\AppData\Roaming"]);
 
     private readonly string temp = Directory.CreateTempSubdirectory("onenote-mcp-guard-").FullName;
 
@@ -32,7 +37,7 @@ public sealed class JournalGuardTests : IDisposable
 
     private static string? Decide(string tool, object input, string? journal = Moved, string settings = SettingsPath) =>
         SettingsGuard.Decide(
-            JsonSerializer.Serialize(new { tool_name = tool, tool_input = input }), settings, journal is null ? null : () => journal);
+            JsonSerializer.Serialize(new { tool_name = tool, tool_input = input }), settings, journal is null ? null : () => journal, Folders);
 
     private static string? Shell(string tool, string command, string? journal = Moved, string settings = SettingsPath) => Decide(tool, new { command }, journal, settings);
 
@@ -44,10 +49,11 @@ public sealed class JournalGuardTests : IDisposable
     [InlineData("MultiEdit")]
     public void FileWrites_InAJournalFolder_AreDenied(string tool)
     {
-        foreach (var folder in new[] { Moved, Moved.ToUpperInvariant(), Moved.Replace('\\', '/'), Path.Combine(Own, "journal"), @"%LOCALAPPDATA%\OneNoteMcp\journal", Moved + @"\..\journal" })
+        foreach (var folder in new[] { Moved, Moved.ToUpperInvariant(), Moved.Replace('\\', '/'), Path.Combine(Own, "journal"), Moved + @"\..\journal" })
         {
             Assert.Equal(JournalGuard.Reason, Write(folder + "\\" + Name + ".json.gz", tool: tool));
             Assert.Equal(JournalGuard.Reason, Write(folder + "/anything.txt", tool: tool));
+            Assert.Equal(JournalGuard.Reason, Write(folder + @".\anything.txt", tool: tool));
             Assert.Equal(JournalGuard.Reason, Write(folder + @"\backups\" + Name + ".one", tool: tool));
         }
     }
@@ -55,6 +61,14 @@ public sealed class JournalGuardTests : IDisposable
     [Fact]
     public void NotebookEdit_InAJournalFolder_IsDenied() =>
         Assert.Equal(JournalGuard.Reason, Decide("NotebookEdit", new { notebook_path = Moved + @"\a.ipynb" }));
+
+    [Fact]
+    public void FileWrites_NamingThisUsersFolderByVariable_AreDenied()
+    {
+        // This user's own folders, compared as text only.
+        var input = JsonSerializer.Serialize(new { tool_name = "Write", tool_input = new { file_path = @"%LOCALAPPDATA%\OneNoteMcp\journal\x" } });
+        Assert.Equal(JournalGuard.Reason, SettingsGuard.Decide(input, SettingsPath));
+    }
 
     [Fact]
     public void Reads_AreNotGuarded()
@@ -89,6 +103,122 @@ public sealed class JournalGuardTests : IDisposable
     [InlineData("Bash", "git commit -m \"entries in C:/Data/Moved/journal\"")]
     public void ShellCommands_NamingAJournalFolder_AreDenied_ReadsToo(string tool, string command) =>
         Assert.Equal(JournalGuard.Reason, Shell(tool, command));
+
+    // Finding 1 (review of b120246): plain forms of the default folder.
+    [Theory]
+    [InlineData("PowerShell", "rm -r (Join-Path $env:LOCALAPPDATA 'OneNoteMcp\\journal')")]
+    [InlineData("PowerShell", "rm -r (Join-Path $env:LOCALAPPDATA OneNoteMcp journal)")]
+    [InlineData("PowerShell", "rm -r (Join-Path -Path $env:LOCALAPPDATA -ChildPath 'OneNoteMcp' -AdditionalChildPath 'journal','backups')")]
+    [InlineData("PowerShell", "rm -r (Join-Path (Join-Path $env:LOCALAPPDATA 'OneNoteMcp') 'journal')")]
+    [InlineData("PowerShell", "rm -r (Join-Path $env:LOCALAPPDATA OneNoteMcp)")]
+    [InlineData("PowerShell", "rm -r ([IO.Path]::Combine($env:LOCALAPPDATA, 'OneNoteMcp', 'journal'))")]
+    [InlineData("Bash", "python -c \"import os; os.listdir(os.path.join(os.environ['LOCALAPPDATA'], 'OneNoteMcp', 'journal'))\"")]
+    [InlineData("PowerShell", "rm -r \"$($env:LOCALAPPDATA)\\OneNoteMcp\\journal\"")]
+    [InlineData("PowerShell", "rm -r \"$($env:LOCALAPPDATA)\\OneNoteMcp\"")]
+    [InlineData("PowerShell", "rm -r $env:APPDATA\\..\\Local\\OneNoteMcp\\journal")]
+    [InlineData("Bash", "rm -r \"$APPDATA/../Local/OneNoteMcp\"")]
+    [InlineData("Bash", "cd \"$LOCALAPPDATA\" && rm -rf OneNoteMcp/journal")]
+    [InlineData("Bash", "cd \"$LOCALAPPDATA\" && rm -rf \"OneNoteMcp\"/\"journal\"")]
+    // Finding 5.
+    [InlineData("Bash", "ls $LOCALAPPDATA/OneNoteMcp/./journal")]
+    [InlineData("Bash", "ls $LOCALAPPDATA/OneNoteMcp/logs/../journal")]
+    [InlineData("Bash", "ls $LOCALAPPDATA/OneNoteMcp/logs/a/../../journal")]
+    [InlineData("Bash", "rm -r $LOCALAPPDATA/OneNoteMcp/logs/..")]
+    [InlineData("PowerShell", "rm -r \"$env:LOCALAPPDATA\\OneNoteMcp\\journal.\"")]
+    [InlineData("PowerShell", "rm 'C:\\Data\\Moved\\journal.\\x'")]
+    [InlineData("Bash", "rm C:/Data/./Moved/x/../journal/y")]
+    public void ShellCommands_InOtherPlainForms_AreDenied(string tool, string command) => Assert.Equal(JournalGuard.Reason, Shell(tool, command));
+
+    [Theory]
+    [InlineData("tar -C/d/Journal -xf x.tar")]
+    [InlineData("tar --directory=/d/Journal -xf x.tar")]
+    public void ShellCommands_WithTheFolderAgainstAnOption_AreDenied(string command) => Assert.Equal(JournalGuard.Reason, Shell("Bash", command, @"D:\Journal"));
+
+    // Finding 2: a moved journal under the profile, named through a variable.
+    [Theory]
+    [InlineData("Bash", "ls ~/Notes/journal", "\\Notes\\journal")]
+    [InlineData("Bash", "ls $HOME/Notes/journal", "\\Notes\\journal")]
+    [InlineData("Bash", "ls \"${HOME}\"/Notes/journal", "\\Notes\\journal")]
+    [InlineData("Bash", "ls \"$USERPROFILE/Notes/journal\"", "\\Notes\\journal")]
+    [InlineData("PowerShell", "ls $env:USERPROFILE\\Notes\\journal", "\\Notes\\journal")]
+    [InlineData("PowerShell", "ls \"$($env:USERPROFILE)\\Notes\\journal\"", "\\Notes\\journal")]
+    [InlineData("PowerShell", "ls (Join-Path $HOME 'Notes' 'journal')", "\\Notes\\journal")]
+    [InlineData("Bash", "cmd /c \"dir %USERPROFILE%\\Notes\\journal\"", "\\Notes\\journal")]
+    [InlineData("Bash", "ls $LOCALAPPDATA/Notes/journal", "\\AppData\\Local\\Notes\\journal")]
+    [InlineData("PowerShell", "ls ${env:LOCALAPPDATA}\\Notes\\journal", "\\AppData\\Local\\Notes\\journal")]
+    [InlineData("Bash", "ls $APPDATA/Notes/journal", "\\AppData\\Roaming\\Notes\\journal")]
+    [InlineData("Bash", "cmd /c \"dir %APPDATA%\\Notes\\journal\"", "\\AppData\\Roaming\\Notes\\journal")]
+    [InlineData("Bash", "ls ~/AppData/Local/Notes/journal", "\\AppData\\Local\\Notes\\journal")]
+    public void ShellCommands_NamingAMovedJournalByVariable_AreDenied(string tool, string command, string below) =>
+        Assert.Equal(JournalGuard.Reason, Shell(tool, command, Profile + below));
+
+    // Finding 3: a moved folder with a space, escaped or partly quoted.
+    [Theory]
+    [InlineData("Bash", "ls C:/My\\ Data/the\\ journal")]
+    [InlineData("Bash", "ls /c/My\\ Data/the\\ journal/x")]
+    [InlineData("PowerShell", "ls C:\\My` Data\\the` journal")]
+    [InlineData("Bash", "ls C:/\"My Data\"/'the journal'/x")]
+    [InlineData("Bash", "ls C:/My' 'Data/the\" \"journal")]
+    [InlineData("PowerShell", "ls (Join-Path 'C:\\My Data' 'the journal')")]
+    [InlineData("Bash", "ls \"C:/My Data/the journal\"")]
+    public void ShellCommands_NamingAMovedJournalWithASpace_AreDenied(string tool, string command) =>
+        Assert.Equal(JournalGuard.Reason, Shell(tool, command, @"C:\My Data\the journal"));
+
+    // Finding 4: a device-prefixed journal.path, or tool path.
+    [Theory]
+    [InlineData("\\\\?\\C:\\Data\\Moved\\journal")]
+    [InlineData("\\\\.\\C:\\Data\\Moved\\journal")]
+    [InlineData("//?/C:/Data/Moved/journal")]
+    [InlineData("C:\\Data\\Moved\\journal")]
+    public void ADevicePrefix_InJournalPathOrATool_ChangesNothing(string journal)
+    {
+        foreach (var prefix in new[] { string.Empty, @"\\?\", @"\\.\", "//?/" })
+        {
+            Assert.Equal(JournalGuard.Reason, Write(prefix + @"C:\Data\Moved\journal\x", journal));
+            Assert.Equal(JournalGuard.Reason, Write(prefix + @"C:\Data\Moved\other\..\journal\x", journal));
+            Assert.Equal(JournalGuard.Reason, Shell("PowerShell", "rm '" + prefix + "C:\\Data\\Moved\\journal\\x'", journal));
+            Assert.Null(Write(prefix + @"C:\Data\Moved\journal-old\x", journal));
+        }
+
+        Assert.Null(Shell("PowerShell", Fill("Copy-Item '{src}' '{dst}'"), journal));
+    }
+
+    [Fact]
+    public void ADevicePrefix_OnAUncOrABroadJournal_ChangesNothing()
+    {
+        Assert.Equal(JournalGuard.Reason, Write(@"\\server\share\a\journal\x", @"\\?\UNC\server\share\a\journal"));
+        Assert.Equal(JournalGuard.Reason, Write(@"\\?\UNC\server\share\a\journal\x", @"\\server\share\a\journal"));
+        Assert.Null(Shell("Bash", "ls C:/Data", @"\\?\C:" + "\\"));
+        Assert.Equal(JournalGuard.Reason, Write("C:\\" + Name + ".json.gz", @"\\?\C:" + "\\"));
+    }
+
+    // Wrong refusals the wider matching must not bring.
+    [Theory]
+    [InlineData("Bash", "cat src/OneNoteMcp.Core/Journal/JournalStore.cs")]
+    [InlineData("Bash", "ls D:/repo/OneNoteMcp.Core/Journal ../OneNoteMcp.Tests/journal")]
+    [InlineData("Bash", "ls OneNoteMcp/journal-old OneNoteMcp/journal2 OneNoteMcp/journal.md")]
+    [InlineData("Bash", "ls my-OneNoteMcp/journal")]
+    [InlineData("Bash", "cd \"$LOCALAPPDATA\" && ls OneNoteMcp/logs")]
+    [InlineData("PowerShell", "ls (Join-Path $env:LOCALAPPDATA 'OneNoteMcp\\logs')")]
+    [InlineData("PowerShell", "ls (Join-Path $env:LOCALAPPDATA OneNoteMcp logs)")]
+    [InlineData("PowerShell", "ls (Join-Path $env:LOCALAPPDATA OneNoteMcp journal-old)")]
+    [InlineData("PowerShell", "Join-Path $repo src OneNoteMcp.Core Journal")]
+    [InlineData("Bash", "ls ~/journal ~/Data/Moved/journal")]
+    [InlineData("Bash", "echo OneNoteMcp keeps a journal")]
+    [InlineData("Bash", "ls C:/Data/Moved/journal.md")]
+    public void ShellCommands_ThatOnlyLookSimilar_AreAllowed(string tool, string command) => Assert.Null(Shell(tool, command));
+
+    [Fact]
+    public void ALongCommand_IsDecidedQuickly()
+    {
+        var watch = Stopwatch.StartNew();
+        foreach (var text in new[] { "/a", "/../", "Join-Path a ", "(", "Combine(", "$(", "\\ ", "~/", "OneNoteMcp/" })
+        {
+            Shell("Bash", string.Concat(Enumerable.Repeat(text, 100_000 / text.Length)));
+        }
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(8), watch.Elapsed.ToString());
+    }
 
     [Theory]
     [InlineData("rm -rf $LOCALAPPDATA/OneNoteMcp")]
@@ -145,9 +275,9 @@ public sealed class JournalGuardTests : IDisposable
     {
         "C:\\",
         @"\\server\share",
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))!,
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\",
+        Profile,
+        @"C:\Users",
+        Profile + "\\AppData\\Local\\",
     };
 
     [Theory]
@@ -171,7 +301,7 @@ public sealed class JournalGuardTests : IDisposable
         foreach (var journal in new Func<string>?[] { null, Throws, () => string.Empty, () => "C:\\bad\0path" })
         {
             string? Guard(string path) =>
-                SettingsGuard.Decide(JsonSerializer.Serialize(new { tool_name = "Write", tool_input = new { file_path = path } }), SettingsPath, journal);
+                SettingsGuard.Decide(JsonSerializer.Serialize(new { tool_name = "Write", tool_input = new { file_path = path } }), SettingsPath, journal, Folders);
 
             Assert.Equal(SettingsGuard.Reason, Guard(SettingsPath));
             Assert.Equal(JournalGuard.Reason, Guard(Path.Combine(Own, "journal", "x")));
@@ -190,7 +320,8 @@ public sealed class JournalGuardTests : IDisposable
             {
                 reads++;
                 return Moved;
-            });
+            },
+            Folders);
 
         Assert.Equal(SettingsGuard.Reason, Guard("ls C:/Data/Moved/journal $APPDATA/OneNoteMcp"));
         Assert.Equal(SettingsGuard.GrantReason, Guard("ls C:/Data/Moved/journal; OneNoteMcp grant"));
@@ -226,7 +357,7 @@ public sealed class JournalGuardTests : IDisposable
         }
 
         var input = JsonSerializer.Serialize(new { tool_name = "Write", tool_input = new { file_path = path } });
-        return SettingsGuard.Decide(input, file, () => new SettingsStore(file, Path.Combine(temp, "default")).Read().Journal.Path);
+        return SettingsGuard.Decide(input, file, () => new SettingsStore(file, Path.Combine(temp, "default")).Read().Journal.Path, Folders);
     }
 
     // ---- The one allowed command ({src}: a backup; {dst}: a new file in the local folder {dir}).

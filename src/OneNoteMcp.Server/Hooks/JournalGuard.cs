@@ -9,7 +9,7 @@ namespace OneNoteMcp.Server.Hooks;
 /// denies because of the recovery journal, whose entries <c>restore_from_journal</c> trusts (AD-8).
 /// <para>The guarded folders are <c>%LOCALAPPDATA%\OneNoteMcp\journal</c>, even when the journal was moved, and the folder
 /// the server uses now; <c>backups</c> is inside both. A file tool's write is denied anywhere in one. A shell command whose
-/// text names one is denied whether it reads or writes, except one plain copy of a backup out
+/// text names one, as it is or rewritten by <see cref="CommandText"/>, is denied whether it reads or writes, except one plain copy of a backup out
 /// (<see cref="BackupCopy"/>). Naming the default folder's parent, with nothing or a wildcard after it, is denied too.</para>
 /// <para>A journal folder that is a drive or share root, a system or profile folder, or a parent of one isn't guarded
 /// whole, which would refuse nearly every command: only file writes under the journal's own names, in it or its
@@ -29,13 +29,15 @@ public sealed partial class JournalGuard
     private readonly string? broad;
     private readonly string? ownFolder;
     private readonly string settingsPath;
+    private readonly GuardFolders folders;
 
-    private JournalGuard(string? current, string? localAppData, string settingsPath, IReadOnlyList<string> systemFolders)
+    private JournalGuard(string? current, string settingsPath, GuardFolders folders)
     {
         this.settingsPath = settingsPath;
-        if (!string.IsNullOrEmpty(localAppData))
+        this.folders = folders;
+        if (!string.IsNullOrEmpty(folders.LocalAppData))
         {
-            ownFolder = Trimmed(Path.Combine(localAppData, "OneNoteMcp"));
+            ownFolder = Trimmed(Path.Combine(folders.LocalAppData, "OneNoteMcp"));
             guarded.Add(Path.Combine(ownFolder, "journal"));
         }
 
@@ -45,7 +47,7 @@ public sealed partial class JournalGuard
         }
 
         var folder = Trimmed(current);
-        if (IsBroad(folder, systemFolders))
+        if (IsBroad(folder, folders.SystemFolders))
         {
             broad = folder;
         }
@@ -59,7 +61,7 @@ public sealed partial class JournalGuard
     /// The guard for the folder <paramref name="journalPath"/> reads now. When it is null or throws, only the default
     /// folder is guarded: the settings checks must not depend on this read.
     /// </summary>
-    internal static JournalGuard Create(Func<string>? journalPath, string settingsPath)
+    internal static JournalGuard Create(Func<string>? journalPath, string settingsPath, GuardFolders? folders = null)
     {
         string? current = null;
         try
@@ -72,30 +74,31 @@ public sealed partial class JournalGuard
         {
         }
 
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var systemFolders = UninstallPaths.DefaultSystemFolders();
+        folders ??= GuardFolders.ForThisUser();
         try
         {
-            return new JournalGuard(current, localAppData, settingsPath, systemFolders);
+            return new JournalGuard(current, settingsPath, folders);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             // A journal.path Windows can't resolve: the server can't use it either.
-            return new JournalGuard(null, localAppData, settingsPath, systemFolders);
+            return new JournalGuard(null, settingsPath, folders);
         }
     }
 
     /// <summary>True when a file tool's write to <paramref name="path"/> is denied.</summary>
-    internal bool DeniesFile(string? path) => !string.IsNullOrWhiteSpace(path) && Guards(SettingsGuard.ToolPath(path));
+    internal bool DeniesFile(string? path) => !string.IsNullOrWhiteSpace(path) && Guards(SettingsGuard.ToolPath(WithoutDevicePrefix(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')))));
 
     /// <summary>True when the shell command <paramref name="command"/> is denied; <paramref name="tool"/> is <c>Bash</c> or <c>PowerShell</c>.</summary>
     internal bool DeniesCommand(string tool, string? command) =>
         !string.IsNullOrEmpty(command) && NamesJournal(command) && !IsBackupCopyOut(tool, command);
 
-    private bool NamesJournal(string command) =>
-        DefaultJournal().IsMatch(command)
+    private bool NamesJournal(string command) => Names(command) || Names(CommandText.Plain(command, folders));
+
+    private bool Names(string command) =>
+        OwnJournal().IsMatch(command)
         || DefaultParent().IsMatch(command)
-        || guarded.Any(folder => Matches(command, FolderPattern(folder) + @"(?![\w.-])"))
+        || guarded.Any(folder => Matches(command, FolderPattern(folder) + NameEnd))
         || (ownFolder is not null && Matches(command, FolderPattern(ownFolder) + BareTail));
 
     private bool Guards(string full) => guarded.Any(folder => SettingsGuard.IsIn(full, folder)) || IsBroadJournalFile(full);
@@ -126,8 +129,11 @@ public sealed partial class JournalGuard
         || (broad is not null && (SameFolder(full, broad) || SettingsGuard.IsIn(full, Path.Combine(broad, JournalFiles.BackupsFolderName))))
         || (ownFolder is not null && SettingsGuard.IsIn(full, ownFolder))
         || SettingsGuard.IsSettingsPath(full, settingsPath)
-        || guarded.Append(ownFolder).Concat(SettingsGuard.SettingsFolders(settingsPath))
-            .Any(f => f is not null && BackupCopy.Canonical(f) is { } canonical && SettingsGuard.IsIn(full, canonical));
+        || guarded.Append(ownFolder).Concat(SettingsFolders())
+            .Any(f => f is not null && (SettingsGuard.IsIn(full, f) || (BackupCopy.Canonical(f) is { } canonical && SettingsGuard.IsIn(full, canonical))));
+
+    private IEnumerable<string?> SettingsFolders() =>
+        [Path.GetDirectoryName(SettingsGuard.Full(settingsPath)), string.IsNullOrEmpty(folders.AppData) ? null : Trimmed(Path.Combine(folders.AppData, "OneNoteMcp"))];
 
     private static bool IsBroad(string folder, IReadOnlyList<string> systemFolders) =>
         UninstallCommand.RootOrSystemReason(folder, systemFolders) is not null
@@ -136,18 +142,30 @@ public sealed partial class JournalGuard
     private static bool SameFolder(string a, string b) =>
         string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b), StringComparison.OrdinalIgnoreCase);
 
-    private static string Trimmed(string path) => Path.TrimEndingDirectorySeparator(SettingsGuard.Full(path));
+    private static string Trimmed(string path) => Path.TrimEndingDirectorySeparator(SettingsGuard.Full(WithoutDevicePrefix(path.Trim())));
+
+    /// <summary><paramref name="path"/> without a <c>\\?\</c> or <c>\\.\</c> prefix, so both forms of one path compare equal.</summary>
+    private static string WithoutDevicePrefix(string path) =>
+        DevicePrefix().Match(path) is { Success: true } prefix
+            ? (prefix.Groups["unc"].Success ? @"\\" : string.Empty) + path[prefix.Length..]
+            : path;
 
     private static bool Matches(string command, string pattern) =>
         Regex.IsMatch(command, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    /// <summary><paramref name="folder"/> in a command's text, with either slash; a drive also as <c>/d</c>, <c>/mnt/d</c> or <c>/cygdrive/d</c>.</summary>
+    /// <summary>
+    /// <paramref name="folder"/> in a command's text, with either slash; a drive also as <c>/d</c>, <c>/mnt/d</c> or
+    /// <c>/cygdrive/d</c>, straight after a one-letter option (<c>-C/d</c>) too.
+    /// </summary>
     private static string FolderPattern(string folder)
     {
         var parts = folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        var first = parts[0] is [var drive, ':'] ? $@"(?:{drive}:|(?<![\w.])/(?:mnt/|cygdrive/)?{drive})" : Regex.Escape(parts[0]);
+        var first = parts[0] is [var drive, ':'] ? $@"(?:{drive}:|(?:(?<![\w.])|(?<=(?<![\w-])-[a-z]))/(?:mnt/|cygdrive/)?{drive})" : Regex.Escape(parts[0]);
         return string.Join(@"[\\/]+", parts.Skip(1).Select(Regex.Escape).Prepend(first));
     }
+
+    // Not the start of a longer name; Windows ignores dots at a name's end.
+    private const string NameEnd = @"(?!\.*[\w-])";
 
     // Nothing after the folder's name, or a wildcard in the next one: a delete of either takes the journal with it.
     private const string BareTail = @"(?:[""']?[\\/.]*[""']*(?=$|[\s;|&()<>,{}`])|[""']?[\\/]+[""']?[\w.-]*[*?\[{])";
@@ -155,8 +173,12 @@ public sealed partial class JournalGuard
     private const string DefaultOwnFolder =
         @"(?:\$\{?(?:env:)?LOCALAPPDATA\}?|%LOCALAPPDATA%|AppData[""']?[\\/]+[""']?Local)[""']?[\\/]+[""']?OneNoteMcp";
 
-    [GeneratedRegex(DefaultOwnFolder + @"[""']?[\\/]+[""']?journal(?![\w.-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex DefaultJournal();
+    // OneNoteMcp\journal wherever it stands: after cd, a variable or a join, where the folder before it can't be read.
+    [GeneratedRegex(@"(?<![\w.-])OneNoteMcp[""']?[\\/]+[""']?journal" + NameEnd, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OwnJournal();
+
+    [GeneratedRegex(@"\A[\\/][\\/?][?.][\\/](?:(?=[A-Za-z]:)|(?<unc>UNC[\\/]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DevicePrefix();
 
     [GeneratedRegex(DefaultOwnFolder + BareTail, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DefaultParent();
