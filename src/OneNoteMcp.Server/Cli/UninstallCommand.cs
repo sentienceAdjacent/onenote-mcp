@@ -570,6 +570,22 @@ public sealed partial class UninstallCommand
     /// <summary>Why <paramref name="folder"/> is too broad to hold a journal, or null when it isn't.</summary>
     public static string? RootLikeReason(string folder, IReadOnlyList<string> systemFolders)
     {
+        if (RootOrSystemReason(folder, systemFolders) is { } reason)
+        {
+            return reason;
+        }
+
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var below = full[Path.GetPathRoot(full)!.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        return below.Length < 2 ? "fewer than two folders below its root" : null;
+    }
+
+    /// <summary>
+    /// <see cref="RootLikeReason"/> without its depth rule, for the plugin guard (backlog 41): why <paramref name="folder"/>
+    /// is a drive or share root, or a system or profile folder; null when it isn't.
+    /// </summary>
+    public static string? RootOrSystemReason(string folder, IReadOnlyList<string> systemFolders)
+    {
         ArgumentNullException.ThrowIfNull(systemFolders);
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         var root = Path.GetPathRoot(full);
@@ -584,13 +600,9 @@ public sealed partial class UninstallCommand
             return "a drive or share root";
         }
 
-        if (systemFolders.Any(s => string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetFullPath(s)), StringComparison.OrdinalIgnoreCase)))
-        {
-            return "a system or profile folder";
-        }
-
-        var below = full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        return below.Length < 2 ? "fewer than two folders below its root" : null;
+        return systemFolders.Any(s => string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetFullPath(s)), StringComparison.OrdinalIgnoreCase))
+            ? "a system or profile folder"
+            : null;
     }
 
     [GeneratedRegex(@"^\.settings\..+\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
