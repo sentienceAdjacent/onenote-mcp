@@ -23,7 +23,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// absent or empty (<see cref="ErrorCode.FileExists"/> otherwise), and not inside or around an open notebook or inside
 /// OneNoteMcp's own folders (<see cref="ErrorCode.InvalidArgument"/>). The proposed folder, before the dialog, and the
 /// folder the user accepted are also refused (<see cref="ErrorCode.InvalidArgument"/>) when they or a folder above them hold
-/// a <c>*.onetoc2</c> file, which marks a closed notebook too. After the call, still under the lock, it reads the
+/// a <c>*.onetoc2</c> file, which marks a closed notebook too, or are inside a OneDrive-synced folder, which is checked again
+/// under the lock (OneDrive would put the notebook online past the checks below). After the call, still under the lock, it reads the
 /// notebook back at <c>Children</c> scope and writes its write grant (<c>grantedVia: created</c>) under
 /// <c>Local\OneNoteMcp.Settings</c>, inside the write lock (AD-7), only when the read-back path's key equals the checked
 /// folder's, the ID wasn't open before and the notebook holds no section or section group outside its recycle bin;
@@ -57,6 +58,10 @@ public sealed class CreateHierarchyUseCase : IUseCase
     public const string DeclinedUserAction =
         "The user didn't choose a location, so no notebook was created. Ask the user whether, and where, they want it before trying again.";
 
+    /// <summary>What to do about a folder on this PC that is inside a OneDrive-synced folder (Phill, 2026-12-01, backlog 26).</summary>
+    public const string InOneDriveUserAction =
+        "Call create_notebook again without folder. In the dialog the user can pick one of the OneDrive folders it lists (those holding an open notebook of their personal OneDrive), or enter a folder on this PC that is outside OneDrive (their Documents folder may be inside it). Otherwise ask the user to create the notebook in OneNote (File > New).";
+
     private static readonly string GrantAdvice =
         "writing to it needs the user's permission, which you can't give. Ask the user whether to grant it: they can run "
         + GrantCli.Run("--write \"<notebook name>\"") + ", or accept the dialog the next write to it shows. Never run the grant command yourself.";
@@ -77,6 +82,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private readonly TimeProvider clock;
     private readonly Func<string?> personalOneDrive;
     private readonly Func<TimeSpan, CancellationToken, Task> settle;
+    private readonly Func<OneDriveFolders> oneDriveFolders;
 
     /// <param name="gateway">The gateway the creates and their reads go through.</param>
     /// <param name="access">Step 1's write-grant check for a section or group's parent.</param>
@@ -86,6 +92,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
     /// <param name="clock">Dates the automatic grant.</param>
     /// <param name="personalOneDrive">The signed-in personal OneDrive account's ID (<c>cid</c>), or null for none; when null, no OneDrive folder is ever offered.</param>
     /// <param name="settle">Waits a OneDrive create's settle out (<see cref="CloudSettle.Time"/>); a test passes its own.</param>
+    /// <param name="oneDriveFolders">The OneDrive folders on this machine (backlog 13's seam): a local notebook isn't created in one; none known when null.</param>
     public CreateHierarchyUseCase(
         IOneNoteGateway gateway,
         WriteAccess access,
@@ -94,7 +101,8 @@ public sealed class CreateHierarchyUseCase : IUseCase
         SettingsWriter writer,
         TimeProvider clock,
         Func<string?>? personalOneDrive = null,
-        Func<TimeSpan, CancellationToken, Task>? settle = null)
+        Func<TimeSpan, CancellationToken, Task>? settle = null,
+        Func<OneDriveFolders>? oneDriveFolders = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(access);
@@ -110,6 +118,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
         this.clock = clock;
         this.personalOneDrive = personalOneDrive ?? (static () => null);
         this.settle = settle ?? Task.Delay;
+        this.oneDriveFolders = oneDriveFolders ?? (static () => OneDriveFolders.None);
     }
 
     public OperationClass Class => OperationClass.Create;
@@ -153,7 +162,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
         if (folder is not null)
         {
             // Refused before the dialog only when it could never be accepted; one that doesn't exist yet the user may change.
-            CheckNotInANotebook(CheckFolderArgument(folder, "The proposed folder", mustExist: false), "The proposed folder");
+            CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(folder, "The proposed folder", mustExist: false), "The proposed folder"), "The proposed folder");
         }
 
         if (prompt is null)
@@ -226,11 +235,11 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
     }
 
-    /// <summary>OneNote's default notebook folder when it is a local path, for the dialog's prefill; null (a blank field) otherwise.</summary>
+    /// <summary>OneNote's default notebook folder when it is a local path outside OneDrive, for the dialog's prefill; null (a blank field) otherwise.</summary>
     private async Task<string?> DefaultFolderAsync(CancellationToken ct)
     {
         var path = await gateway.GetSpecialLocationAsync(SpecialLocation.DefaultNotebookFolder, ct).ConfigureAwait(false);
-        return NotebookFolders.Normal(path) is not null && FilePathGate.Canonical(path, out _) is not null ? path : null;
+        return NotebookFolders.Normal(path) is not null && FilePathGate.Canonical(path, out _) is { } canonical && !NotebookFolderPath.InOneDrive(canonical, oneDriveFolders()) ? path : null;
     }
 
     /// <summary>Throws for a declined or dismissed dialog, or a client that can't show it.</summary>
@@ -252,7 +261,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
     }
 
     /// <summary>The local folder the user chose, checked; it throws for none or a bad one.</summary>
-    private static string ChosenFolder(NotebookLocationResult answer)
+    private string ChosenFolder(NotebookLocationResult answer)
     {
         if (string.IsNullOrWhiteSpace(answer.Folder))
         {
@@ -260,8 +269,18 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
 
         // The dialog's folder field is editable, so the folder the user accepted is checked again.
-        return CheckNotInANotebook(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: true), "The chosen folder");
+        return CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: true), "The chosen folder"), "The chosen folder");
     }
+
+    /// <summary>
+    /// <paramref name="folder"/> (canonical) when it isn't inside a OneDrive-synced folder; otherwise
+    /// <see cref="ErrorCode.InvalidArgument"/> (Phill, 2026-12-01, backlog 26; the live check made a notebook in a synced
+    /// Documents folder, and OneNote reported it online, past the OneDrive create's checks). The message never names the path.
+    /// </summary>
+    private string CheckNotInOneDrive(string folder, string what) =>
+        NotebookFolderPath.InOneDrive(folder, oneDriveFolders())
+            ? throw new OneNoteException(ErrorCode.InvalidArgument, $"{what} is inside a OneDrive-synced folder, so no notebook was created.", userAction: InOneDriveUserAction, retryable: false)
+            : folder;
 
     /// <summary>
     /// <paramref name="folder"/> (canonical) when neither it nor any folder above it holds a <c>*.onetoc2</c> file, so it
@@ -465,6 +484,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
 
         public override void Validate()
         {
+            owner.CheckNotInOneDrive(target, "The new notebook's folder");
             if (openPaths.Any(p => NotebookFolders.Same(target, p)))
             {
                 throw new OneNoteException(ErrorCode.FileExists, "The new notebook's folder is an open notebook's folder, so nothing was created.", userAction: FolderTakenUserAction, retryable: false);

@@ -24,7 +24,7 @@ Verify: with Phill present, create_notebook makes a notebook in OneDrive, it get
 
 ## Boundaries
 
-- Must not change: local create rules, the auto-grant rule for local creates (key match, not open before, empty notebook).
+- Must not change: local create rules (except refusing a folder inside OneDrive; Phill, 2026-12-01), the auto-grant rule for local creates (key match, not open before, empty notebook).
 
 ## References
 

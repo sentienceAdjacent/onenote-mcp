@@ -228,7 +228,8 @@ public static class ServerSetup
 
         // Story 5.3: section, section-group and notebook creates (AD-7 Create). A notebook create writes its automatic
         // grant (AD-6 grantedVia: created) through the settings writer, inside the write lock. Backlog 26: its dialog offers
-        // the OneDrive folders of the personal account's open notebooks; a notebook created there gets no grant.
+        // the OneDrive folders of the personal account's open notebooks; a notebook created there gets no grant, and a local
+        // folder inside OneDrive is refused.
         services.AddSingleton(sp => new CreateHierarchyUseCase(
             sp.GetRequiredService<IOneNoteGateway>(),
             sp.GetRequiredService<WriteAccess>(),
@@ -236,7 +237,8 @@ public static class ServerSetup
             sp.GetRequiredService<SettingsStore>().Read,
             sp.GetRequiredService<SettingsWriter>(),
             TimeProvider.System,
-            sp.GetRequiredService<OneDriveAccounts>().PersonalCid));
+            sp.GetRequiredService<OneDriveAccounts>().PersonalCid,
+            oneDriveFolders: sp.GetRequiredService<OneDriveAccounts>().Current));
 
         // Story 5.4: UpdateHierarchy renames and reorders (AD-7 HierarchyWrite), each with a hierarchy journal entry (AD-8).
         services.AddSingleton(sp => new HierarchySnapshot(sp.GetRequiredService<IOneNoteGateway>(), sp.GetRequiredService<JournalStore>(), TimeProvider.System));

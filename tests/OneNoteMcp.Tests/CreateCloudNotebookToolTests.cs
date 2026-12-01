@@ -42,6 +42,8 @@ public sealed class CreateCloudNotebookToolTests : IDisposable
     private readonly List<TimeSpan> settles = [];
     private readonly WriteLock writeLock;
     private string? account = Cid;
+    private OneDriveFolders synced = OneDriveFolders.None;
+    private Func<OneDriveFolders>? syncedNow;
     private TimeSpan? deadline;
     private Func<TimeSpan, CancellationToken, Task>? onSettle;
 
@@ -205,6 +207,66 @@ public sealed class CreateCloudNotebookToolTests : IDisposable
         Assert.Equal(GrantedVia.Created, Store.Read().Notebooks[GrantKeys.NotebookKey(local)].GrantedVia);
         Assert.Empty(settles);
         Assert.Empty(gateway.CloudCalls);
+    }
+
+    // --- A folder on this PC inside OneDrive (Phill, 2026-12-01) --------------------------------------------------------
+
+    [Fact]
+    public async Task AChosenLocalFolderInOneDrive_IsInvalidArgument_PointsToTheOneDriveChoices_NoLock_NoCom()
+    {
+        synced = new OneDriveFolders([new OneDriveAccount(NotebooksFolder)]);
+        var inside = Directory.CreateDirectory(Path.Combine(NotebooksFolder, "Inside")).FullName;
+
+        foreach (var chosen in new[] { NotebooksFolder, inside, inside.ToUpperInvariant() })
+        {
+            var error = Error(await RunProposingAsync(new Prompt(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, chosen)), proposed: null), "InvalidArgument");
+
+            Assert.Equal(CreateHierarchyUseCase.InOneDriveUserAction, error.GetProperty("userAction").GetString());
+            Assert.DoesNotContain(chosen, error.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        AssertNothingSent();
+        Assert.Empty(holds);
+    }
+
+    [Fact]
+    public async Task AProposedLocalFolderInOneDrive_IsInvalidArgument_WithoutAskingTheUser()
+    {
+        synced = new OneDriveFolders([new OneDriveAccount(NotebooksFolder)]);
+        var prompt = Choosing(0);
+
+        Error(await RunProposingAsync(prompt, proposed: Path.Combine(NotebooksFolder, "Inside")), "InvalidArgument");
+
+        Assert.Empty(prompt.Questions);
+        AssertNothingSent();
+    }
+
+    [Fact]
+    public async Task AFolderThatBecomesSyncedAfterTheDialog_IsRefusedUnderTheLock()
+    {
+        // Known only from the third read on: the proposed and chosen folders passed (the prefill isn't asked for).
+        var asked = 0;
+        syncedNow = () => ++asked > 2 ? new OneDriveFolders([new OneDriveAccount(NotebooksFolder)]) : OneDriveFolders.None;
+
+        Error(await RunAsync(new Prompt(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, NotebooksFolder))), "InvalidArgument");
+
+        AssertNothingSent();
+        Assert.Single(holds);
+        await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheDefaultNotebookFolder_IsOnlySuggested_OutsideOneDrive(bool inside)
+    {
+        var fallback = FakeGateway.ReadFixture("mcp-test/special/DefaultNotebookFolder.txt").Trim();
+        synced = new OneDriveFolders([new OneDriveAccount(inside ? fallback : fallback + " 2")]);
+        var prompt = Choosing(0);
+
+        Ok(await RunProposingAsync(prompt, proposed: null));
+
+        Assert.Equal(inside ? null : fallback, Assert.Single(prompt.Questions).Folder);
     }
 
     // --- Under the lock, before COM -----------------------------------------------------------------------------------
@@ -657,15 +719,18 @@ public sealed class CreateCloudNotebookToolTests : IDisposable
         {
             settles.Add(delay);
             return onSettle?.Invoke(delay, ct) ?? Task.CompletedTask;
-        });
+        },
+        () => syncedNow?.Invoke() ?? synced);
 
-    private Task<CallToolResult> RunAsync(Prompt prompt, string name = Name)
+    private Task<CallToolResult> RunAsync(Prompt prompt, string name = Name) => RunProposingAsync(prompt, NotebooksFolder, name);
+
+    private Task<CallToolResult> RunProposingAsync(Prompt prompt, string? proposed, string name = Name)
     {
         var useCase = UseCase();
         return new ToolRunner(NullLogger<ToolRunner>.Instance).RunAsync(
             CreateNotebookTool.Name,
             useCase,
-            (context, ct) => useCase.CreateNotebookAsync(context, name, NotebooksFolder, prompt, ct),
+            (context, ct) => useCase.CreateNotebookAsync(context, name, proposed, prompt, ct),
             Ct);
     }
 

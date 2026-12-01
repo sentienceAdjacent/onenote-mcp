@@ -30,7 +30,7 @@ deferred: []
 - After it: hold the lock 10 s, re-read the notebook's children, then always warn `createdNotGranted`. When the path key differs, the ID was open before, or it holds anything, the warning says it may be an existing notebook.
 - The dialog says OneDrive notebooks get no automatic write access.
 
-**Never:** an automatic grant for a URL; the registry's account ID or a URL in a message or log (`meta.path` carries the read-back path, as for local); a business or SharePoint account; a change to the local create or its grant.
+**Never:** an automatic grant for a URL; the registry's account ID or a URL in a message or log (`meta.path` carries the read-back path, as for local); a business or SharePoint account; a change to the local create or its grant, except that a local folder inside a OneDrive-synced folder is refused and not suggested (`InvalidArgument`, pointing to the OneDrive choices; Phill, Inbox, 2026-12-01, after the first live try).
 
 </intent-contract>
 

@@ -93,9 +93,9 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
                     },
                     [FolderField] = new ElicitRequestParams.StringSchema
                     {
-                        Title = "Folder",
+                        Title = offerOneDrive ? "Folder (only for a folder on this PC)" : "Folder",
                         Description = (offerOneDrive ? "Only for a folder on this PC. " : string.Empty)
-                            + "The folder on this PC the notebook's folder is created in, such as C:\\Users\\you\\Documents\\OneNote Notebooks.",
+                            + "The folder on this PC the notebook's folder is created in, such as C:\\Notebooks. It can't be inside OneDrive (your Documents folder may be).",
                         Default = question.Folder,
                     },
                 },
