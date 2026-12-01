@@ -50,7 +50,7 @@ A background image, or an Outline placed over another, can cover content but rep
 ## Live check (with Phill; throwaway pages)
 
 1. Protected, no read grant, page titled by Phill: L2's call is `ReadNotGranted` and the title stays; an added Outline works; a protected entry restores with its title.
-2. The items, on a **plain** page (the new build refuses them on a protected one; that both behave alike is inferred): one ID-less call each, read before and after. `pageLevel` on a second page; `Meta` with a new, then the same name; `QuickStyleDef` and `TagDef` at an index in use; `XPSFile` only with a printout at hand. Answers go in this plan; they change no refusal. An answer that a definition changes what's there goes to Phill, since definitions are allowed.
+2. The items, on a **plain** page (the new build refuses them on a protected one; that both behave alike is inferred): one ID-less call each, read before and after. `pageLevel` on a second page; `Meta` with a new, then the same name; `QuickStyleDef` and `TagDef` at an index in use; `XPSFile` only with a printout at hand, and on that page an `Image` with `isPrintOut` and `xpsFileIndex="0"` and no `XPSFile` sent, which may refer to the page's existing printout by index (inferred, not measured). Answers go in this plan; they change no refusal. An answer that a definition changes what's there goes to Phill, since definitions are allowed.
 
 ## Spine
 
