@@ -306,6 +306,14 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         await AssertRefusedAsync();
     }
 
+    /// <summary>Backlog 37: a restore still sends its page's title, without an objectID, where a page write may not.</summary>
+    private static void AssertSentAnIdlessTitle(string pageXml)
+    {
+        var title = XDocument.Parse(pageXml).Root!.Element(XName.Get("Title", OneNoteXml.Namespace2013));
+        Assert.NotNull(title);
+        Assert.DoesNotContain(title.DescendantsAndSelf(), e => e.Attribute("objectID") is not null);
+    }
+
     [Fact]
     public async Task Protected_SectionLive_IsRestoredThere_WithTheWriteGrantOnly_NoReadDialog_AndNothingNamesItsContent()
     {
@@ -319,7 +327,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Equal(ProtectedId, Assert.Single(gateway.CreateCalls).SectionId);
         Assert.Equal(ProtectedId, root.GetProperty("meta").GetProperty("parentId").GetString());
         Assert.Empty(prompt.Order); // neither the read-grant nor the write-grant dialog
-        Assert.Single(gateway.UpdateCalls);
+        AssertSentAnIdlessTitle(Assert.Single(gateway.UpdateCalls).PageXml);
         AssertNamesNothing(result);
         await AssertLockFreeAsync();
     }
@@ -350,7 +358,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Equal(ProtectedId, Assert.Single(gateway.CreateCalls).SectionId);
         Assert.Equal(ProtectedId, ok.GetProperty("meta").GetProperty("parentId").GetString());
         Assert.Empty(prompt.Order);
-        Assert.Single(gateway.UpdateCalls);
+        AssertSentAnIdlessTitle(Assert.Single(gateway.UpdateCalls).PageXml);
         AssertNamesNothing(result);
         await AssertLockFreeAsync();
     }

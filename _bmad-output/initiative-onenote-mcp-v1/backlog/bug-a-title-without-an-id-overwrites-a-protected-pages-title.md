@@ -44,7 +44,7 @@ Verify: unit tests on the FakeGateway show an ID-less `one:Title` can't replace 
 ## Notes
 
 - Filed 2026-12-01 from backlog 28; Phill decided it is a bug (Inbox, 2026-12-01).
-- Open: the error code and its `userAction` (inferred: `ReadNotGranted`, like the other refusals there).
-- Open: whether titling a page the caller has just created there should still work. Recipe 7 of the skill says to leave such a title as it is.
-- Open: what to do with the other items, once measured. If OneNote honours `pageLevel`, it would get round story 3.14's read-grant rule (inferred).
+- Answered (2026-12-01): the error code is `ReadNotGranted`, with the page write's reworded `userAction`.
+- Answered (Phill, 2026-12-01): titling a page the caller has just created there is refused too; an optional `title` on `create_page` is backlog 43.
+- Answered (Phill, 2026-12-01): the other items are refused whatever the measurement shows, except `QuickStyleDef` and `TagDef`, which stay allowed. The live check's step 2 still records what each does.
 - Backlog 38 lists every page's ID, which would widen this to every page of the section (inferred), so Phill put 37 before 38 (2026-12-01).

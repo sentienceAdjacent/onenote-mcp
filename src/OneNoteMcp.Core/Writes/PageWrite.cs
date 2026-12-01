@@ -435,7 +435,9 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     public const string ReadFirstUserAction =
         "Read the page with get_page_content first: that asks the user for the section's read grant. Then write with its meta.basis. "
-        + "Without that grant, a write here may carry only basis.lastModifiedTime and new content: no hashes, no objectIDs and no removeObjectIds.";
+        + "Without that grant, a write here may carry only basis.lastModifiedTime and new content: no hashes, no objectIDs, no removeObjectIds, "
+        + "no attribute on one:Page but ID, and directly under it only Outline, Image, InkDrawing, InsertedFile and MediaFile, with the "
+        + "QuickStyleDefs and TagDefs they use (so no Title, not even on a page you just created: the user can type it in OneNote).";
 
     public const string PathUserAction =
         "Name a file by its full local path (such as C:\\folder\\file.png), never a network, device or relative path, and with no control, invisible or wildcard characters; if you have no such path, ask the user for a local copy at a plain local path.";
@@ -584,18 +586,19 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     /// <summary>
     /// AD-17 as amended by 5.2 (Phill, 2026-11-12, story 2.9 security review): without a read grant, a write may carry only
-    /// a basis date and new content. Any element hash (<c>pageHash</c> included), any <c>objectID</c> in the XML, or any
+    /// a basis date and new content (backlog 37: the root's <c>ID</c>, new content and style and tag definitions, nothing else
+    /// page-level: <see cref="PageWriteScan.SendsPageLevelItem"/>). Any element hash (<c>pageHash</c> included), any <c>objectID</c> in the XML, or any
     /// <c>removeObjectIds</c> entry is <see cref="ErrorCode.ReadNotGranted"/>, before the page is read: "existing" can't be
     /// tested then, and each would be an oracle. The message names the section's ID only (AD-21).
     /// </summary>
     protected override void CheckWithoutReadGrant(string sectionId)
     {
         var hashes = basis is { PageHash: not null } || basis?.ElementHashes is { Count: > 0 };
-        if (hashes || removeObjectIds.Count > 0 || PageWriteScan.SendsObjectId(xml))
+        if (hashes || removeObjectIds.Count > 0 || PageWriteScan.SendsObjectId(xml) || PageWriteScan.SendsPageLevelItem(xml))
         {
             throw new OneNoteException(
                 ErrorCode.ReadNotGranted,
-                $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, so a write to it may carry only a basis lastModifiedTime and new content: no hashes, no objectIDs and no removeObjectIds. Nothing was written.",
+                $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, so a write to it may carry only a basis lastModifiedTime and new content: no hashes, no objectIDs, no removeObjectIds, and no title or other page-level item. Nothing was written.",
                 userAction: ReadFirstUserAction);
         }
     }

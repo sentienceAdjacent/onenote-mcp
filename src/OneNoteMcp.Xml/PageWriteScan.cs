@@ -15,8 +15,8 @@ public sealed record SentFilePath(string Value, string? OwnerObjectId, string El
 
 /// <summary>
 /// The parts of a page write's step 1 that read its XML before the page is read (story 2.9 security review; AD-7, AD-16,
-/// AD-17): the DOCTYPE-safe parse, whether it sends any <c>objectID</c>, and which file paths it names and which of them
-/// are new. Every parse prohibits DTD processing and uses no resolver.
+/// AD-17): the DOCTYPE-safe parse, whether it sends any <c>objectID</c> or page-level item, and which file paths it names and
+/// which of them are new. Every parse prohibits DTD processing and uses no resolver.
 /// </summary>
 public static class PageWriteScan
 {
@@ -27,6 +27,15 @@ public static class PageWriteScan
 
     /// <summary>On these elements <c>pathCache</c> names a file too, so it is gated like <c>pathSource</c>.</summary>
     private static readonly HashSet<string> FileElements = new(StringComparer.Ordinal) { "InsertedFile", "MediaFile" };
+
+    /// <summary>
+    /// What a page write without a read grant may hold directly under the root (backlog 37): new content, and the style
+    /// and tag definitions new content uses (Phill, 2026-12-01, Q1).
+    /// </summary>
+    private static readonly HashSet<XName> NewContentElements =
+    [
+        .. new[] { "Outline", "Image", "InkDrawing", "InsertedFile", "MediaFile", "QuickStyleDef", "TagDef" }.Select(name => OneNoteXml.One + name),
+    ];
 
     private const string PathCache = "pathCache";
 
@@ -57,6 +66,21 @@ public static class PageWriteScan
     /// <summary>True when any element of <paramref name="xml"/> carries a non-empty <c>objectID</c>. Well-formed XML only.</summary>
     public static bool SendsObjectId(string xml) =>
         OneNoteXml.Parse(xml).Descendants().Any(e => !string.IsNullOrEmpty((string?)e.Attribute("objectID")));
+
+    /// <summary>
+    /// True when <paramref name="xml"/> sends a page-level item OneNote could match to what is already on the page without
+    /// an <c>objectID</c> (AD-17; backlog 37: an ID-less <c>one:Title</c> replaced the user's): any attribute of the root but
+    /// <c>ID</c>, or any element directly under it but <see cref="NewContentElements"/>. Looks only at what is sent, never at
+    /// the page. False for a root that isn't a 2013 <c>one:Page</c>, which <see cref="PageWriteCheck.Validate"/> refuses.
+    /// Well-formed XML only.
+    /// </summary>
+    public static bool SendsPageLevelItem(string xml)
+    {
+        var root = OneNoteXml.Parse(xml).Root!;
+        return root.Name == OneNoteXml.One + "Page"
+            && (root.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != "ID")
+                || root.Elements().Any(e => !NewContentElements.Contains(e.Name)));
+    }
 
     /// <summary>
     /// Every file path <paramref name="xml"/> names, in document order: each <c>path</c> or <c>pathSource</c> attribute
