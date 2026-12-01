@@ -52,6 +52,27 @@ A background image, or an Outline placed over another, can cover content but rep
 1. Protected, no read grant, page titled by Phill: L2's call is `ReadNotGranted` and the title stays; an added Outline works; a protected entry restores with its title.
 2. The items, on a **plain** page (the new build refuses them on a protected one; that both behave alike is inferred): one ID-less call each, read before and after. `pageLevel` on a second page; `Meta` with a new, then the same name; `QuickStyleDef` and `TagDef` at an index in use; `XPSFile` only with a printout at hand, and on that page an `Image` with `isPrintOut` and `xpsFileIndex="0"` and no `XPSFile` sent, which may refer to the page's existing printout by index (inferred, not measured). Answers go in this plan; they change no refusal. An answer that a definition changes what's there goes to Phill, since definitions are allowed.
 
+### Live check result
+
+2026-12-01, about 21:44 to 22:36 UTC, with Phill; combined build of 37, 41 and 42; local throwaway notebook; one run each.
+
+- **Protected, unlocked, no read grant,** a page from `create_page` titled by Phill: an ID-less `Title`, `PageSettings`, `Meta`, root `dateTime` and root `pageLevel` were each `ReadNotGranted`. An added Outline was ok (`noBasis`, `readBackWithheld`); a `QuickStyleDef` with a styled Outline was ok (also `readBackDiffers`). Phill saw the title unchanged, nothing of his changed, and the two added lines right. With a read grant given later by dialog, `restore_from_journal` of that page's newest entry made a page with its title.
+- **Plain page, ID-less, read before and after:**
+
+| Sent | Result |
+|---|---|
+| `QuickStyleDef` alone, index 2 in use (same name `h1`; another name) | ok, nothing changed |
+| `TagDef` alone, index 0 in use | ok, nothing changed |
+| `QuickStyleDef` index 2 with a new Outline using it | existing `h1` unchanged; new definition at index 3 |
+| `TagDef` index 0 with a new tagged OE | existing To Do unchanged; new definition at index 1 |
+| `Meta`: new name; same name | added; content replaced |
+| `PageSettings` | page colour replaced |
+| root `dateTime` | creation date replaced |
+| root `name`, `lang` | no effect seen |
+| root `pageLevel` 2 (second page) | level changed |
+
+Definitions at a used index changed nothing existing; that a protected page behaves alike is inferred. Not tried: `XPSFile`, a printout `Image`, `MediaPlaylist`, `MeetingInfo`, `isCollapsed`, `isUnread`.
+
 ## Spine
 
 AD-17 (the list replaces "only new content" and the bug note, l.784), AD-6 (l.171), AD-7 (l.235), AD-21 Writes (l.928), memlog; recipes 5 and 7, `SKILL.md`, README, tool description. Fable review before the text is final.
