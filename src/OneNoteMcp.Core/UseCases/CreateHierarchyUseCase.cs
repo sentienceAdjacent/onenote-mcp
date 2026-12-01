@@ -23,15 +23,19 @@ namespace OneNoteMcp.Core.UseCases;
 /// absent or empty (<see cref="ErrorCode.FileExists"/> otherwise), and not inside or around an open notebook or inside
 /// OneNoteMcp's own folders (<see cref="ErrorCode.InvalidArgument"/>). The proposed folder, before the dialog, and the
 /// folder the user accepted are also refused (<see cref="ErrorCode.InvalidArgument"/>) when they or a folder above them hold
-/// a <c>*.onetoc2</c> file, which marks a closed notebook too. After the call, still under the lock, it reads the
+/// a <c>*.onetoc2</c> file, which marks a closed notebook too, or are inside a OneDrive-synced folder, which is checked again
+/// under the lock (OneDrive would put the notebook online past the checks below). After the call, still under the lock, it reads the
 /// notebook back at <c>Children</c> scope and writes its write grant (<c>grantedVia: created</c>) under
 /// <c>Local\OneNoteMcp.Settings</c>, inside the write lock (AD-7), only when the read-back path's key equals the checked
 /// folder's, the ID wasn't open before and the notebook holds no section or section group outside its recycle bin;
 /// otherwise the create stands with the warning <c>createdNotGranted</c>. The result is <c>meta.objectId</c> and
-/// <c>meta.path</c>. A OneDrive (URL) notebook is <see cref="ErrorCode.NotSupported"/> while
-/// <see cref="CloudNotebookCreate"/> is closed.</item>
+/// <c>meta.path</c>. A URL in <c>folder</c> is <see cref="ErrorCode.NotSupported"/>.</item>
+/// <item><b>Notebook in OneDrive</b> (backlog 26), when the user picks one of the OneDrive folders the dialog offers: those
+/// holding an open notebook of their personal account (<see cref="OneDriveNotebookFolders"/>). The server builds the URL and
+/// runs <see cref="CreateCloudNotebookWrite"/>, which checks first that nothing is there and never saves a write grant, so
+/// the create always carries the warning <c>createdNotGranted</c>.</item>
 /// </list>
-/// Messages and warnings carry IDs only, never a name or a path (AD-9, AD-13).
+/// Messages and warnings carry IDs only, never a name, a path, a URL or a OneDrive account ID (AD-9, AD-13).
 /// </summary>
 public sealed class CreateHierarchyUseCase : IUseCase
 {
@@ -54,10 +58,21 @@ public sealed class CreateHierarchyUseCase : IUseCase
     public const string DeclinedUserAction =
         "The user didn't choose a location, so no notebook was created. Ask the user whether, and where, they want it before trying again.";
 
+    /// <summary>What to do about a folder on this PC that is inside a OneDrive-synced folder (Phill, 2026-12-01, backlog 26).</summary>
+    public const string InOneDriveUserAction =
+        "Call create_notebook again without folder. In the dialog the user can pick one of the OneDrive folders it lists (those holding an open notebook of their personal OneDrive), or enter a folder on this PC that is outside OneDrive (their Documents folder may be inside it). Otherwise ask the user to create the notebook in OneNote (File > New).";
+
+    private static readonly string GrantAdvice =
+        "writing to it needs the user's permission, which you can't give. Ask the user whether to grant it: they can run "
+        + GrantCli.Run("--write \"<notebook name>\"") + ", or accept the dialog the next write to it shows. Never run the grant command yourself.";
+
     /// <summary>How the user grants writes to a notebook that was created without its automatic grant (AD-6).</summary>
     public static string NotGrantedUserAction { get; } =
-        "The notebook was created, but writing to it needs the user's permission, which you can't give. Ask the user whether to grant it: they can run "
-        + GrantCli.Run("--write \"<notebook name>\"") + ", or accept the dialog the next write to it shows. Never run the grant command yourself.";
+        "The notebook was created, but " + GrantAdvice;
+
+    /// <summary>The same for a OneDrive create that may have opened a notebook the user already had (backlog 26).</summary>
+    public static string MayExistUserAction { get; } =
+        "Ask the user to check in OneNote whether this is a new notebook or one they already had, before anything else is done with it. Also, " + GrantAdvice;
 
     private readonly IOneNoteGateway gateway;
     private readonly WriteAccess access;
@@ -65,6 +80,9 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private readonly Func<SettingsSnapshot> settings;
     private readonly SettingsWriter writer;
     private readonly TimeProvider clock;
+    private readonly Func<string?> personalOneDrive;
+    private readonly Func<TimeSpan, CancellationToken, Task> settle;
+    private readonly Func<OneDriveFolders> oneDriveFolders;
 
     /// <param name="gateway">The gateway the creates and their reads go through.</param>
     /// <param name="access">Step 1's write-grant check for a section or group's parent.</param>
@@ -72,7 +90,19 @@ public sealed class CreateHierarchyUseCase : IUseCase
     /// <param name="settings">Reads <c>settings.json</c>: a notebook create needs it writable, and its folders are OneNoteMcp's own.</param>
     /// <param name="writer">Writes a new notebook's automatic grant.</param>
     /// <param name="clock">Dates the automatic grant.</param>
-    public CreateHierarchyUseCase(IOneNoteGateway gateway, WriteAccess access, WritePipeline pipeline, Func<SettingsSnapshot> settings, SettingsWriter writer, TimeProvider clock)
+    /// <param name="personalOneDrive">The signed-in personal OneDrive account's ID (<c>cid</c>), or null for none; when null, no OneDrive folder is ever offered.</param>
+    /// <param name="settle">Waits a OneDrive create's settle out (<see cref="CloudSettle.Time"/>); a test passes its own.</param>
+    /// <param name="oneDriveFolders">The OneDrive folders on this machine (backlog 13's seam): a local notebook isn't created in one; none known when null.</param>
+    public CreateHierarchyUseCase(
+        IOneNoteGateway gateway,
+        WriteAccess access,
+        WritePipeline pipeline,
+        Func<SettingsSnapshot> settings,
+        SettingsWriter writer,
+        TimeProvider clock,
+        Func<string?>? personalOneDrive = null,
+        Func<TimeSpan, CancellationToken, Task>? settle = null,
+        Func<OneDriveFolders>? oneDriveFolders = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(access);
@@ -86,6 +116,9 @@ public sealed class CreateHierarchyUseCase : IUseCase
         this.settings = settings;
         this.writer = writer;
         this.clock = clock;
+        this.personalOneDrive = personalOneDrive ?? (static () => null);
+        this.settle = settle ?? Task.Delay;
+        this.oneDriveFolders = oneDriveFolders ?? (static () => OneDriveFolders.None);
     }
 
     public OperationClass Class => OperationClass.Create;
@@ -110,7 +143,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
     }
 
     /// <summary>
-    /// <c>create_notebook</c>: a notebook named <paramref name="name"/>, in the folder the user chooses in
+    /// <c>create_notebook</c>: a notebook named <paramref name="name"/>, in the folder, or OneDrive folder, the user chooses in
     /// <paramref name="prompt"/>'s dialog, prefilled with <paramref name="folder"/> or OneNote's default notebook folder.
     /// </summary>
     public async Task<ToolSuccess> CreateNotebookAsync(ToolCallContext context, string name, string? folder, INotebookLocationPrompt? prompt, CancellationToken ct)
@@ -129,7 +162,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
         if (folder is not null)
         {
             // Refused before the dialog only when it could never be accepted; one that doesn't exist yet the user may change.
-            CheckNotInANotebook(CheckFolderArgument(folder, "The proposed folder", mustExist: false), "The proposed folder");
+            CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(folder, "The proposed folder", mustExist: false), "The proposed folder"), "The proposed folder");
         }
 
         if (prompt is null)
@@ -138,8 +171,15 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
 
         var prefill = folder ?? await DefaultFolderAsync(ct).ConfigureAwait(false);
-        var answer = await prompt.AskAsync(new NotebookLocationQuestion(name, prefill, CloudNotebookCreate.Enabled), ct).ConfigureAwait(false);
-        var parent = Chosen(answer);
+        var oneDrive = await OneDriveFoldersAsync(ct).ConfigureAwait(false);
+        var answer = await prompt.AskAsync(new NotebookLocationQuestion(name, prefill, [.. oneDrive.Select(f => f.Label)]), ct).ConfigureAwait(false);
+        EnsureAccepted(answer);
+        if (answer.Location == NotebookLocation.OneDrive)
+        {
+            return await CreateInOneDriveAsync(context, name, answer.OneDriveFolder, oneDrive, ct).ConfigureAwait(false);
+        }
+
+        var parent = ChosenFolder(answer);
         var target = TargetFolder(parent, name);
 
         var created = await pipeline.RunAsync(context, new CreateNotebook(this, target), ct).ConfigureAwait(false);
@@ -149,15 +189,61 @@ public sealed class CreateHierarchyUseCase : IUseCase
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Path: created.Path, ObjectId: created.Id), warnings);
     }
 
-    /// <summary>OneNote's default notebook folder when it is a local path, for the dialog's prefill; null (a blank field) otherwise.</summary>
+    /// <summary>
+    /// A OneDrive create (backlog 26): <paramref name="choice"/> is an index into <paramref name="offered"/>, the list this
+    /// dialog showed; anything else is <see cref="ErrorCode.InvalidArgument"/>.
+    /// </summary>
+    private async Task<ToolSuccess> CreateInOneDriveAsync(ToolCallContext context, string name, int? choice, IReadOnlyList<OneDriveNotebookFolder> offered, CancellationToken ct)
+    {
+        if (choice is not { } index || index < 0 || index >= offered.Count)
+        {
+            throw new OneNoteException(ErrorCode.InvalidArgument, "The location chosen isn't one the dialog offered, so nothing was created.", userAction: "Retry, and have the user choose one of the locations the dialog lists.", retryable: false);
+        }
+
+        if (CloudNotebookCreate.NameProblem(name) is { } problem)
+        {
+            throw new OneNoteException(ErrorCode.InvalidArgument, $"The new notebook's name {problem}, so nothing was created.", userAction: CloudNotebookCreate.NameUserAction, retryable: false);
+        }
+
+        var write = new CreateCloudNotebookWrite(gateway, settings, offered[index].Url + name + "/", settle, ct);
+        var created = await pipeline.RunAsync(context, write, ct).ConfigureAwait(false);
+        var warning = created.MayExist is { } why
+            ? new ToolWarning(ToolWarnings.CreatedNotGranted, $"OneNote returned notebook {created.Id} for the create in OneDrive, but it may be an existing notebook rather than a new one, and no write grant was saved for it: {why}", MayExistUserAction)
+            : new ToolWarning(ToolWarnings.CreatedNotGranted, $"Notebook {created.Id} was created in OneDrive, where a new notebook never gets write access automatically, so no write grant was saved for it.", NotGrantedUserAction);
+        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Path: created.Path, ObjectId: created.Id), [warning]);
+    }
+
+    /// <summary>
+    /// The OneDrive folders the dialog offers; none without a personal account, or when the open notebooks can't be read (the
+    /// dialog is then as it is without OneDrive).
+    /// </summary>
+    private async Task<IReadOnlyList<OneDriveNotebookFolder>> OneDriveFoldersAsync(CancellationToken ct)
+    {
+        if (personalOneDrive() is not { Length: > 0 } account)
+        {
+            return [];
+        }
+
+        try
+        {
+            var xml = await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, ct).ConfigureAwait(false);
+            return OneDriveNotebookFolders.Find(OpenNotebooks.Find(xml), account);
+        }
+        catch (OneNoteException) when (!ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>OneNote's default notebook folder when it is a local path outside OneDrive, for the dialog's prefill; null (a blank field) otherwise.</summary>
     private async Task<string?> DefaultFolderAsync(CancellationToken ct)
     {
         var path = await gateway.GetSpecialLocationAsync(SpecialLocation.DefaultNotebookFolder, ct).ConfigureAwait(false);
-        return NotebookFolders.Normal(path) is not null && FilePathGate.Canonical(path, out _) is not null ? path : null;
+        return NotebookFolders.Normal(path) is not null && FilePathGate.Canonical(path, out _) is { } canonical && !NotebookFolderPath.InOneDrive(canonical, oneDriveFolders()) ? path : null;
     }
 
-    /// <summary>The folder the user chose, checked; it throws for a declined dialog, OneDrive while the seam is closed, or a bad folder.</summary>
-    private static string Chosen(NotebookLocationResult answer)
+    /// <summary>Throws for a declined or dismissed dialog, or a client that can't show it.</summary>
+    private static void EnsureAccepted(NotebookLocationResult answer)
     {
         switch (answer.Status)
         {
@@ -172,20 +258,29 @@ public sealed class CreateHierarchyUseCase : IUseCase
                     userAction: DeclinedUserAction,
                     retryable: false);
         }
+    }
 
-        if (answer.Location == NotebookLocation.OneDrive && !CloudNotebookCreate.Enabled)
-        {
-            throw CloudClosed();
-        }
-
+    /// <summary>The local folder the user chose, checked; it throws for none or a bad one.</summary>
+    private string ChosenFolder(NotebookLocationResult answer)
+    {
         if (string.IsNullOrWhiteSpace(answer.Folder))
         {
             throw new OneNoteException(ErrorCode.InvalidArgument, "No folder was chosen for the new notebook, so nothing was created.", userAction: "Retry, and have the user enter a folder on this PC.", retryable: false);
         }
 
         // The dialog's folder field is editable, so the folder the user accepted is checked again.
-        return CheckNotInANotebook(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: true), "The chosen folder");
+        return CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: true), "The chosen folder"), "The chosen folder");
     }
+
+    /// <summary>
+    /// <paramref name="folder"/> (canonical) when it isn't inside a OneDrive-synced folder; otherwise
+    /// <see cref="ErrorCode.InvalidArgument"/> (Phill, 2026-12-01, backlog 26; the live check made a notebook in a synced
+    /// Documents folder, and OneNote reported it online, past the OneDrive create's checks). The message never names the path.
+    /// </summary>
+    private string CheckNotInOneDrive(string folder, string what) =>
+        NotebookFolderPath.InOneDrive(folder, oneDriveFolders())
+            ? throw new OneNoteException(ErrorCode.InvalidArgument, $"{what} is inside a OneDrive-synced folder, so no notebook was created.", userAction: InOneDriveUserAction, retryable: false)
+            : folder;
 
     /// <summary>
     /// <paramref name="folder"/> (canonical) when neither it nor any folder above it holds a <c>*.onetoc2</c> file, so it
@@ -206,15 +301,14 @@ public sealed class CreateHierarchyUseCase : IUseCase
         "Choose a folder outside every notebook, open or closed (no folder on the way to it may hold a .onetoc2 file), and outside OneNoteMcp's own folders.";
 
     /// <summary>
-    /// <paramref name="folder"/> (a parent folder) made canonical; a URL is <see cref="ErrorCode.NotSupported"/> while
-    /// the cloud seam is closed, and a UNC, device or relative path, or (with <paramref name="mustExist"/>) a folder that
-    /// doesn't exist, is <see cref="ErrorCode.InvalidArgument"/>. The message names what was checked, never the path.
+    /// <paramref name="folder"/> (a parent folder) made canonical; a URL is <see cref="ErrorCode.NotSupported"/>,
+    /// and a UNC, device or relative path, or (with <paramref name="mustExist"/>) a folder that doesn't exist, is <see cref="ErrorCode.InvalidArgument"/>. The message names what was checked, never the path.
     /// </summary>
     private static string CheckFolderArgument(string folder, string what, bool mustExist)
     {
         if (CloudNotebookCreate.IsUrl(folder))
         {
-            throw CloudClosed();
+            throw UrlFolder();
         }
 
         var canonical = FilePathGate.Canonical(folder, out var refusal)
@@ -256,8 +350,8 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private static OneNoteException NoDialog() =>
         new(ErrorCode.NotSupported, "create_notebook needs the user to choose the notebook's location in a dialog, and this client can't show one, so nothing was created.", userAction: NoDialogUserAction, retryable: false);
 
-    private static OneNoteException CloudClosed() =>
-        new(ErrorCode.NotSupported, "Creating a notebook in OneDrive (by URL) isn't supported yet, so nothing was created.", userAction: CloudNotebookCreate.ClosedUserAction, retryable: false);
+    private static OneNoteException UrlFolder() =>
+        new(ErrorCode.NotSupported, "A web address can't be given as the new notebook's folder, so nothing was created.", userAction: CloudNotebookCreate.UrlFolderUserAction, retryable: false);
 
     private static OneNoteException BadName(string noun, string problem) =>
         new(ErrorCode.InvalidArgument, $"The new {noun}'s name {problem}, so nothing was created.", userAction: NameUserAction, retryable: false);
@@ -390,6 +484,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
 
         public override void Validate()
         {
+            owner.CheckNotInOneDrive(target, "The new notebook's folder");
             if (openPaths.Any(p => NotebookFolders.Same(target, p)))
             {
                 throw new OneNoteException(ErrorCode.FileExists, "The new notebook's folder is an open notebook's folder, so nothing was created.", userAction: FolderTakenUserAction, retryable: false);

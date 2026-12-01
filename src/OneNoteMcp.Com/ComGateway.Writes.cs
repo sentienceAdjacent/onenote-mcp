@@ -182,6 +182,40 @@ public sealed partial class ComGateway
             ct);
     }
 
+    public Task<string> CheckCloudNotebookAsync(string url, CancellationToken ct) =>
+        OpenCloudNotebookAsync(url, CreateFileType.cftNone, ct);
+
+    public Task<string> CreateCloudNotebookAsync(string url, CancellationToken ct) =>
+        OpenCloudNotebookAsync(url, CreateFileType.cftNotebook, ct);
+
+    /// <summary>
+    /// <c>OpenHierarchy</c> at a personal OneDrive address, for the check or the create (backlog 26). Apart from the local
+    /// calls, which keep refusing every URL. A write either way: the check opens what it finds.
+    /// </summary>
+    private Task<string> OpenCloudNotebookAsync(string url, CreateFileType fileType, CancellationToken ct)
+    {
+        const string method = nameof(IApplication.OpenHierarchy);
+        if (CloudNotebookCreate.UrlProblem(url) is { } problem)
+        {
+            return Task.FromException<string>(new OneNoteException(
+                ErrorCode.InvalidArgument,
+                $"{method} wasn't sent: the new notebook's address {problem}.",
+                userAction: "Create a notebook in OneDrive only in a folder the dialog offers, with a valid name.",
+                retryable: false));
+        }
+
+        return RunAsync(
+            method,
+            app =>
+            {
+                app.OpenHierarchy(url, string.Empty, out var notebookId, fileType);
+                return notebookId;
+            },
+            // A write is never retried after a disconnect (AD-3): the pipeline reports outcomeUnknown instead.
+            CallKind.Write,
+            ct);
+    }
+
     public Task<string> OpenPackageAsync(string packagePath, string destinationFolder, CancellationToken ct)
     {
         const string method = nameof(IApplication.OpenPackage);

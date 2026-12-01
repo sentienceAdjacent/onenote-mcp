@@ -6,6 +6,9 @@ namespace OneNoteMcp.Core;
 /// </summary>
 public static class OneNoteHResults
 {
+    /// <summary>hrFileDoesNotExist: from <c>OpenHierarchy</c> with <c>cftNone</c>, nothing was found at the path (backlog 26; offline it also comes for a notebook that exists).</summary>
+    public const int FileDoesNotExist = unchecked((int)0x80042006);
+
     /// <summary>hrBinaryObjectDoesNotExist.</summary>
     public const int BinaryObjectDoesNotExist = unchecked((int)0x8004200F);
 

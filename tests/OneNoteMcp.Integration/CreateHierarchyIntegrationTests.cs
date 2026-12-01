@@ -27,7 +27,7 @@ namespace OneNoteMcp.Integration;
 /// after a fresh read shows it is one this run made inside MCP Test. A failed clean-up is logged and never fails the test.</item>
 /// <item>The notebook is a throwaway, <c>MCP Test Throwaway …</c>, in <see cref="TestNotebook.ThrowawayRoot"/> (Phill,
 /// 2026-11-13, 5.3 Q6). COM can't delete a notebook, so it stays open: the output names it for Phill to close and delete.</item>
-/// <item>The cloud probe (SEAM(5.3 cloud probe), <see cref="CloudNotebookCreate"/>) tries <c>OpenHierarchy</c>
+/// <item>The cloud probe (5.3; backlog 26's <c>CloudNotebookCreateProbes</c> measured the rest) tries <c>OpenHierarchy</c>
 /// <c>cftNotebook</c> at a new URL beside MCP Test Cloud and records what came back. It never runs in a build.</item>
 /// </list>
 /// The output carries IDs, codes and the throwaway names only.
@@ -132,10 +132,10 @@ public sealed class CreateHierarchyIntegrationTests(ITestOutputHelper output) : 
     }
 
     /// <summary>
-    /// SEAM(5.3 cloud probe): what <c>OpenHierarchy(url, "", cftNotebook)</c> does at a new OneDrive URL beside MCP Test
+    /// The 5.3 cloud probe: what <c>OpenHierarchy(url, "", cftNotebook)</c> does at a new OneDrive URL beside MCP Test
     /// Cloud. It records the ID or HRESULT, the read-back <c>path</c> and whether its key matches the URL sent, and what
     /// <c>SyncHierarchy</c> answers; whether it really syncs, Phill checks in OneNote and OneDrive. It asserts nothing about
-    /// the outcome: it is evidence for opening the seam. Skipped when MCP Test Cloud isn't open.
+    /// the outcome: it was the first evidence for backlog 26. Skipped when MCP Test Cloud isn't open.
     /// </summary>
     [Fact]
     public async Task CloudNotebookProbe_RecordsWhatOpenHierarchyDoesAtAOneDriveUrl()

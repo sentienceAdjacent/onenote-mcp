@@ -110,7 +110,8 @@ public static class ToolWarnings
     /// <summary>
     /// <c>create_notebook</c> made the notebook, but couldn't give it its automatic write grant (AD-6 <c>grantedVia:
     /// created</c>): the notebook couldn't be read back, OneNote put it somewhere other than the folder the server checked,
-    /// or <c>settings.json</c> couldn't be written. The create stands. Its userAction says how the user grants writes.
+    /// or <c>settings.json</c> couldn't be written; or it is in OneDrive, where a create never gets one (backlog 26) and the
+    /// message also says when it may be an existing notebook. The create stands. Its userAction says how the user grants writes.
     /// </summary>
     public const string CreatedNotGranted = "createdNotGranted";
 

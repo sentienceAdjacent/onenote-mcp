@@ -31,7 +31,7 @@ public sealed class ThrowawayOpenStateGuardTests
     private static readonly HashSet<string> OpensOrCloses =
     [
         "CloseNotebookAsync", "OpenHierarchyAsync", "CreateNotebookAsync", "OpenPackageAsync", // gateways, TestNotebook
-        "OpenExistingAsync", "CreateThrowawayNotebookAsync", "CloseOpenedCopyAsync", "OpenBackupAsync", // TestNotebook
+        "OpenExistingAsync", "CreateThrowawayNotebookAsync", "CloseOpenedCopyAsync", "OpenBackupAsync", "OpenCloudProbeAsync", // TestNotebook
         "CloseNotebook", "OpenPackage", // IApplication, called directly
     ];
 

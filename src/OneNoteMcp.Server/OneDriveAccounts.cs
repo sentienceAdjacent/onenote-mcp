@@ -34,7 +34,7 @@ public sealed class OneDriveAccounts
     private readonly IOneDriveSource source;
     private readonly TimeProvider clock;
     private readonly Lock gate = new();
-    private (DateTimeOffset At, OneDriveFolders Folders)? last;
+    private (DateTimeOffset At, OneDriveFolders Folders, string? PersonalCid)? last;
 
     public OneDriveAccounts(IOneDriveSource source, TimeProvider clock)
     {
@@ -48,19 +48,27 @@ public sealed class OneDriveAccounts
     public static OneDriveAccounts ForThisUser() => new(new UserSource(), TimeProvider.System);
 
     /// <summary>The folders now, read at most once per <see cref="CacheFor"/>.</summary>
-    public OneDriveFolders Current()
+    public OneDriveFolders Current() => Latest().Folders;
+
+    /// <summary>
+    /// The <c>Personal</c> account's <c>cid</c>, from the same read, or null when the registry has none that is hex (backlog
+    /// 26). Never shown or logged.
+    /// </summary>
+    public string? PersonalCid() => Latest().PersonalCid;
+
+    private (OneDriveFolders Folders, string? PersonalCid) Latest()
     {
         var now = clock.GetUtcNow();
         lock (gate)
         {
-            if (last is { } cached && now - cached.At < CacheFor)
+            if (last is not { } cached || now - cached.At >= CacheFor)
             {
-                return cached.Folders;
+                var registry = RegistryOf(source);
+                cached = (now, Read(source, registry), registry.FirstOrDefault(IsPersonal)?.Cid);
+                last = cached;
             }
 
-            var folders = Read(source);
-            last = (now, folders);
-            return folders;
+            return (cached.Folders, cached.PersonalCid);
         }
     }
 
@@ -68,25 +76,31 @@ public sealed class OneDriveAccounts
     public static OneDriveFolders Read(IOneDriveSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var accounts = new List<OneDriveAccount>();
-        IReadOnlyList<OneDriveRegistryAccount> registry;
+        return Read(source, RegistryOf(source));
+    }
+
+    private static IReadOnlyList<OneDriveRegistryAccount> RegistryOf(IOneDriveSource source)
+    {
         try
         {
-            registry = source.RegistryAccounts();
+            return source.RegistryAccounts();
         }
 #pragma warning disable CA1031 // Any registry failure leaves the environment as the only source; the rule still fails closed.
         catch (Exception)
 #pragma warning restore CA1031
         {
-            registry = [];
+            return [];
         }
+    }
 
+    private static OneDriveFolders Read(IOneDriveSource source, IReadOnlyList<OneDriveRegistryAccount> registry)
+    {
+        var accounts = new List<OneDriveAccount>();
         foreach (var key in registry)
         {
             if (Usable(key.UserFolder) is { } folder)
             {
-                var personal = string.Equals(key.KeyName, "Personal", StringComparison.OrdinalIgnoreCase);
-                accounts.Add(new OneDriveAccount(folder, personal && IsHex(key.Cid) ? $"https://d.docs.live.net/{key.Cid!.ToLowerInvariant()}/" : null));
+                accounts.Add(new OneDriveAccount(folder, IsPersonal(key) ? $"https://d.docs.live.net/{key.Cid!.ToLowerInvariant()}/" : null));
             }
         }
 
@@ -102,6 +116,10 @@ public sealed class OneDriveAccounts
     }
 
     private static string? Usable(string? folder) => PathUnder.Full(folder?.Trim()) is not null ? folder!.Trim() : null;
+
+    /// <summary>True for the <c>Personal</c> account with a usable <c>cid</c>.</summary>
+    private static bool IsPersonal(OneDriveRegistryAccount account) =>
+        string.Equals(account.KeyName, "Personal", StringComparison.OrdinalIgnoreCase) && IsHex(account.Cid);
 
     private static bool IsHex(string? value) =>
         !string.IsNullOrEmpty(value) && value.All(c => char.IsAsciiHexDigit(c));
