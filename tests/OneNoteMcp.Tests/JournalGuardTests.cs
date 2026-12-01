@@ -221,6 +221,32 @@ public sealed class JournalGuardTests : IDisposable
     public void ANamedJournal_BeforeAParentArgument_IsDenied(string tool, string command) =>
         Assert.Equal(JournalGuard.Reason, Shell(tool, command, Profile + @"\Notes\journal"));
 
+    // Last review round: lists, quoted separators, and both readings of a quoted "x ..".
+    [Theory]
+    [InlineData("PowerShell", "rm ~/Notes/x/../journal,../../x")]
+    [InlineData("Bash", "ls ~/Notes/\"a;b\"/../journal")]
+    [InlineData("Bash", "ls ~/Notes/'a & b'/../journal")]
+    [InlineData("Bash", "ls \"$HOME/Notes/a|b/../journal\"")]
+    [InlineData("Bash", "ls ~/Notes/'a<b>c'/../journal")]
+    [InlineData("PowerShell", "ls \"$HOME\\Notes\\a, b\\..\\journal\"")]
+    [InlineData("Bash", "ls ~/Notes/'a\tb'/../journal")]
+    [InlineData("Bash", "ls ~/Notes/'a\nb'/../journal")]
+    [InlineData("Bash", "ls \"$HOME/Notes/a ../../journal\"")]
+    [InlineData("Bash", "bash -c \"cp -r $LOCALAPPDATA/OneNoteMcp/logs/../journal ../../x\"")]
+    [InlineData("Bash", "bash -c \"cd /x;ls ~/Notes/journal\"")]
+    [InlineData("Bash", "bash -c \"ls ~/Notes/x/../journal;ls ../../y\"")]
+    public void ANamedJournal_WithListsOrQuotedSeparators_IsDenied(string tool, string command) =>
+        Assert.Equal(JournalGuard.Reason, Shell(tool, command, Profile + @"\Notes\journal"));
+
+    [Theory]
+    [InlineData("bash -c \"cp -r src/a ../../x && ls ../..\"")]
+    [InlineData("git commit -m \"move a, b; c ../../d\"")]
+    [InlineData("cp ~/Notes/a,../../x .")]
+    [InlineData("ls \"a;b\"/../c")]
+    [InlineData("cp 'C:/My Data/../x' \"../../y\"")]
+    public void OrdinaryCommandsWithParents_AreAllowed(string command) =>
+        Assert.Null(Shell("Bash", command, Profile + @"\Notes\journal"));
+
     [Theory]
     [InlineData("cp -r /d/My\\ Journal ../../x")]
     [InlineData("cp -r '/d/Some Folder/../My Journal' x")]
@@ -256,6 +282,9 @@ public sealed class JournalGuardTests : IDisposable
     [InlineData("/.")]
     [InlineData("\"")]
     [InlineData("' \"")]
+    [InlineData("';'")]
+    [InlineData("'a ../../'")]
+    [InlineData("a,../")]
     [InlineData("Join-Path a ")]
     [InlineData("Join-Path \"")]
     [InlineData("(Join-Path ")]

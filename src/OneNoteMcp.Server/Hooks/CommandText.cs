@@ -10,26 +10,57 @@ namespace OneNoteMcp.Server.Hooks;
 /// </summary>
 internal static partial class CommandText
 {
-    // Stands for a space inside a name, so that a space between two arguments still separates them.
-    private const char NameSpace = '\x01';
+    // What ends one path in a command. Inside quotes, or escaped, each is part of a name, and a private character stands
+    // for it until the parents are resolved, so it doesn't end the path there.
+    private const string Separators = " ;&|<>,\t\r\n";
+    private const char FirstHidden = '\xE000';
+    private const string Hidden = "\xE000-\xE009";
 
     /// <summary>The plain text before and after <c>..</c> is resolved: after, a name that a later argument's <c>..</c> follows may be gone.</summary>
     internal static string[] Plain(string command, GuardFolders folders)
     {
         var text = SubexpressionVariable().Replace(command, "$1");
         text = Repeat(text, 5, t => JoinCall().Replace(t, m => Joined(m.Groups["args"].Value)));
-        text = Quoted().Replace(text, m => m.Value.Replace(' ', NameSpace));
-        text = text.Replace("\\ ", NameSpace.ToString(), StringComparison.Ordinal)
-            .Replace("` ", NameSpace.ToString(), StringComparison.Ordinal)
+        text = Quoted().Replace(text, m => Hide(m.Value));
+        text = text.Replace("\\ ", Hide(" "), StringComparison.Ordinal)
+            .Replace("` ", Hide(" "), StringComparison.Ordinal)
             .Replace("`", string.Empty, StringComparison.Ordinal)
             .Replace("\"", string.Empty, StringComparison.Ordinal)
             .Replace("'", string.Empty, StringComparison.Ordinal);
         text = Variable().Replace(text, m => Value(m, folders));
         text = Slashes().Replace(text, "/");
         text = DotSegment().Replace(text, string.Empty);
-        var resolved = PathRun().Replace(text, m => WithoutParents(m.Value));
-        return [text.Replace(NameSpace, ' '), resolved.Replace(NameSpace, ' ')];
+
+        // A quoted "x .." may be one name, or the end of one argument and the start of the next: both readings are matched.
+        string[] readings =
+        [
+            text,
+            PathRun().Replace(text, m => WithoutParents(m.Value, oneName: true)),
+            PathRun().Replace(text, m => WithoutParents(m.Value, oneName: false)),
+        ];
+        return [.. readings.Distinct(StringComparer.Ordinal).Select(Show)];
     }
+
+    private static string Hide(string text) => string.Create(text.Length, text, static (span, source) =>
+    {
+        for (var i = 0; i < span.Length; i++)
+        {
+            var index = Separators.IndexOf(source[i], StringComparison.Ordinal);
+            span[i] = index >= 0 ? (char)(FirstHidden + index)
+                : char.IsWhiteSpace(source[i]) ? FirstHidden
+                : source[i];
+        }
+    });
+
+    private static string Show(string text) => string.Create(text.Length, text, static (span, source) =>
+    {
+        for (var i = 0; i < span.Length; i++)
+        {
+            span[i] = IsHidden(source[i]) ? Separators[source[i] - FirstHidden] : source[i];
+        }
+    });
+
+    private static bool IsHidden(char c) => c >= FirstHidden && c < FirstHidden + Separators.Length;
 
     private static string Repeat(string text, int passes, Func<string, string> step)
     {
@@ -48,7 +79,7 @@ internal static partial class CommandText
     }
 
     /// <summary>Drops each name in one path that a <c>..</c> follows, in one pass; never what stands before the first slash.</summary>
-    private static string WithoutParents(string path)
+    private static string WithoutParents(string path, bool oneName)
     {
         if (!path.Contains("/..", StringComparison.Ordinal))
         {
@@ -58,8 +89,8 @@ internal static partial class CommandText
         var names = new List<string>();
         foreach (var part in path.Split('/'))
         {
-            var isParent = part.StartsWith("..", StringComparison.Ordinal) && (part.Length == 2 || part[2] is NameSpace or '(' or ')' or ',');
-            if (isParent && names.Count > 1 && names[^1] is not ".." && !names[^1].EndsWith(NameSpace + "..", StringComparison.Ordinal))
+            var isParent = part.StartsWith("..", StringComparison.Ordinal) && (part.Length == 2 || IsHidden(part[2]) || part[2] is '(' or ')');
+            if (isParent && names.Count > 1 && names[^1] is not ".." && (oneName || !EndsWithHiddenParent(names[^1])))
             {
                 names.RemoveAt(names.Count - 1);
                 names[^1] += part[2..];
@@ -72,6 +103,8 @@ internal static partial class CommandText
 
         return string.Join('/', names);
     }
+
+    private static bool EndsWithHiddenParent(string name) => name is [.., var before, '.', '.'] && IsHidden(before);
 
     private static string Joined(string arguments)
     {
@@ -88,7 +121,7 @@ internal static partial class CommandText
             "APPDATA" => folders.AppData,
             _ => folders.UserProfile,
         };
-        return string.IsNullOrEmpty(value) ? match.Value : value.Replace(' ', NameSpace);
+        return string.IsNullOrEmpty(value) ? match.Value : Hide(value);
     }
 
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
@@ -110,15 +143,15 @@ internal static partial class CommandText
     [GeneratedRegex(@"\A-[a-z]+\z", Options)]
     private static partial Regex OptionName();
 
-    [GeneratedRegex(@"\$\{?(?:env:)?(?<name>LOCALAPPDATA|APPDATA|USERPROFILE|HOME)\b\}?|%(?<name>LOCALAPPDATA|APPDATA|USERPROFILE)%|%HOMEDRIVE%%HOMEPATH%|(?<![^\s\x01=:;|&(>])~(?=[\\/])", Options, 1000)]
+    [GeneratedRegex(@"\$\{?(?:env:)?(?<name>LOCALAPPDATA|APPDATA|USERPROFILE|HOME)\b\}?|%(?<name>LOCALAPPDATA|APPDATA|USERPROFILE)%|%HOMEDRIVE%%HOMEPATH%|(?<![^\s" + Hidden + @"=:;|&(>])~(?=[\\/])", Options, 1000)]
     private static partial Regex Variable();
 
     [GeneratedRegex(@"[\\/]+", Options)]
     private static partial Regex Slashes();
 
-    [GeneratedRegex(@"(?:/\.)+(?=[/\s\x01;|&()<>,]|\z)", Options, 1000)]
+    [GeneratedRegex(@"(?:/\.)+(?=[/\s" + Hidden + @";|&()<>,]|\z)", Options, 1000)]
     private static partial Regex DotSegment();
 
-    [GeneratedRegex(@"[^\s;|&<>]+", Options)]
+    [GeneratedRegex(@"[^\s;|&<>,]+", Options)]
     private static partial Regex PathRun();
 }
