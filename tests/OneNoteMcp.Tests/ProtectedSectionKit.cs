@@ -82,6 +82,9 @@ internal sealed class VaultGateway : IOneNoteGateway
     /// <summary>Page XML overrides by page ID (a large page, for read_result).</summary>
     public Dictionary<string, string> PageXml { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>What a piBinaryData read of a page returns instead of <see cref="PageXml"/> (backlog 42).</summary>
+    public Dictionary<string, string> BinaryPageXml { get; } = new(StringComparer.Ordinal);
+
     public IEnumerable<string> ContentCalls => Calls.Where(c => c.StartsWith("GetPageContent:", StringComparison.Ordinal) || c.StartsWith("GetBinaryPageContent:", StringComparison.Ordinal));
 
     /// <summary>When set, every GetHierarchy fails with it (backlog 27: list_journal's titles).</summary>
@@ -138,6 +141,11 @@ internal sealed class VaultGateway : IOneNoteGateway
         if (isProtected && Locked)
         {
             return Task.FromException<string>(new OneNoteException(ErrorCode.SectionLocked, "GetPageContent failed: hrSectionLocked (0x8004201B).", unchecked((int)0x8004201B)));
+        }
+
+        if (pageInfo == PageInfo.BinaryData && BinaryPageXml.TryGetValue(pageId, out var binaryXml))
+        {
+            return Task.FromResult(binaryXml);
         }
 
         if (PageXml.TryGetValue(pageId, out var xml))

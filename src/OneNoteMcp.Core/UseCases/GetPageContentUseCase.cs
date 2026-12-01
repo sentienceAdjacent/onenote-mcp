@@ -11,7 +11,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// piBinaryData read lacks have no local binary, so their count goes in <c>meta.binaryUnavailable</c>, with one
 /// <c>binaryUnavailable</c> warning (AD-4). The XML is returned unchanged. Throws only <see cref="OneNoteException"/>.
 /// Before any page read, the AD-21 check resolves the page's section, and a page in a password-protected section needs
-/// a read grant, asked for through the dialog when the client supports it; without one it is <c>ReadNotGranted</c>.
+/// a read grant, asked for through the dialog when the client supports it; without one it is <c>ReadNotGranted</c>. A page
+/// read under one that holds an attachment or a recording carries <c>fileCopyMayRemain</c> (backlog 42).
 /// </summary>
 /// <remarks>
 /// Basic is read first so that, if the page changes between the two reads, the basis is the older one and a write
@@ -27,6 +28,10 @@ public sealed class GetPageContentUseCase(IOneNoteGateway gateway, ReadAccess ac
     {
     }
 
+    /// <summary>What to do after <c>fileCopyMayRemain</c>: tell the user, who alone may delete OneNote's copies (Phill, 2026-12-01, backlog 42 Q2).</summary>
+    public const string FileCopyUserAction =
+        "Tell the user. Don't look for, open or delete the copies yourself. The user can delete OneNote's temporary copies; OneNoteMcp's README says where they were seen.";
+
     public OperationClass Class => OperationClass.Read;
 
     public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, CancellationToken ct)
@@ -36,7 +41,12 @@ public sealed class GetPageContentUseCase(IOneNoteGateway gateway, ReadAccess ac
         var id = pageId ?? string.Empty;
         var granted = await access.CheckObjectAsync(context, id, ct).ConfigureAwait(false);
         var success = await ReadAsync(context, id, includeBinary, ct).ConfigureAwait(false);
-        return success with { Warnings = [.. granted.Warnings, .. success.Warnings], Grants = granted.ResultGrants };
+
+        // A grant is set only for a protected section (AD-21). On the piBasic read, whatever includeBinary is (backlog 42).
+        ToolWarning[] copies = granted.Grant is not null && success.Source?.PiBasicXml is { } basic && Readable(() => PageFiles.Any(basic), id)
+            ? [FileCopyMayRemain(id)]
+            : [];
+        return success with { Warnings = [.. granted.Warnings, .. copies, .. success.Warnings], Grants = granted.ResultGrants };
     }
 
     private async Task<ToolSuccess> ReadAsync(ToolCallContext context, string id, bool includeBinary, CancellationToken ct)
@@ -72,6 +82,12 @@ public sealed class GetPageContentUseCase(IOneNoteGateway gateway, ReadAccess ac
         ];
         return new ToolSuccess(binary, meta with { BinaryUnavailable = missing }, warnings) { Source = source };
     }
+
+    /// <summary>The page's ID only: never a path, a file name, a count or content (AD-9, AD-21).</summary>
+    private static ToolWarning FileCopyMayRemain(string pageId) => new(
+        ToolWarnings.FileCopyMayRemain,
+        $"Page {pageId} is in a protected section and holds attached files or recordings. OneNote may have left an unencrypted copy of them on this PC. The copy may stay after the section is locked, and this server can't remove it.",
+        FileCopyUserAction);
 
     private static T Readable<T>(Func<T> read, string pageId) => XmlReads.Readable(read, $"GetPageContent for page {pageId}");
 }

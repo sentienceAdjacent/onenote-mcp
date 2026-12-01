@@ -27,6 +27,7 @@ public sealed class GetPageContentTool(ToolRunner runner, GetPageContentUseCase 
         + "With includeBinary, images whose binary isn't on this PC (a notebook stored online that hasn't downloaded them) are missing from the XML: their count is in meta.binaryUnavailable, with a warning with code binaryUnavailable. "
         + "Image binaries can also be read one at a time with get_binary_page_content and the callbackID from the image's one:CallbackID element, which appears only in the default XML (includeBinary false); with includeBinary the binary is inline in one:Data instead. "
         + "A page in a password-protected section needs the user's read grant: the user may be shown a dialog to grant it, and without a grant the call fails with ReadNotGranted, whose userAction says how the user grants it (you can't grant it yourself). "
+        + "When such a page holds an attached file or a recording, a warning with code fileCopyMayRemain says OneNote may have left an unencrypted copy of it on this PC, which the server can't remove: tell the user. "
         + ToolMetaKeys.LargeResultNote
         + "Success: {ok:true, xml, meta:{correlationId, basis, binaryUnavailable?}, warnings:[{code, message, userAction?}]}. "
         + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]

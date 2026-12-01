@@ -983,6 +983,141 @@ public abstract class ProtectedSectionToolTestsBase
         Grants.NotGranted(await h.PageContent(V.VaultPageId), V.VaultId);
     }
 
+    // --- Files on a protected page (backlog 42) -----------------------------------------------------------------------
+
+    private const string FileOnPage = "<one:InsertedFile pathCache=\"C:\\t\\OneNote\\copy.bin\" pathSource=\"C:\\files\\secret-plan.txt\" preferredName=\"secret-plan.txt\" />";
+    private const string RecordingOnPage = "<one:MediaFile pathCache=\"C:\\t\\copy.bin\" pathSource=\"C:\\files\\secret-plan.wma\" preferredName=\"secret-plan.wma\" />";
+    private const string ImageOnPage = "<one:Image format=\"png\"><one:CallbackID callbackID=\"{CB}\" /></one:Image>";
+
+    /// <summary>A page holding <paramref name="objects"/>, each in an OE of its own or directly on the page.</summary>
+    private static string PageWith(string pageId, bool nested, params string[] objects) =>
+        $"<one:Page xmlns:one=\"{OneNoteXml.Namespace2013}\" ID=\"{pageId}\" name=\"P\" lastModifiedTime=\"2026-11-07T00:00:00.000Z\">"
+        + (nested
+            ? "<one:Outline objectID=\"{O}{1}{B0}\"><one:OEChildren><one:OE objectID=\"{E}{1}{B0}\"><one:OEChildren>" + string.Concat(objects.Select((o, n) => $"<one:OE objectID=\"{{E{n}}}{{1}}{{B0}}\">{o}</one:OE>")) + "</one:OEChildren></one:OE></one:OEChildren></one:Outline>"
+            : string.Concat(objects))
+        + "</one:Page>";
+
+    [Theory]
+    [InlineData(FileOnPage, true)]
+    [InlineData(FileOnPage, false)]
+    [InlineData(RecordingOnPage, true)]
+    [InlineData(RecordingOnPage, false)]
+    public async Task PageContent_OfAProtectedPageWithAFile_WarnsOnEveryRead_WithNoPathOrName(string file, bool nested)
+    {
+        using var h = Harness();
+        h.Grant(V.VaultPath, V.VaultId);
+        h.Gateway.PageXml[V.VaultPageId] = PageWith(V.VaultPageId, nested, file, file);
+
+        for (var read = 0; read < 2; read++)
+        {
+            var root = Grants.Ok(await h.PageContent(V.VaultPageId));
+
+            // Never blocked: the page comes back whole.
+            Assert.Equal(h.Gateway.PageXml[V.VaultPageId], Grants.Xml(root));
+            var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+            Assert.Equal(ToolWarnings.FileCopyMayRemain, warning.GetProperty("code").GetString());
+            Assert.Contains(V.VaultPageId, warning.GetProperty("message").GetString()!, StringComparison.Ordinal);
+            Assert.Equal(GetPageContentUseCase.FileCopyUserAction, warning.GetProperty("userAction").GetString());
+            Assert.DoesNotContain("secret-plan", warning.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain(".bin", warning.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain("\\", warning.GetProperty("message").GetString()!, StringComparison.Ordinal);
+            Assert.DoesNotContain(V.VaultName, warning.GetRawText(), StringComparison.Ordinal);
+        }
+
+        // One OneNote read per call: the check makes none of its own.
+        Assert.Equal(2, h.Gateway.ContentCalls.Count());
+    }
+
+    [Fact]
+    public async Task PageContent_OfAProtectedPageWithoutFiles_DoesntWarnOfACopy()
+    {
+        using var h = Harness();
+        h.Grant(V.VaultPath, V.VaultId);
+
+        Assert.Empty(Grants.WarningCodes(Grants.Ok(await h.PageContent(V.VaultPageId))));
+        h.Gateway.PageXml[V.VaultPage2Id] = PageWith(V.VaultPage2Id, nested: true, ImageOnPage);
+        Assert.Empty(Grants.WarningCodes(Grants.Ok(await h.PageContent(V.VaultPage2Id))));
+    }
+
+    [Fact]
+    public async Task PageContent_OfAPlainPageWithFiles_DoesntWarnOfACopy()
+    {
+        using var h = Harness();
+        h.Gateway.PageXml[V.OpenPageId] = PageWith(V.OpenPageId, nested: true, FileOnPage, RecordingOnPage);
+
+        Assert.Empty(Grants.WarningCodes(Grants.Ok(await h.PageContent(V.OpenPageId))));
+    }
+
+    [Fact]
+    public async Task PageContent_OfAProtectedPageWithAFile_WithoutAGrant_IsRefusedUnread_WithNothingAboutTheFile()
+    {
+        using var h = Harness();
+        h.Gateway.PageXml[V.VaultPageId] = PageWith(V.VaultPageId, nested: true, FileOnPage);
+
+        var result = await h.PageContent(V.VaultPageId);
+
+        Grants.NotGranted(result, V.VaultId);
+        Assert.Empty(h.Gateway.ContentCalls);
+        Assert.DoesNotContain(ToolWarnings.FileCopyMayRemain, result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(ReadGrantLifetime.Once)]
+    [InlineData(ReadGrantLifetime.Hours)]
+    [InlineData(ReadGrantLifetime.UntilRevoked)]
+    public async Task PageContent_OfAProtectedPageWithAFile_WarnsUnderEveryLifetime_FromTheDialogOn(ReadGrantLifetime lifetime)
+    {
+        using var h = Harness();
+        h.Gateway.PageXml[V.VaultPageId] = PageWith(V.VaultPageId, nested: true, FileOnPage);
+        var prompt = new FakePrompt(FakePrompt.Accept(V.VaultName, lifetime, lifetime == ReadGrantLifetime.Hours ? 1 : null));
+
+        Assert.Equal([ToolWarnings.FileCopyMayRemain], Grants.WarningCodes(Grants.Ok(await h.PageContent(V.VaultPageId, prompt))));
+        Assert.Equal([ToolWarnings.FileCopyMayRemain], Grants.WarningCodes(Grants.Ok(await h.PageContent(V.VaultPageId, prompt))));
+        Assert.Single(prompt.Questions);
+    }
+
+    [Fact]
+    public async Task PageContent_WithBinary_WarnsOfACopy_AfterTheGrantsWarnings_BeforeBinaryUnavailable()
+    {
+        using var h = Harness();
+        WriteSettings(h, "{ not json");
+        h.Gateway.PageXml[V.VaultPageId] = PageWith(V.VaultPageId, nested: true, FileOnPage, ImageOnPage);
+
+        // The piBinaryData read shows neither the image nor the file: the check is on the piBasic read.
+        h.Gateway.BinaryPageXml[V.VaultPageId] = PageWith(V.VaultPageId, nested: true);
+        var prompt = new FakePrompt(FakePrompt.Accept(V.VaultName, ReadGrantLifetime.UntilRevoked));
+
+        var root = Grants.Ok(await h.PageContent(V.VaultPageId, prompt, includeBinary: true));
+
+        Assert.Equal([ToolWarnings.GrantNotSaved, ToolWarnings.FileCopyMayRemain, ToolWarnings.BinaryUnavailable], Grants.WarningCodes(root));
+    }
+
+    [Fact]
+    public async Task PageContent_TooLargeForOneResult_WarnsOfACopyOnTheFirstIndex_NotOnAPart()
+    {
+        using var h = Harness(inlineMaxChars: 20_000);
+        h.Grant(V.VaultPath, V.VaultId);
+        h.Gateway.PageXml[V.VaultPageId] = BigXml.Page(outlines: 30, oes: 10).Replace("</one:Page>", FileOnPage + "</one:Page>", StringComparison.Ordinal);
+
+        var index = Grants.Ok(await h.PageContent(V.VaultPageId));
+        var part = Grants.Ok(await h.Read(Envelope.ResultId(index), @ref: "{O0}{1}{B0}"));
+
+        Assert.Equal([ToolWarnings.FileCopyMayRemain], Grants.WarningCodes(index));
+        Assert.Empty(Grants.WarningCodes(part));
+    }
+
+    [Fact]
+    public async Task OtherReadsOfAProtectedPageWithAFile_DontWarnOfACopy()
+    {
+        using var h = Harness();
+        h.Grant(V.VaultPath, V.VaultId);
+        h.Gateway.PageXml[V.VaultPageId] = PageWith(V.VaultPageId, nested: true, FileOnPage);
+
+        Assert.DoesNotContain(ToolWarnings.FileCopyMayRemain, Grants.WarningCodes(Grants.Ok(await h.FindPages("nowhere", V.VaultId))));
+        Assert.Contains($"GetPageContent:{V.VaultPageId}", h.Gateway.Calls);
+        Assert.DoesNotContain(ToolWarnings.FileCopyMayRemain, Grants.WarningCodes(Grants.Ok(await h.Binary(V.VaultPageId))));
+    }
+
     private static SettingsSnapshot ReadAccess_NoSettings() => new SettingsStore(Path.Combine(Path.GetTempPath(), "onenote-mcp-tests", "absent", "settings.json")).Read();
 
     private static XElement? SectionOf(XDocument xml, string id) =>

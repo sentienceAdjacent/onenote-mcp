@@ -137,6 +137,13 @@ public static class ToolWarnings
     public const string ExportNotEncrypted = "exportNotEncrypted";
 
     /// <summary>
+    /// <c>get_page_content</c> read a page with an attachment or a recording in a protected section, under its read grant:
+    /// OneNote may have left an unencrypted copy of it on this PC, which the server can't remove (AD-21 Files on a protected
+    /// page; backlog 42; Phill, 2026-12-01). On every such read. Names the page's ID only, never a path, a file name or a count.
+    /// </summary>
+    public const string FileCopyMayRemain = "fileCopyMayRemain";
+
+    /// <summary>
     /// A page move left the page's subpages in the source section, where OneNote promotes them to level 1 (AD-7 Moves;
     /// spike 3.1 M1d; story 3.4). Names the source section's ID and the count step 3 read, never a name.
     /// </summary>
