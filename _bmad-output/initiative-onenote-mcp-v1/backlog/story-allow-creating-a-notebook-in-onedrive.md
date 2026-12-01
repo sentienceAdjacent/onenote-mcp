@@ -16,7 +16,7 @@ estimate: ""
 
 ## Description
 
-`create_notebook` refuses a cloud (OneDrive) location: cloud notebook creation is switched off in code. The 2026-11-15 sitting's cloud probe passed (the read-back key matched the URL), but switching it on and how the OneDrive base URL is found were never decided. This story decides both with Phill, records them in the spine (AD-6 and AD-7 Create), switches the create on, and tests it. Phill's step: a sitting that creates a notebook in OneDrive and checks its grant and read-back.
+`create_notebook` refuses a cloud (OneDrive) location: cloud notebook creation is switched off in code. The 2026-11-15 sitting's cloud probe passed (the read-back key matched the URL), but switching it on and how the OneDrive base URL is found were never decided. This story decides both with Phill, records them in the spine (AD-6 and AD-7 Create), switches the create on, and tests it. Phill's step: a sitting that creates a notebook in OneDrive and checks that it got no grant, and its read-back.
 
 ## Acceptance Criteria
 

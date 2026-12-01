@@ -2,7 +2,7 @@
 title: 'Findings: creating a notebook in OneDrive'
 type: 'probe-findings'
 findings_for: '26'
-status: 'draft'
+status: 'final'
 created: '2026-11-30'
 machine: 'One PC, one personal OneDrive account, OneNote desktop. The OneNote build was not recorded. Probe: tests/OneNoteMcp.Integration/WriteProbes/CloudNotebookCreateProbes.cs'
 evidence: 'Live sessions on 2026-11-30 and 2026-12-01 with Phill, on throwaway notebooks; times are UTC. The probe records stay outside the repo.'
@@ -10,7 +10,7 @@ evidence: 'Live sessions on 2026-11-30 and 2026-12-01 with Phill, on throwaway n
 
 # Findings: creating a notebook in OneDrive
 
-**Draft.** Labels: **measured** is from a probe record; **seen** is what Phill saw or sent in a screenshot; **inferred** is reasoned from those. Each row is one run. Calls are `OpenHierarchy(url, "", type)`, with URLs in the form `https://d.docs.live.net/<account>/Documents/<name>/`. Account IDs are left out.
+Labels: **measured** is from a probe record; **seen** is what Phill saw or sent in a screenshot; **inferred** is reasoned from those. Each row is one run. Calls are `OpenHierarchy(url, "", type)`, with URLs in the form `https://d.docs.live.net/<account>/Documents/<name>/`. Account IDs are left out.
 
 ## Short answer
 

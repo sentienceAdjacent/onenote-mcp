@@ -236,6 +236,53 @@ public sealed class CreateCloudNotebookToolTests : IDisposable
         await AssertLockFreeAsync();
     }
 
+    [Theory]
+    [InlineData(Target, false)]
+    [InlineData(Target, true)]
+    [InlineData(Base + "TRIPS ZQ7", false)]
+    public async Task AStoredWriteGrantAtTheTarget_IsInvalidArgument_BeforeCom_AndKept(string path, bool permanentDelete)
+    {
+        var key = GrantKeys.NotebookKey(path);
+        SaveGrant(key, write: true, permanentDelete);
+
+        var error = Error(await RunAsync(Choosing(0)), "InvalidArgument");
+
+        Assert.Equal(CreateCloudNotebookWrite.StoredGrantUserAction, error.GetProperty("userAction").GetString());
+        Assert.Contains("--revoke --write", CreateCloudNotebookWrite.StoredGrantUserAction, StringComparison.Ordinal);
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        AssertNoAddress(error);
+        Assert.Empty(gateway.CloudCalls);
+        Assert.Equal(permanentDelete, Assert.Single(Store.Read().Notebooks).Value.PermanentDelete);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task AGrantSavedWhileTheDialogIsOpen_IsStillSeen()
+    {
+        var prompt = new Prompt(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive, OneDriveFolder: 0))
+        {
+            OnAsk = () => SaveGrant(GrantKeys.NotebookKey(Target), write: true),
+        };
+
+        Error(await RunAsync(prompt), "InvalidArgument");
+
+        Assert.Empty(gateway.CloudCalls);
+    }
+
+    [Theory]
+    [InlineData(Base + "Existing/", true)]
+    [InlineData(Base, true)]
+    [InlineData(Target + "Inner/", true)]
+    [InlineData(Target, false)]
+    public async Task AGrantElsewhere_OrAnEntryWithoutWrite_IsNoObstacle(string path, bool write)
+    {
+        SaveGrant(GrantKeys.NotebookKey(path), write, permanentDelete: !write);
+
+        Ok(await RunAsync(Choosing(0)));
+
+        Assert.Equal(write, Assert.Single(Store.Read().Notebooks).Value.Write);
+    }
+
     [Fact]
     public async Task AnOpenNotebookWhoseNameOnlyStartsTheSame_IsNoObstacle()
     {
@@ -379,6 +426,9 @@ public sealed class CreateCloudNotebookToolTests : IDisposable
         var ex = await Assert.ThrowsAsync<OneNoteException>(() => UseCase().CreateNotebookAsync(new ToolCallContext("c"), Name, NotebooksFolder, Choosing(0), cts.Token));
 
         Assert.Equal(ErrorCode.Cancelled, ex.Code);
+
+        // Conservative: OneNote said nothing is there, but a cancel in step 7 is always outcomeUnknown (spine AD-7 Create).
+        Assert.True(ex.OutcomeUnknown);
         Assert.Contains("the create wasn't sent", ex.Message, StringComparison.Ordinal);
         AssertOnlyChecked();
     }
@@ -635,6 +685,9 @@ public sealed class CreateCloudNotebookToolTests : IDisposable
             return Task.FromResult(answer);
         }
     }
+
+    private void SaveGrant(string key, bool write, bool permanentDelete = false) =>
+        new SettingsWriter(Store, TimeProvider.System).SaveWriteGrant(new NotebookGrant(key, "Old", OpenId, write, permanentDelete, DateTimeOffset.UnixEpoch, GrantedVia.Cli));
 
     private void AssertNothingSent()
     {

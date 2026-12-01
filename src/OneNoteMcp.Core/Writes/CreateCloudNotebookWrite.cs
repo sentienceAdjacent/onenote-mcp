@@ -18,7 +18,8 @@ internal sealed record CloudNotebookCreated(string Id, string? Path = null, stri
 /// writer, so no path through it can save one.
 /// <list type="bullet">
 /// <item>Under the lock, before COM: an open notebook at the target's key is <see cref="ErrorCode.FileExists"/>, a target
-/// inside or around one <see cref="ErrorCode.InvalidArgument"/>.</item>
+/// inside or around one <see cref="ErrorCode.InvalidArgument"/>, as is a target whose key already holds a stored write grant: a
+/// grant belongs to the place, so the new notebook would have write access without the user being asked (Phill, 2026-12-01).</item>
 /// <item>Step 7 makes two calls. The check (<c>cftNone</c>): only HRESULT <c>0x80042006</c> goes on; success is
 /// <see cref="ErrorCode.FileExists"/> with what it opened left open; any other error ends the call with nothing created, and
 /// an ambiguous one is <c>outcomeUnknown</c>, since the check may have opened something. Then the create
@@ -44,6 +45,12 @@ internal sealed class CreateCloudNotebookWrite(
     /// <summary>What to do about a target an open notebook holds or is in.</summary>
     internal const string TakenUserAction =
         "Choose another name or place: a new notebook goes where nothing exists yet, outside every open notebook.";
+
+    /// <summary>What to do about a target whose key already holds a write grant. The notebook is a placeholder (AD-9).</summary>
+    internal static string StoredGrantUserAction { get; } =
+        "Ask the user for another name or place, or whether to remove the saved permission. Only they can remove it, by running "
+        + GrantCli.Run("--revoke --write \"<notebook name>\"")
+        + ", with the name the permission was saved under (list_grants shows it); permanent deletes there end with it. Then retry. Never run the grant command yourself.";
 
     private const string NotSentNote = "It was only checking whether something is already there: the create wasn't sent, and if something is there, OneNote may have opened it.";
 
@@ -81,6 +88,14 @@ internal sealed class CreateCloudNotebookWrite(
         if (openKeys.Any(k => IsInside(key, k) || IsInside(k, key)))
         {
             throw new OneNoteException(ErrorCode.InvalidArgument, "The new notebook's place in OneDrive is inside an open notebook, or holds one, so nothing was created.", userAction: TakenUserAction, retryable: false);
+        }
+
+        // Read fresh, under the lock. A permanent-delete grant counts only beside a write grant (AD-6), so this covers both.
+        var snapshot = settings();
+        snapshot.EnsureWritable();
+        if (snapshot.Notebooks.TryGetValue(key, out var grant) && grant.Write)
+        {
+            throw new OneNoteException(ErrorCode.InvalidArgument, "A write grant is already saved for the new notebook's place in OneDrive, so a notebook there could be written to without asking the user. Nothing was created.", userAction: StoredGrantUserAction, retryable: false);
         }
     }
 

@@ -25,7 +25,7 @@ deferred: []
 - Offered folders: the parents of open notebooks whose path is `https://d.docs.live.net/<cid>/…`, where `<cid>` equals the Personal OneDrive account's `cid` in the registry (ignoring case). Distinct, one choice each in the dialog's location list, labelled by the path after the account ID ("OneDrive > Documents"). No such folder: the dialog offers only a folder on this PC, as today. The choice's value is an index into the list the server made for that dialog; anything else is refused.
 - The URL sent is always base + name + "/", built by the server. A URL in `folder` stays `NotSupported`.
 - In OneDrive, a name containing `#` or `%` is `InvalidArgument`; a base containing either isn't offered. Other name rules are unchanged.
-- Under the lock: an open notebook with the target's key is `FileExists`; a target inside or around one is `InvalidArgument`; both before COM. Then `cftNone`: `0x80042006` goes on; success is `FileExists`, the opened notebook is left open, and the message and userAction say so and that a plain folder may have become a notebook (Phill, Inbox, 2026-12-01); any other error ends the call with nothing created, and an ambiguous one is `outcomeUnknown`, since the check may have opened something.
+- Under the lock: an open notebook with the target's key is `FileExists`; a target inside or around one is `InvalidArgument`; both before COM. So is a target whose key holds a stored write grant (`InvalidArgument`, saying how the user removes it; Phill, Inbox, 2026-12-01). Then `cftNone`: `0x80042006` goes on; success is `FileExists`, the opened notebook is left open, and the message and userAction say so and that a plain folder may have become a notebook (Phill, Inbox, 2026-12-01); any other error ends the call with nothing created, and an ambiguous one is `outcomeUnknown`, since the check may have opened something.
 - `cftNotebook` is sent once and never retried; a timeout is `outcomeUnknown`.
 - After it: hold the lock 10 s, re-read the notebook's children, then always warn `createdNotGranted`. When the path key differs, the ID was open before, or it holds anything, the warning says it may be an existing notebook.
 - The dialog says OneDrive notebooks get no automatic write access.
@@ -36,11 +36,11 @@ deferred: []
 
 ## Tests
 
-Unit: discovery (no account, other account, business, root, duplicate, `%`), index answers, both checks' outcomes, no `cftNotebook` after any check result but `0x80042006`, no grant written in any OneDrive path, the three "may be existing" cases, deadline and cancel during the 10 s, local create unchanged.
+Unit: discovery (no account, other account, business, root, duplicate, `%`), index answers, both checks' outcomes, no `cftNotebook` after any check result but `0x80042006`, no grant written in any OneDrive path, a stored grant at the target refused, the three "may be existing" cases, deadline and cancel during the 10 s, local create unchanged.
 
 ## Live check (with Phill)
 
-Create in OneDrive; refused for the same name open, and closed; the first write raises the permission dialog; the read-back matches; sync "Up to date".
+Create in OneDrive; refused for the same name open, and closed; refused at a place with a saved write grant; the first write raises the permission dialog; the read-back matches; sync "Up to date".
 
 ## Spine
 
