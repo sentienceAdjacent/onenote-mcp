@@ -167,7 +167,7 @@ public static class SectionFileNames
     /// U+061C, the invisible U+200B–U+200D, U+2060 and U+FEFF, the soft hyphen, and the tag characters U+E0000–U+E007F,
     /// which is why the check reads whole code points), and the line and paragraph separators (Zl, Zp: U+2028, U+2029).
     /// </summary>
-    private static bool HasHiddenOrControl(string name)
+    internal static bool HasHiddenOrControl(string name)
     {
         for (var i = 0; i < name.Length; i++)
         {

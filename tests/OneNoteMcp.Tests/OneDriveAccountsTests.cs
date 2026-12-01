@@ -102,6 +102,30 @@ public sealed class OneDriveAccountsTests
     }
 
     [Fact]
+    public void ThePersonalCid_IsThePersonalKeysAlone_EvenWithoutAFolder()
+    {
+        var source = new FakeSource();
+        source.Accounts.Add(new OneDriveRegistryAccount("Business1", @"C:\Users\x\OneDrive - Contoso", "fedcba9876543210"));
+        source.Accounts.Add(new OneDriveRegistryAccount("Personal", null, Cid));
+
+        Assert.Equal(Cid, new OneDriveAccounts(source, new FakeClock()).PersonalCid());
+    }
+
+    [Fact]
+    public void NoPersonalAccount_ABadCid_OrAnUnreadableRegistry_GivesNoPersonalCid()
+    {
+        var business = new FakeSource();
+        business.Accounts.Add(new OneDriveRegistryAccount("Business1", @"C:\Users\x\OneDrive - Contoso", Cid));
+        var bad = new FakeSource();
+        bad.Accounts.Add(new OneDriveRegistryAccount("Personal", @"C:\Users\x\OneDrive", "not/a cid"));
+
+        foreach (var source in new[] { new FakeSource(), business, bad, new FakeSource { RegistryFails = true } })
+        {
+            Assert.Null(new OneDriveAccounts(source, new FakeClock()).PersonalCid());
+        }
+    }
+
+    [Fact]
     public void TheFoldersAreKeptFor30Seconds_ThenReadAgain()
     {
         var source = new FakeSource();

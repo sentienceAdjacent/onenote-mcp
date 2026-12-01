@@ -5,7 +5,7 @@ namespace OneNoteMcp.Core;
 /// Methods return tasks that run on the gateway's STA queue. These are the AD-7 <c>Read</c>-class COM methods, plus
 /// <see cref="NavigateToAsync(string, string, CancellationToken)"/>, <see cref="GetWindowsAsync"/>, <see cref="SyncHierarchyAsync"/>, <see cref="ShowQuickFilingAsync"/> and <see cref="CloseNotebookAsync"/>, <c>AppState</c> calls (AD-7, AD-11), and the writes only the write pipeline makes (AD-7):
 /// <see cref="CreateNewPageAsync"/>, <see cref="CreateSectionAsync"/>, <see cref="CreateSectionGroupAsync"/> and
-/// <see cref="CreateNotebookAsync"/> (<c>Create</c>), <see cref="UpdatePageContentAsync"/> and
+/// <see cref="CreateNotebookAsync"/> (<c>Create</c>; in OneDrive <see cref="CheckCloudNotebookAsync"/> and <see cref="CreateCloudNotebookAsync"/>), <see cref="UpdatePageContentAsync"/> and
 /// <see cref="DeletePageContentAsync"/> (<c>PageWrite</c>), <see cref="UpdateHierarchyAsync"/> (<c>HierarchyWrite</c>), and
 /// <see cref="DeleteHierarchyAsync"/> (<c>SoftDelete</c>, and story 5.6's <c>PermanentDelete</c>), with <see cref="PublishAsync"/> (5.6's section backup, and story 3.3's <c>ExternalWrite</c>). Every XML result is 2013-schema, returned unchanged (AD-4).
 /// IDs are opaque strings, passed through unchanged.
@@ -168,6 +168,28 @@ public interface IOneNoteGateway
     /// the access check and under the write lock (AD-18).
     /// </summary>
     Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct);
+
+    /// <summary>
+    /// The check before a OneDrive create (backlog 26; AD-7 <c>Create</c>): <c>OpenHierarchy</c> with <c>cftNone</c> at
+    /// <paramref name="url"/>, sent as a write, because it opens what it finds (and turns a plain folder into a notebook).
+    /// It returns the ID of what it opened, and fails with HRESULT <c>0x80042006</c> when nothing was found, which offline
+    /// doesn't show that nothing is there. Only a URL that passes <see cref="CloudNotebookCreate.UrlProblem"/>; anything else
+    /// is <see cref="ErrorCode.InvalidArgument"/> before COM, and the message never quotes it. Never retried after a
+    /// disconnect (AD-3). Only the write pipeline calls it, under the write lock (AD-18). A gateway that doesn't implement it
+    /// refuses with <see cref="ErrorCode.NotSupported"/>.
+    /// </summary>
+    Task<string> CheckCloudNotebookAsync(string url, CancellationToken ct) =>
+        Task.FromException<string>(new OneNoteException(ErrorCode.NotSupported, "OpenHierarchy of a OneDrive address isn't available on this gateway.", retryable: false));
+
+    /// <summary>
+    /// A write (<c>Create</c>, AD-7; backlog 26): <c>OpenHierarchy</c> with <c>cftNotebook</c> at the OneDrive address
+    /// <paramref name="url"/>, and returns the notebook's ID. At a notebook or folder that exists it opens that instead, with
+    /// no error, so the caller checks first (<see cref="CheckCloudNotebookAsync"/>) and never treats the notebook as new. The
+    /// same URL rule, and never retried, as the check. Only the write pipeline calls it, under the write lock (AD-18). A
+    /// gateway that doesn't implement it refuses with <see cref="ErrorCode.NotSupported"/>.
+    /// </summary>
+    Task<string> CreateCloudNotebookAsync(string url, CancellationToken ct) =>
+        Task.FromException<string>(new OneNoteException(ErrorCode.NotSupported, "OpenHierarchy of a OneDrive address isn't available on this gateway.", retryable: false));
 
     /// <summary>
     /// An <c>ExternalWrite</c> (AD-7; story 3.8): <c>OpenPackage</c> unpacks the <c>.onepkg</c> at

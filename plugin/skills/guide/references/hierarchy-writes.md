@@ -29,15 +29,15 @@ Only when the user asks for a new one. Nothing is journaled: a create only adds.
 3. If they agree, read the new group (`mcp__plugin_onenote_desktop__get_hierarchy`, `startNodeId` = its `meta.objectId`, `scope: self`) and rename it with `mcp__plugin_onenote_desktop__rename_hierarchy_object` to "v1.2" (recipe 2). OneNote keeps the `.` in a rename, and it survives a sync and a restart. It is a write straight after the create, so it may get `StaleWrite` once (see The basis).
 4. Check the result: with `readBackDiffers`, OneNote kept another name; tell the user, who can rename it in OneNote.
 
-**A notebook:** `mcp__plugin_onenote_desktop__create_notebook` with `name`. It shows the user a dialog to choose the folder on this PC it goes in; the notebook gets a new folder named `name` there. `folder` only prefills the dialog: pass it only when the user named a place, and never pick or insist on one for them.
+**A notebook:** `mcp__plugin_onenote_desktop__create_notebook` with `name`. It shows the user a dialog to choose where it goes: a folder on this PC, or a folder of their personal OneDrive that holds an open notebook (offered only when there is one); the notebook gets a new folder named `name` there. `folder` (a folder on this PC, never a web address) only prefills the dialog: pass it only when the user named a place, and never pick or insist on one for them.
 
-- `NotSupported`: the client can't show the dialog, or the place is OneDrive (OneDrive notebooks can't be created this way). Tell the user to create the notebook in OneNote.
+- `NotSupported`: the client can't show the dialog, or `folder` is a web address. Without the dialog, tell the user to create the notebook in OneNote; for a web address, call again without `folder` and let the user pick in the dialog. A OneDrive folder it doesn't offer, a business OneDrive or SharePoint is for the user to do in OneNote.
 - `Cancelled`: the user declined the dialog; nothing was created. Don't ask again unless they do.
-- `FileExists`: a folder of that name is already there and isn't empty. Ask for another name or place.
-- `InvalidArgument`: a network share, or a folder inside another notebook. Ask for another place.
-- The new notebook gets the user's write grant automatically (`mcp__plugin_onenote_desktop__list_grants` shows it as `created`). With the warning `createdNotGranted` it was created without one: relay `userAction`; writing to it needs the user's grant.
+- `FileExists`: a folder of that name is already there and isn't empty. Ask for another name or place. In OneDrive, the message may say the check opened what it found: tell the user it was left open in OneNote (and that a plain folder may have become a notebook), so they can close it.
+- `InvalidArgument`: a network share, a folder inside another notebook, or, in OneDrive, a name with `#` or `%`. Ask for another place or name.
+- A new notebook on this PC gets the user's write grant automatically (`mcp__plugin_onenote_desktop__list_grants` shows it as `created`). One in OneDrive never does. With the warning `createdNotGranted` it was created without one: relay `userAction`; writing to it needs the user's grant. When the warning says it may be an existing notebook, ask the user to check it in OneNote before you do anything else with it.
 
-**Undo:** a new section or section group is deleted like any other (recipe 4), if the user asks. A new notebook can't be deleted through these tools: the user closes it in OneNote and deletes its folder.
+**Undo:** a new section or section group is deleted like any other (recipe 4), if the user asks. A new notebook can't be deleted through these tools: the user closes it in OneNote and deletes its folder (in OneDrive, for one made there).
 
 ## 2. Rename a section, section group or notebook
 
@@ -174,4 +174,4 @@ When the user asks to delete a page, section or section group and doesn't say "p
 
 ## What this release can't do
 
-Deleting or moving a notebook, deleting images or ink, and creating a notebook on OneDrive. Tell the user this release can't do it, and that they can do it in OneNote. Never work around it (`SKILL.md`, Writing).
+Deleting or moving a notebook, deleting images or ink, and creating a notebook in a business OneDrive, in SharePoint, or in a OneDrive folder the `create_notebook` dialog doesn't offer. Tell the user this release can't do it, and that they can do it in OneNote. Never work around it (`SKILL.md`, Writing).

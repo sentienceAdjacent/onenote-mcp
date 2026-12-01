@@ -16,6 +16,12 @@ public sealed record HierarchyParent(HierarchyKind Kind, string Id, bool IsRecyc
 public static class HierarchyChildren
 {
     /// <summary>
+    /// True when the root of <paramref name="childrenScopeXml"/> has any child at all, its recycle bin included (backlog 26: a
+    /// notebook just made in OneDrive had none). Throws as <see cref="Read"/> does.
+    /// </summary>
+    public static bool HoldsAnything(string childrenScopeXml) => OneNoteXml.ParseRoot(childrenScopeXml).HasElements;
+
+    /// <summary>
     /// The root of <paramref name="childrenScopeXml"/> and its direct <c>one:Section</c> and <c>one:SectionGroup</c>
     /// children outside the recycle bin. Throws <see cref="OneNoteXmlException"/> when the XML isn't well-formed or has no root.
     /// </summary>

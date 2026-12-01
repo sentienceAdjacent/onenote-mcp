@@ -9,10 +9,9 @@ namespace OneNoteMcp.Server.Grants;
 /// <summary>
 /// <c>create_notebook</c>'s location dialog over MCP elicitation (Phill, 2026-11-13, 5.3 plan Q3): the
 /// <see cref="INotebookLocationPrompt"/> adapter, so Core never sees the SDK. The form names the notebook and offers a
-/// <c>location</c> choice (a local folder always; the user's OneDrive only when the question allows it, which it doesn't
-/// while <see cref="Core.CloudNotebookCreate"/> is closed) and an editable <c>folder</c> field, prefilled with the
-/// question's folder. The user, not the model, decides where the notebook goes; that is what makes the new notebook's
-/// automatic write grant safe. Supported means the client declared elicitation; an <see cref="InvalidOperationException"/>
+/// <c>location</c> choice (a local folder always, and each OneDrive folder the question lists; backlog 26) and an editable <c>folder</c> field, prefilled with the
+/// question's folder. The user, not the model, decides where the notebook goes; that is what makes a new local
+/// notebook's automatic write grant safe. A notebook in OneDrive gets none, and the dialog says so. Supported means the client declared elicitation; an <see cref="InvalidOperationException"/>
 /// from the SDK also counts as unsupported.
 /// </summary>
 public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INotebookLocationPrompt
@@ -46,7 +45,7 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
             return new NotebookLocationResult(GrantPromptStatus.Cancelled);
         }
 
-        return Read(result);
+        return Read(result, question.OneDriveFolders.Count);
     }
 
     /// <summary>
@@ -62,18 +61,23 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
         [
             new() { Const = NotebookLocations.Local, Title = "A folder on this PC" },
         ];
-        if (question.OfferOneDrive)
+        for (var i = 0; i < question.OneDriveFolders.Count; i++)
         {
-            options.Add(new() { Const = NotebookLocations.OneDrive, Title = "My OneDrive" });
+            options.Add(new() { Const = NotebookLocations.OneDriveFolder(i), Title = question.OneDriveFolders[i] });
         }
+
+        var offerOneDrive = question.OneDriveFolders.Count > 0;
 
         return new ElicitRequestParams
         {
             Message =
                 "Claude wants to create a new OneNote notebook. Choose where it goes: "
+                + (offerOneDrive ? "in one of the OneDrive folders listed, or in a folder on this PC, where " : string.Empty)
                 + "it is created in a new folder of its own inside the folder you enter, which must exist and must not be inside another notebook. "
                 // A placeholder, never the name: the model chose it, and $(...) would run in PowerShell inside double quotes.
+                + (offerOneDrive ? "If it is on this PC, " : string.Empty)
                 + "Claude will be able to write to this notebook until you revoke it with " + GrantCli.Run("--revoke --write \"<notebook name>\"") + ". "
+                + (offerOneDrive ? "If it is in OneDrive, it gets no automatic write access. " : string.Empty)
                 + "Decline to create nothing. Only you choose the location: the model can't. "
                 + $"The new notebook's name, which its folder also takes, is \"{name}\".",
             RequestedSchema = new ElicitRequestParams.RequestSchema
@@ -83,28 +87,30 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
                     [LocationField] = new ElicitRequestParams.TitledSingleSelectEnumSchema
                     {
                         Title = "Location",
-                        Description = question.OfferOneDrive ? "Where the notebook is stored." : "Where the notebook is stored. Only a folder on this PC is available for now.",
+                        Description = offerOneDrive ? "Where the notebook is stored. A notebook in OneDrive gets no automatic write access." : "Where the notebook is stored. Only a folder on this PC is available for now.",
                         OneOf = options,
                         Default = NotebookLocations.Local,
                     },
                     [FolderField] = new ElicitRequestParams.StringSchema
                     {
                         Title = "Folder",
-                        Description = "The folder on this PC the notebook's folder is created in, such as C:\\Users\\you\\Documents\\OneNote Notebooks.",
+                        Description = (offerOneDrive ? "Only for a folder on this PC. " : string.Empty)
+                            + "The folder on this PC the notebook's folder is created in, such as C:\\Users\\you\\Documents\\OneNote Notebooks.",
                         Default = question.Folder,
                     },
                 },
-                Required = question.OfferOneDrive ? [LocationField] : [LocationField, FolderField],
+                Required = offerOneDrive ? [LocationField] : [LocationField, FolderField],
             },
         };
     }
 
     /// <summary>
-    /// The dialog's outcome from the client's answer: <c>oneDrive</c> for that location (which Core refuses while the cloud
-    /// seam is closed, even if a client sends it unoffered); anything else means a local folder, read from the
-    /// <c>folder</c> field. Public for tests.
+    /// The dialog's outcome from the client's answer, when it offered <paramref name="oneDriveFolders"/> OneDrive folders.
+    /// <c>local</c> means a local folder, read from the <c>folder</c> field, as does no location when only a local folder was
+    /// offered; the exact value of an offered OneDrive folder means that folder. Anything else is a OneDrive answer with no
+    /// index, which Core refuses. Public for tests.
     /// </summary>
-    public static NotebookLocationResult Read(ElicitResult result)
+    public static NotebookLocationResult Read(ElicitResult result, int oneDriveFolders = 0)
     {
         ArgumentNullException.ThrowIfNull(result);
         switch (result.Action)
@@ -132,8 +138,21 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
             }
         }
 
-        return location == NotebookLocations.OneDrive
-            ? new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive)
-            : new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, folder);
+        if (location == NotebookLocations.Local || (location is null && oneDriveFolders == 0))
+        {
+            return new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, folder);
+        }
+
+        // Compared as text, so "00", "+1" or a label is never taken for an index.
+        int? chosen = null;
+        for (var i = 0; i < oneDriveFolders; i++)
+        {
+            if (location == NotebookLocations.OneDriveFolder(i))
+            {
+                chosen = i;
+            }
+        }
+
+        return new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive, OneDriveFolder: chosen);
     }
 }

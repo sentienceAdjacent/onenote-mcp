@@ -470,6 +470,28 @@ internal sealed class FakeGateway : IOneNoteGateway
         return Task.FromResult(OnCreateNotebook?.Invoke(folderPath) ?? CreatedNotebookId(CreateNotebookCalls.Count));
     }
 
+    /// <summary>Every OneDrive check and create (backlog 26), in order, as ("check" or "create", URL).</summary>
+    public List<(string Call, string Url)> CloudCalls { get; } = [];
+
+    /// <summary>Answers the OneDrive check with what it returns or throws; by default <c>0x80042006</c>, nothing there.</summary>
+    public Func<CancellationToken, Task<string>>? OnCloudCheck { get; set; }
+
+    /// <summary>Answers the OneDrive create with what it returns or throws; by default <see cref="CreatedNotebookId"/> 1.</summary>
+    public Func<CancellationToken, Task<string>>? OnCloudCreate { get; set; }
+
+    public Task<string> CheckCloudNotebookAsync(string url, CancellationToken ct)
+    {
+        CloudCalls.Add(("check", url));
+        return OnCloudCheck?.Invoke(ct)
+            ?? Task.FromException<string>(new OneNoteException(ErrorCode.Internal, "OpenHierarchy failed: hrFileDoesNotExist (0x80042006).", OneNoteHResults.FileDoesNotExist));
+    }
+
+    public Task<string> CreateCloudNotebookAsync(string url, CancellationToken ct)
+    {
+        CloudCalls.Add(("create", url));
+        return OnCloudCreate?.Invoke(ct) ?? Task.FromResult(CreatedNotebookId(1));
+    }
+
     /// <summary>Every <c>OpenPackage</c> call (story 3.8), in order.</summary>
     public List<(string Package, string Destination)> OpenPackageCalls { get; } = [];
 

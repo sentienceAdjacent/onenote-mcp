@@ -257,9 +257,8 @@ public sealed class HierarchyCreateRulesTests
     }
 
     [Fact]
-    public void CloudNotebookCreate_IsClosed_AndKnowsAUrl()
+    public void CloudNotebookCreate_KnowsAUrl()
     {
-        Assert.False(CloudNotebookCreate.Enabled);
         Assert.True(CloudNotebookCreate.IsUrl("https://d.docs.live.net/x/Documents"));
         Assert.False(CloudNotebookCreate.IsUrl(@"C:\Users\x\Documents"));
         Assert.False(CloudNotebookCreate.IsUrl(null));

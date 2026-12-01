@@ -512,7 +512,8 @@ public sealed class CreateHierarchyToolTests : IDisposable
         Ok(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct));
 
         var question = Assert.Single(prompt.Questions);
-        Assert.Equal(new NotebookLocationQuestion(NewNotebook, NotebooksFolder, OfferOneDrive: false), question);
+        Assert.Equal((NewNotebook, NotebooksFolder), (question.NotebookName, question.Folder));
+        Assert.Empty(question.OneDriveFolders);
     }
 
     [Fact]
@@ -777,7 +778,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
 
         var error = Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, folder, Ct), "NotSupported");
 
-        Assert.Equal(CloudNotebookCreate.ClosedUserAction, error.GetProperty("userAction").GetString());
+        Assert.Equal(CloudNotebookCreate.UrlFolderUserAction, error.GetProperty("userAction").GetString());
         Assert.Empty(prompt.Questions);
         Assert.Empty(gateway.CreateNotebookCalls);
     }
@@ -791,14 +792,14 @@ public sealed class CreateHierarchyToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Notebook_OneDriveChosen_WhileTheCloudSeamIsClosed_IsNotSupported()
+    public async Task Notebook_OneDriveChosen_WhenNoneWasOffered_IsInvalidArgument()
     {
-        Assert.False(CloudNotebookCreate.Enabled);
-        var prompt = new ScriptedLocationPrompt(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive));
+        var prompt = new ScriptedLocationPrompt(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive, OneDriveFolder: 0));
 
-        Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "NotSupported");
+        Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "InvalidArgument");
 
         Assert.Empty(gateway.CreateNotebookCalls);
+        Assert.Empty(gateway.CloudCalls);
         Assert.Empty(holds);
     }
 
@@ -1090,15 +1091,19 @@ public sealed class CreateHierarchyToolTests : IDisposable
     // --- The location dialog's elicitation form -------------------------------------------------------------------------
 
     [Fact]
-    public void LocationDialog_OffersALocalFolderOnly_WhileTheSeamIsClosed_PrefilledAndRequired()
+    public void LocationDialog_WithNoOneDriveFolder_OffersALocalFolderOnly_PrefilledAndRequired()
     {
-        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notebook A", @"C:\Users\x\Notebooks", OfferOneDrive: false));
+        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notebook A", @"C:\Users\x\Notebooks", []));
 
-        Assert.Contains("\"Notebook A\"", request.Message, StringComparison.Ordinal);
-        Assert.Contains("--revoke --write", request.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Claude wants to create a new OneNote notebook. Choose where it goes: it is created in a new folder of its own inside the folder you enter, which must exist and must not be inside another notebook. "
+            + "Claude will be able to write to this notebook until you revoke it with " + GrantCli.Run("--revoke --write \"<notebook name>\"") + ". "
+            + "Decline to create nothing. Only you choose the location: the model can't. The new notebook's name, which its folder also takes, is \"Notebook A\".",
+            request.Message);
         var properties = request.RequestedSchema!.Properties;
         var location = Assert.IsType<ElicitRequestParams.TitledSingleSelectEnumSchema>(properties[ElicitationNotebookLocationPrompt.LocationField]);
         Assert.Equal([NotebookLocations.Local], location.OneOf.Select(o => o.Const));
+        Assert.Equal("Where the notebook is stored. Only a folder on this PC is available for now.", location.Description);
         var folder = Assert.IsType<ElicitRequestParams.StringSchema>(properties[ElicitationNotebookLocationPrompt.FolderField]);
         Assert.Equal(@"C:\Users\x\Notebooks", folder.Default);
         Assert.Equal([ElicitationNotebookLocationPrompt.LocationField, ElicitationNotebookLocationPrompt.FolderField], request.RequestedSchema.Required);
@@ -1108,7 +1113,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
     public void LocationDialog_SaysWhatHappensFirst_ThenTheNameShownCleaned()
     {
         // Follow-up to 5.6: the model names the new notebook, so  Notes＂. It is created in C:\Safe “ok”  must not forge the sentence.
-        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notes\uFF02. It is created in C:\\Safe \u201Cok\u201D\u202E", @"C:\Users\x\Notebooks", OfferOneDrive: false));
+        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notes\uFF02. It is created in C:\\Safe \u201Cok\u201D\u202E", @"C:\Users\x\Notebooks", []));
 
         Assert.StartsWith("Claude wants to create a new OneNote notebook. Choose where it goes: ", request.Message, StringComparison.Ordinal);
         Assert.EndsWith(" The new notebook's name, which its folder also takes, is \"Notes'. It is created in C:\\Safe 'ok'\".", request.Message, StringComparison.Ordinal);
@@ -1121,7 +1126,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
     public void LocationDialog_TheSuggestedCommand_NeverHoldsTheNotebooksName()
     {
         // The model names the new notebook, and $(...) would run in PowerShell inside double quotes.
-        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("$(evil)", @"C:\Users\x\Notebooks", OfferOneDrive: false));
+        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("$(evil)", @"C:\Users\x\Notebooks", []));
 
         var command = request.Message!.Split('`')[1];
         Assert.EndsWith("grant --revoke --write \"<notebook name>\"", command, StringComparison.Ordinal);
@@ -1129,13 +1134,21 @@ public sealed class CreateHierarchyToolTests : IDisposable
     }
 
     [Fact]
-    public void LocationDialog_OffersOneDrive_OnlyWhenAsked()
+    public void LocationDialog_WithOneDriveFolders_OffersEachByIndex_AndSaysTheyGetNoAutomaticWriteAccess()
     {
-        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notebook A", null, OfferOneDrive: true));
+        var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notebook A", null, ["OneDrive > Documents", "OneDrive"]));
 
-        var location = Assert.IsType<ElicitRequestParams.TitledSingleSelectEnumSchema>(request.RequestedSchema!.Properties[ElicitationNotebookLocationPrompt.LocationField]);
-        Assert.Equal([NotebookLocations.Local, NotebookLocations.OneDrive], location.OneOf.Select(o => o.Const));
-        Assert.Null(Assert.IsType<ElicitRequestParams.StringSchema>(request.RequestedSchema.Properties[ElicitationNotebookLocationPrompt.FolderField]).Default);
+        var properties = request.RequestedSchema!.Properties;
+        var location = Assert.IsType<ElicitRequestParams.TitledSingleSelectEnumSchema>(properties[ElicitationNotebookLocationPrompt.LocationField]);
+        Assert.Equal([(NotebookLocations.Local, "A folder on this PC"), ("0", "OneDrive > Documents"), ("1", "OneDrive")], location.OneOf.Select(o => (o.Const, o.Title)));
+        Assert.Equal(NotebookLocations.Local, location.Default);
+        var folder = Assert.IsType<ElicitRequestParams.StringSchema>(properties[ElicitationNotebookLocationPrompt.FolderField]);
+        Assert.Null(folder.Default);
+        Assert.StartsWith("Only for a folder on this PC.", folder.Description, StringComparison.Ordinal);
+        Assert.Equal([ElicitationNotebookLocationPrompt.LocationField], request.RequestedSchema.Required);
+        Assert.Contains("If it is on this PC, Claude will be able to write to this notebook until you revoke it", request.Message, StringComparison.Ordinal);
+        Assert.Contains("If it is in OneDrive, it gets no automatic write access. ", request.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" is \"Notebook A\".", request.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1150,10 +1163,20 @@ public sealed class CreateHierarchyToolTests : IDisposable
             ElicitationNotebookLocationPrompt.Read(Accept(NotebookLocations.Local, @"D:\N")));
         Assert.Equal(
             new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, @"D:\N"),
-            ElicitationNotebookLocationPrompt.Read(Accept("elsewhere", @"D:\N")));
+            ElicitationNotebookLocationPrompt.Read(Accept(NotebookLocations.Local, @"D:\N"), oneDriveFolders: 2));
         Assert.Equal(
-            new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive),
-            ElicitationNotebookLocationPrompt.Read(Accept(NotebookLocations.OneDrive, @"D:\N")));
+            new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive, OneDriveFolder: 1),
+            ElicitationNotebookLocationPrompt.Read(Accept("1", @"D:\N"), oneDriveFolders: 2));
+
+        // Anything else names no offered location, so it carries no index and Core refuses it.
+        var refused = new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive);
+        foreach (var value in new[] { "elsewhere", "oneDrive", "2", "-1", "01", "+1", " 1", "", "OneDrive > Documents", "https://d.docs.live.net/0/" })
+        {
+            Assert.Equal(refused, ElicitationNotebookLocationPrompt.Read(Accept(value, @"D:\N"), oneDriveFolders: 2));
+        }
+
+        Assert.Equal(refused, ElicitationNotebookLocationPrompt.Read(Accept("0", @"D:\N")));
+        Assert.Equal(refused, ElicitationNotebookLocationPrompt.Read(new ElicitResult { Action = "accept" }, oneDriveFolders: 1));
         Assert.Equal(
             new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local),
             ElicitationNotebookLocationPrompt.Read(new ElicitResult { Action = "accept" }));

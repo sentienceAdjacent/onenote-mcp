@@ -1534,6 +1534,94 @@ public sealed class ComGatewayLifecycleTests
         Assert.Empty(app.Calls);
     }
 
+    // --- Backlog 26: a notebook in OneDrive --------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CloudNotebook_CheckAndCreate_SendTheUrl_WithNoParent_AndTheirOwnFileType(bool create)
+    {
+        const string url = "https://d.docs.live.net/0123456789abcdef/Documents/My Notes/Notebook A/";
+        var app = new FakeApplication { OnCall = _ => "{notebook}" };
+        using var gateway = Gateway(app, Settings());
+
+        Assert.Equal("{notebook}", create ? await gateway.CreateCloudNotebookAsync(url, Ct) : await gateway.CheckCloudNotebookAsync(url, Ct));
+
+        Assert.Equal(
+            [[url, string.Empty, create ? Com.Interop.CreateFileType.cftNotebook : Com.Interop.CreateFileType.cftNone]],
+            app.Calls.Where(c => c.Method == "OpenHierarchy").Select(c => c.Args));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(@"C:\Notebooks\Notebook A")]
+    [InlineData("http://d.docs.live.net/0123/Documents/Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/Notebook A")]
+    [InlineData("https://d.docs.live.net/0123/")]
+    [InlineData("https://d.docs.live.net/")]
+    [InlineData("https://d.docs.live.net//Notebook A/")]
+    [InlineData("https://d.docs.live.net/not-hex/Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Documents//Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/Notebook A//")]
+    [InlineData("https://d.docs.live.net/0123/./Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/../Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/Notebook A/?x=1/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/Notebook #1/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/Notebook%20A/")]
+    [InlineData("https://d.docs.live.net/0123/Doc%75ments/Notebook A/")]
+    [InlineData(@"https://d.docs.live.net/0123/Documents\x/Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Docu\x202Ements/Notebook A/")]
+    [InlineData("https://d.docs.live.net/0123/Documents/CON/")]
+    [InlineData("https://user@d.docs.live.net/0123/Documents/Notebook A/")]
+    [InlineData("https://d.docs.live.net:443/0123/Documents/Notebook A/")]
+    [InlineData("https://d.docs.live.net.example.org/0123/Documents/Notebook A/")]
+    [InlineData("https://contoso-my.sharepoint.com/personal/Documents/Notebook A/")]
+    [InlineData(" https://d.docs.live.net/0123/Documents/Notebook A/")]
+    public async Task CloudNotebook_AnyOtherAddress_IsInvalidArgument_BeforeCom_NeverQuotingIt(string url)
+    {
+        var app = new FakeApplication { OnCall = _ => "{notebook}" };
+        using var gateway = Gateway(app, Settings());
+
+        foreach (var ex in new[]
+        {
+            await Assert.ThrowsAsync<OneNoteException>(() => gateway.CheckCloudNotebookAsync(url, Ct)),
+            await Assert.ThrowsAsync<OneNoteException>(() => gateway.CreateCloudNotebookAsync(url, Ct)),
+        })
+        {
+            Assert.Equal(ErrorCode.InvalidArgument, ex.Code);
+            Assert.DoesNotContain("docs.live", ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("0123", ex.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(app.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CloudNotebook_NeitherCall_IsRetriedAfterADisconnect(bool create)
+    {
+        const string url = "https://d.docs.live.net/0123/Documents/Notebook A/";
+        var app = new FakeApplication { OnCall = _ => throw new COMException("gone", RpcServerUnavailable) };
+        using var gateway = Gateway(app, Settings());
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => create ? gateway.CreateCloudNotebookAsync(url, Ct) : gateway.CheckCloudNotebookAsync(url, Ct));
+
+        Assert.Equal(ErrorCode.ComUnavailable, ex.Code);
+        Assert.Single(app.Calls);
+    }
+
+    [Fact]
+    public async Task CloudNotebook_NothingThere_KeepsItsHResult()
+    {
+        var app = new FakeApplication { OnCall = _ => throw new COMException("x", OneNoteHResults.FileDoesNotExist) };
+        using var gateway = Gateway(app, Settings());
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => gateway.CheckCloudNotebookAsync("https://d.docs.live.net/0123/Documents/Notebook A/", Ct));
+
+        Assert.Equal(OneNoteHResults.FileDoesNotExist, ex.ComHResult);
+    }
+
     // --- Story 3.8: OpenPackage and OpenHierarchy of an existing path ---------------------------------------------------
 
     [Fact]
