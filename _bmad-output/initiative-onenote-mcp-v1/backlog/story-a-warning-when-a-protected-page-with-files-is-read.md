@@ -42,5 +42,5 @@ Verify: unit tests on the FakeGateway show it for a protected page with an attac
 
 - Filed 2026-12-01 from backlog 36.
 - Answered (Phill, Inbox, 2026-12-01): the code is `fileCopyMayRemain`, and only `get_page_content` carries it. Writes also read such a page, under the write grant alone, and return less (AD-21).
-- Answered (built 2026-12-01): it says "may": one sample, one attachment; recordings weren't tried in a protected section.
+- Answered (built 2026-12-01): it says "may": few samples. The live check (2026-12-01, one run) saw a recording's copy named in the same place; its content wasn't checked.
 - Not checked: what makes the copy (the read, or opening the page in OneNote), and how long it lives past 10 min.

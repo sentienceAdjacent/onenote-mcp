@@ -45,6 +45,8 @@ Unit (FakeGateway): a protected page with an attachment, and with a recording, a
 
 A throwaway protected section, unlocked: a page with a .txt warns, a page with a recording warns, one without files doesn't, a plain page with a .txt doesn't. Optional, read-only: count the files in the seen folder before opening the page, after opening it and after the read, to tell what makes the copy. Phill deletes the section.
 
+**Live check result** (2026-12-01, about 22:35 UTC, with Phill; combined build of 37, 41 and 42; local throwaway notebook; one run). Protected section, unlocked, read grant (once) by dialog: a page holding both a .txt and a recording gave one `fileCopyMayRemain` and no other warning; a protected page without files, and one with only lines we had added, gave none; a plain page with a .txt gave none. Both files' `pathCache` was under `OneNote\16.0\Exported\{GUID}\DNT` in the temp folder (third form), in the same `{GUID}` folder as backlog 36's run; the recording's content wasn't hashed. Not checked: a page with only a recording or only a .txt; what makes the copy; its life past 10 min. An earlier read attempt, after 40 min and with the section locked, gave `ObjectNotFound` (`0x80042014`) for the page just after the hierarchy had listed the pages; not looked into.
+
 ## Spine
 
 AD-9 Warnings (the code), AD-21 Files on a protected page (built, the tools, "may", by path; the recording limit), with the README Limits and the guide's warning table; all three name the third `pathCache` form. The README adds Microsoft's statement that recordings can't be password-protected (findings). Fable review before the text is final.
