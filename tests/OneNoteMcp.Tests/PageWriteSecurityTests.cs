@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Xml.Linq;
 using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Xml;
 using Xunit;
@@ -18,6 +19,69 @@ public sealed class PageWriteSecurityTests : IDisposable
     private readonly TempDirectory temp = new();
 
     public void Dispose() => temp.Dispose();
+
+    // --- Page-level items without an ID (AD-17; backlog 37) ---------------------------------------------------------------
+
+    /// <summary>What a write without a read grant may hold directly under the root, by name: new content and definitions.</summary>
+    private static readonly string[] AllowedChildren = ["TagDef", "QuickStyleDef", "Outline", "Image", "InkDrawing", "InsertedFile", "MediaFile"];
+
+    private static readonly string[] RefusedChildren = ["XPSFile", "Meta", "MediaPlaylist", "MeetingInfo", "PageSettings", "Title", "FutureObject"];
+
+    private static readonly string[] RefusedRootAttributes =
+    [
+        "dateTime", "selected", "isSubPage", "pageLevel", "isCollapsed", "isUnread", "isIndexed", "hasFutureContent", "stationeryName",
+        "name", "lastModifiedTime", "isCurrentlyViewed", "isInRecycleBin", "style", "quickStyleIndex", "lang",
+    ];
+
+    [Fact]
+    public void SendsPageLevelItem_EveryChildOfTheSchemasPage_IsAllowedOrRefusedByName()
+    {
+        var (children, _) = SchemaPage();
+
+        Assert.Equal(children.Order(StringComparer.Ordinal), AllowedChildren.Concat(RefusedChildren).Order(StringComparer.Ordinal));
+        Assert.All(AllowedChildren, name => Assert.False(PageWriteScan.SendsPageLevelItem(WithChild(name)), name));
+        Assert.All(RefusedChildren, name => Assert.True(PageWriteScan.SendsPageLevelItem(WithChild(name)), name));
+    }
+
+    [Fact]
+    public void SendsPageLevelItem_EveryAttributeOfTheSchemasPage_ButId_IsRefused()
+    {
+        var (_, attributes) = SchemaPage();
+
+        Assert.Equal(attributes.Order(StringComparer.Ordinal), RefusedRootAttributes.Append("ID").Order(StringComparer.Ordinal));
+        Assert.All(RefusedRootAttributes, name => Assert.True(PageWriteScan.SendsPageLevelItem($"<one:Page {Ns} ID=\"p\" {name}=\"1\" />"), name));
+    }
+
+    [Theory]
+    [InlineData("<one:Page {0} ID=\"p\" />", false)] // an empty page: accepted as before (backlog 28, L3)
+    [InlineData("<one:Page {0} xmlns:x=\"urn:x\" ID=\"p\" />", false)]
+    [InlineData("<Page xmlns=\"http://schemas.microsoft.com/office/onenote/2013/onenote\" ID=\"p\"><Title /></Page>", true)] // no prefix
+    [InlineData("<one:Page {0} ID=\"p\"><!-- c --><one:Outline /><one:Title /></one:Page>", true)] // any position
+    [InlineData("<one:Page {0} ID=\"p\"><one:title /></one:Page>", true)]
+    [InlineData("<one:Page {0} ID=\"p\"><Outline /></one:Page>", true)] // no namespace: not OneNote's Outline
+    [InlineData("<one:Page {0} ID=\"p\"><x:Outline xmlns:x=\"urn:x\" /></one:Page>", true)]
+    [InlineData("<one:Page {0} ID=\"p\" xml:lang=\"en-US\" />", true)]
+    [InlineData("<one:Page {0} xmlns:x=\"urn:x\" x:ID=\"p\" />", true)]
+    [InlineData("<one:Page {0} ID=\"p\"><one:Outline><one:OEChildren><one:OE><one:Meta name=\"m\" content=\"c\" /></one:OE></one:OEChildren></one:Outline></one:Page>", false)] // inside new content
+    [InlineData("<one:Section {0} name=\"s\"><one:Title /></one:Section>", false)] // not a one:Page: Validate refuses it
+    [InlineData("<one:Page xmlns:one=\"http://schemas.microsoft.com/office/onenote/2010/onenote\"><one:Title /></one:Page>", false)] // likewise
+    public void SendsPageLevelItem_LooksAtTheRootAndItsChildrenOnly(string format, bool sends) =>
+        Assert.Equal(sends, PageWriteScan.SendsPageLevelItem(format.Replace("{0}", Ns, StringComparison.Ordinal)));
+
+    private static string WithChild(string name) => $"<one:Page {Ns} ID=\"p\"><one:{name} /></one:Page>";
+
+    /// <summary>The child elements and the attributes the vendored 2013 schema gives <c>one:Page</c>, attribute groups included.</summary>
+    private static (IReadOnlyList<string> Children, IReadOnlyList<string> Attributes) SchemaPage()
+    {
+        XNamespace xsd = "http://www.w3.org/2001/XMLSchema";
+        var schema = XDocument.Load(RepoPaths.Combine("src", "OneNoteMcp.Xml", "Schema", "OneNoteApplication_2013.xsd")).Root!;
+        var page = schema.Elements(xsd + "complexType").Single(t => (string?)t.Attribute("name") == "Page");
+        var groups = page.Elements(xsd + "attributeGroup").Select(g => (string?)g.Attribute("ref"))
+            .Select(name => schema.Elements(xsd + "attributeGroup").Single(g => (string?)g.Attribute("name") == name));
+        return (
+            [.. page.Descendants(xsd + "element").Select(e => (string)e.Attribute("name")!)],
+            [.. groups.Prepend(page).SelectMany(g => g.Elements(xsd + "attribute")).Select(a => (string)a.Attribute("name")!)]);
+    }
 
     // --- DOCTYPE ---------------------------------------------------------------------------------------------------------
 

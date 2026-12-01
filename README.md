@@ -119,7 +119,7 @@ No tool can create a grant. `list_grants` shows them all, and the plugin blocks 
 - **A new notebook on this PC** made with `create_notebook` gets its write grant automatically, because you chose its place in the dialog. One made in your OneDrive doesn't: the first write to it raises the dialog above. A place in OneDrive that already has a saved write grant (say, of a notebook you deleted) is refused, until you remove that grant with `grant --revoke --write`.
 - **Revoke a write grant** with `OneNoteMcp grant --revoke --write "Notebook name"`; it revokes the notebook's permanent-delete grant too. The next write to that notebook asks again. If `settings.json` is invalid because two grants have the same key, the matching `--revoke` still runs and removes them all.
 - A grant follows the notebook's path. Closing and reopening the notebook, or renaming it in OneNote, keeps it; moving or renaming its folder, or its OneDrive item, changes the path, and `list_grants` then shows the grant as `notebookNotOpen` until you grant the new location.
-- **In a password-protected section**, the write grant is enough to write, and it never lets Claude read the section. Without your read grant for the section, Claude can only add new content there, since it can't see what it would change, and `delete_page_content` is refused until you grant a read.
+- **In a password-protected section**, the write grant is enough to write, and it never lets Claude read the section. Without your read grant for the section, Claude can only add new content there (and can't set or change a page's title), since it can't see what it would change, and `delete_page_content` is refused until you grant a read.
 
 ### Permanent-delete grants
 
