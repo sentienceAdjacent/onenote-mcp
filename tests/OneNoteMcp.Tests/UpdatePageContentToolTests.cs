@@ -628,6 +628,154 @@ public sealed class UpdatePageContentToolTests : IDisposable
         await AssertRefusedAsync();
     }
 
+    // --- Page-level items without an ID (AD-17; backlog 37, Phill 2026-12-01) --------------------------------------------
+
+    private const string IdlessTitle = "<one:Title><one:OE><one:T>Replaced</one:T></one:OE></one:Title>";
+
+    /// <summary>Items a write may not send there: a body, or, starting with a space, root attributes.</summary>
+    private static readonly Dictionary<string, string> PageLevelItems = new(StringComparer.Ordinal)
+    {
+        ["Title"] = IdlessTitle,
+        ["Title attributes"] = "<one:Title showDate=\"false\" showTime=\"false\"><one:OE><one:T></one:T></one:OE></one:Title>",
+        ["PageSettings"] = "<one:PageSettings color=\"#FFEECC\" />",
+        ["Meta"] = "<one:Meta name=\"m\" content=\"c\" />",
+        ["XPSFile"] = "<one:XPSFile xpsFileIndex=\"0\"><one:Data>AAAA</one:Data></one:XPSFile>",
+        ["MediaPlaylist"] = "<one:MediaPlaylist><one:MediaReference mediaID=\"{5E900000-0000-4000-8000-0000000000AA}\" /></one:MediaPlaylist>",
+        ["MeetingInfo"] = "<one:MeetingInfo broadcastActive=\"false\" />",
+        ["FutureObject"] = "<one:FutureObject />",
+        ["name"] = " name=\"Replaced\"",
+        ["dateTime"] = " dateTime=\"2020-01-01T00:00:00.000Z\"",
+        ["pageLevel"] = " pageLevel=\"2\"",
+        ["isSubPage"] = " isSubPage=\"true\"",
+        ["isCollapsed"] = " isCollapsed=\"true\"",
+        ["isUnread"] = " isUnread=\"true\"",
+        ["stationeryName"] = " stationeryName=\"s\"",
+        ["lastModifiedTime"] = " lastModifiedTime=\"2020-01-01T00:00:00.000Z\"",
+        ["lang"] = " lang=\"en-US\"",
+        ["style"] = " style=\"color:red\"",
+        ["quickStyleIndex"] = " quickStyleIndex=\"1\"",
+    };
+
+    public static TheoryData<string> PageLevelItemNames => [.. PageLevelItems.Keys];
+
+    private static string WithItem(string item, string pageId)
+    {
+        var sent = PageLevelItems[item];
+        return sent[0] == ' '
+            ? Sent(NewOutline(string.Empty), pageId).Replace("<one:Page ", "<one:Page" + sent + " ", StringComparison.Ordinal)
+            : Sent(sent, pageId);
+    }
+
+    [Theory]
+    [MemberData(nameof(PageLevelItemNames))]
+    public async Task ProtectedWithoutAReadGrant_APageLevelItemWithoutAnId_IsReadNotGranted_BeforeThePageIsRead(string item)
+    {
+        var prompt = new FakePrompt();
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() =>
+            UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), VaultPageId, WithItem(item, VaultPageId), null, null, Ct));
+
+        Assert.Equal(ErrorCode.ReadNotGranted, ex.Code);
+        Assert.Equal(UpdatePageContentWrite.ReadFirstUserAction, ex.UserAction);
+        Assert.Contains(ProtectedId, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Replaced", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(gateway.PageCalls);
+        Assert.Empty(prompt.Order);
+        await AssertRefusedAsync();
+    }
+
+    [Theory]
+    [MemberData(nameof(PageLevelItemNames))]
+    public async Task ProtectedWithAReadGrant_APageLevelItem_IsWritten(string item)
+    {
+        GrantVaultRead();
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, WithItem(item, VaultPageId), null, null, Ct);
+
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Theory]
+    [MemberData(nameof(PageLevelItemNames))]
+    public async Task InAPlainSection_APageLevelItem_IsWritten(string item)
+    {
+        await UseCase().ExecuteAsync(new ToolCallContext("c"), PageId, WithItem(item, PageId), null, null, Ct);
+
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    public static TheoryData<string, string> NewContent => new()
+    {
+        { "Outline", NewOutline(string.Empty) },
+        { "Image", "<one:Image><one:Data>AAAA</one:Data></one:Image>" },
+        { "InkDrawing", "<one:InkDrawing><one:Data>AAAA</one:Data></one:InkDrawing>" },
+        { "InsertedFile", @"<one:InsertedFile pathSource=""C:\a.txt"" preferredName=""a.txt"" />" },
+        { "MediaFile", @"<one:MediaFile pathSource=""C:\a.wav"" preferredName=""a.wav"" />" },
+        { "QuickStyleDef", "<one:QuickStyleDef index=\"7\" name=\"h1\" font=\"Calibri\" fontSize=\"16.0\" />" + NewOutline("quickStyleIndex=\"7\"") }, // Q1
+        { "TagDef", "<one:TagDef index=\"7\" name=\"To Do\" type=\"0\" symbol=\"3\" />" + NewOutline(string.Empty) }, // Q1
+    };
+
+    [Theory]
+    [MemberData(nameof(NewContent))]
+    public async Task ProtectedWithoutAReadGrant_NewContentAndDefinitions_AreWritten(string kind, string body)
+    {
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
+
+        var success = await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), VaultPageId, Sent(body, VaultPageId), null, null, Ct);
+
+        Assert.Equal(kind is "InsertedFile" or "MediaFile" ? 1 : 0, prompt.FileQuestions.Count);
+        Assert.Contains("readBackWithheld", success.Warnings.Select(w => w.Code));
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ProtectedWithAOnceWindowOpenedDuringTheCall_ATitleWithoutAnId_IsReadNotGranted_ARetryWrites()
+    {
+        var readAccess = NewReadAccess(gateway);
+        var opened = MidCallGrant.OpenWindowDuringCall(gateway, clock, readAccess, VaultSection(), "Vault");
+        var sent = Sent(IdlessTitle, VaultPageId);
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => UseCase(readAccess: readAccess).ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, null, null, Ct));
+
+        Assert.True(opened());
+        Assert.Equal(ErrorCode.ReadNotGranted, ex.Code);
+        await AssertRefusedAsync();
+
+        gateway.OnGetHierarchy = null;
+        await UseCase(readAccess: readAccess).ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, null, null, Ct);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ProtectedWithAOnceWindowReGivenUnderTheLock_ATitleWithoutAnId_IsReadNotGranted_ByTheRecheck()
+    {
+        var readAccess = NewReadAccess(gateway);
+        var opened = await MidCallGrant.RegiveWindowUnderTheLockAsync(gateway, clock, readAccess, VaultSection(), "Vault", writeLock);
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() =>
+            UseCase(readAccess: readAccess).ExecuteAsync(new ToolCallContext("c"), VaultPageId, Sent(IdlessTitle, VaultPageId), null, null, Ct));
+
+        Assert.True(opened());
+        Assert.Single(holds);
+        Assert.Equal(ErrorCode.ReadNotGranted, ex.Code);
+        Assert.Empty(gateway.PageCalls);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ProtectedByAnExportRoot_WithoutAReadGrant_ATitleWithoutAnId_IsReadNotGranted_BeforeThePageIsRead()
+    {
+        Self(ProtectedId, $"<one:Section {Ns} name=\"Vault\" ID=\"{ProtectedId}\" path=\"C:\\exports\\Vault.one\" />");
+        TestSettings.SetExportRoots(temp.Combine("settings.json"), @"C:\exports");
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() =>
+            UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, Sent(IdlessTitle, VaultPageId), null, null, Ct));
+
+        Assert.Equal(ErrorCode.ReadNotGranted, ex.Code);
+        Assert.Empty(gateway.PageCalls);
+        await AssertRefusedAsync();
+    }
+
     [Fact]
     public async Task D180_ProtectedByAnExportRoot_WithoutAReadGrant_AnObjectId_IsReadNotGranted_SayingWhy_BeforeThePageIsRead()
     {
