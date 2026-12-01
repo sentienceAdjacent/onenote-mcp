@@ -93,7 +93,17 @@ public sealed partial class JournalGuard
     internal bool DeniesCommand(string tool, string? command) =>
         !string.IsNullOrEmpty(command) && NamesJournal(command) && !IsBackupCopyOut(tool, command);
 
-    private bool NamesJournal(string command) => Names(command) || Names(CommandText.Plain(command, folders));
+    private bool NamesJournal(string command)
+    {
+        try
+        {
+            return Names(command) || CommandText.Plain(command, folders).Any(Names);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true; // Not checked in time, so denied: the settings checks have already passed.
+        }
+    }
 
     private bool Names(string command) =>
         OwnJournal().IsMatch(command)

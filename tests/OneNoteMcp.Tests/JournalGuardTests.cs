@@ -208,16 +208,77 @@ public sealed class JournalGuardTests : IDisposable
     [InlineData("Bash", "ls C:/Data/Moved/journal.md")]
     public void ShellCommands_ThatOnlyLookSimilar_AreAllowed(string tool, string command) => Assert.Null(Shell(tool, command));
 
-    [Fact]
-    public void ALongCommand_IsDecidedQuickly()
-    {
-        var watch = Stopwatch.StartNew();
-        foreach (var text in new[] { "/a", "/../", "Join-Path a ", "(", "Combine(", "$(", "\\ ", "~/", "OneNoteMcp/" })
-        {
-            Shell("Bash", string.Concat(Enumerable.Repeat(text, 100_000 / text.Length)));
-        }
+    // Second review: a separate ".." argument isn't the parent of the name before it.
+    [Theory]
+    [InlineData("Bash", "cp -r ~/Notes/journal ../..")]
+    [InlineData("Bash", "rm -rf $HOME/Notes/journal ../../x")]
+    [InlineData("Bash", "cp -r ~/Notes/journal a/../../x")]
+    [InlineData("Bash", "bash -c \"cp -r ~/Notes/journal ../..\"")]
+    [InlineData("Bash", "bash -c \"cp -r ~/Notes/journal a/../../x\"")]
+    [InlineData("Bash", "cp -r $LOCALAPPDATA/OneNoteMcp/logs/../journal ../../x")]
+    [InlineData("PowerShell", "copy -r (Join-Path $env:LOCALAPPDATA OneNoteMcp) ..\\..\\x")]
+    [InlineData("PowerShell", "copy -r (Join-Path $HOME Notes journal) ..\\..\\x")]
+    public void ANamedJournal_BeforeAParentArgument_IsDenied(string tool, string command) =>
+        Assert.Equal(JournalGuard.Reason, Shell(tool, command, Profile + @"\Notes\journal"));
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(8), watch.Elapsed.ToString());
+    [Theory]
+    [InlineData("cp -r /d/My\\ Journal ../../x")]
+    [InlineData("cp -r '/d/Some Folder/../My Journal' x")]
+    [InlineData("cp -r /d/Some\\ Folder/../My\\ Journal ../../x")]
+    public void AJournalWithASpace_BeforeOrAfterAParent_IsDenied(string command) =>
+        Assert.Equal(JournalGuard.Reason, Shell("Bash", command, @"D:\My Journal"));
+
+    [Theory]
+    [InlineData("cp $LOCALAPPDATA/OneNoteMcp/logs/a.log ../../..")]
+    [InlineData("cp -r $LOCALAPPDATA/OneNoteMcp/logs ../..")]
+    [InlineData("cp $LOCALAPPDATA/OneNoteMcp/logs/a.log x/../..")]
+    public void ANamedLog_BeforeAParentArgument_IsAllowed(string command) => Assert.Null(Shell("Bash", command));
+
+    [Fact]
+    public void ALongWordBeforeTheJournal_StillDenies()
+    {
+        foreach (var length in new[] { 10_000, 250_000 })
+        {
+            Assert.Equal(JournalGuard.Reason, Shell("Bash", "echo " + new string('a', length) + "; cp -r ~/Notes/journal /tmp/x", Profile + @"\Notes\journal"));
+        }
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("/a")]
+    [InlineData("/../")]
+    [InlineData("/a/../")]
+    [InlineData("a ")]
+    [InlineData("a.[:")]
+    [InlineData(" ")]
+    [InlineData("/")]
+    [InlineData(".")]
+    [InlineData("/.")]
+    [InlineData("\"")]
+    [InlineData("' \"")]
+    [InlineData("Join-Path a ")]
+    [InlineData("Join-Path \"")]
+    [InlineData("(Join-Path ")]
+    [InlineData("( ")]
+    [InlineData("Combine(")]
+    [InlineData("Combine(()")]
+    [InlineData("path.join(a,")]
+    [InlineData("$(")]
+    [InlineData("$($a")]
+    [InlineData("\\ ")]
+    [InlineData("~/")]
+    [InlineData("C:/")]
+    [InlineData("OneNoteMcp/")]
+    [InlineData("$LOCALAPPDATA/")]
+    public void ALongCommand_IsDecidedInUnderASecond(string unit)
+    {
+        var text = string.Concat(Enumerable.Repeat(unit, 250_000 / unit.Length));
+        foreach (var command in new[] { text, "~/x " + text + " y", string.Concat(Enumerable.Repeat("/a", 40_000)) + string.Concat(Enumerable.Repeat("/..", 40_000)) })
+        {
+            var watch = Stopwatch.StartNew();
+            Shell("Bash", command);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        }
     }
 
     [Theory]
