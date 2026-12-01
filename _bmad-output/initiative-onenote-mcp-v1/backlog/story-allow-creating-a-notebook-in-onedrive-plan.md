@@ -3,7 +3,7 @@ title: 'Allow creating a notebook in OneDrive'
 type: 'feature'
 ticket: '26'
 created: '2026-12-01'
-status: built
+status: done
 baseline_revision: 'bf9d2d9fddc2bf01616327e4843b4dc602352d1a'
 route: 'full'
 route_source: 'auto'
