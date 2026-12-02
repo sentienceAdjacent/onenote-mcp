@@ -16,8 +16,9 @@ namespace OneNoteMcp.Server.Hooks;
 /// <c>OneNoteMcp.exe</c>, <c>OneNoteMcp.dll</c> or a path ending in one, quoted or not, or <c>dotnet run</c> of the
 /// <c>OneNoteMcp.Server</c> project then <c>--</c>, followed by <c>grant</c>), and one that runs
 /// <c>uninstall</c> the same way, whose <c>--purge</c> deletes <c>settings.json</c> and every grant in it: only the user
-/// runs them. A bare <c>uninstall</c> only prints its usage, so denying it too costs nothing. Best effort: an
-/// obfuscated shell command gets past it (AD-6 Limits; the README says so).
+/// runs them. A bare <c>uninstall</c> only prints its usage, so denying it too costs nothing. Last, it denies what
+/// <see cref="JournalGuard"/> guards: the recovery journal (backlog 41). Best effort: an obfuscated shell command gets
+/// past it (AD-6 Limits; the README says so).
 /// </summary>
 public static partial class SettingsGuard
 {
@@ -39,7 +40,12 @@ public static partial class SettingsGuard
     /// <summary>The deny reason for <paramref name="hookInput"/>, or null to allow. Never throws.</summary>
     /// <param name="hookInput">Claude Code's PreToolUse JSON: <c>{tool_name, tool_input}</c>.</param>
     /// <param name="settingsPath">The server's resolved <c>settings.json</c> path (<c>SettingsStore.Path</c>).</param>
-    public static string? Decide(string? hookInput, string settingsPath)
+    /// <param name="journalPath">
+    /// Reads the journal folder the server uses now (<c>journal.path</c>, else the default). Called only after the settings
+    /// checks; when it is null or throws, only the default journal folder is guarded.
+    /// </param>
+    /// <param name="folders">The Windows folders for the journal checks; null is this user's.</param>
+    public static string? Decide(string? hookInput, string settingsPath, Func<string>? journalPath = null, GuardFolders? folders = null)
     {
         try
         {
@@ -55,13 +61,20 @@ public static partial class SettingsGuard
             var tool = nameElement.GetString()!;
             if (FileTools.Contains(tool))
             {
-                return IsSettingsPath(String(input, "file_path"), settingsPath) || IsSettingsPath(String(input, "notebook_path"), settingsPath) ? Reason : null;
+                string?[] paths = [String(input, "file_path"), String(input, "notebook_path")];
+                return paths.Any(p => IsSettingsPath(p, settingsPath)) ? Reason
+                    : JournalGuard.Create(journalPath, settingsPath, folders) is var files && paths.Any(files.DeniesFile) ? JournalGuard.Reason
+                    : null;
             }
 
             if (ShellTools.Contains(tool))
             {
                 var command = String(input, "command");
-                return NamesSettings(command, settingsPath) ? Reason : RunsGrant(command) ? GrantReason : RunsPurge(command) ? PurgeReason : null;
+                return NamesSettings(command, settingsPath) ? Reason
+                    : RunsGrant(command) ? GrantReason
+                    : RunsPurge(command) ? PurgeReason
+                    : JournalGuard.Create(journalPath, settingsPath, folders).DeniesCommand(tool, command) ? JournalGuard.Reason
+                    : null;
             }
 
             return null;
@@ -94,15 +107,7 @@ public static partial class SettingsGuard
             return false;
         }
 
-        string full;
-        try
-        {
-            full = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            full = path;
-        }
+        var full = ToolPath(path);
 
         if (string.Equals(full, Full(settingsPath), StringComparison.OrdinalIgnoreCase))
         {
@@ -151,7 +156,20 @@ public static partial class SettingsGuard
         return folders;
     }
 
-    private static bool IsIn(string full, string folder) =>
+    /// <summary>A file tool's path as a full path: environment variables expanded, the path itself when it can't be resolved.</summary>
+    internal static string ToolPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return path;
+        }
+    }
+
+    internal static bool IsIn(string full, string folder) =>
         string.Equals(Path.TrimEndingDirectorySeparator(full), folder, StringComparison.OrdinalIgnoreCase)
         || full.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
         || full.StartsWith(folder + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
@@ -176,7 +194,7 @@ public static partial class SettingsGuard
     /// </summary>
     public static bool RunsPurge(string? command) => !string.IsNullOrEmpty(command) && PurgeInvocation().IsMatch(command);
 
-    private static string Full(string path)
+    internal static string Full(string path)
     {
         try
         {

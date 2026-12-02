@@ -16,7 +16,10 @@ if (args.Length > 0 && args[0] == "hook")
     try
     {
         if (args.Length > 1 && args[1] == "guard-settings"
-            && SettingsGuard.Decide(await Console.In.ReadToEndAsync(), new SettingsStore().Path) is { } reason)
+            && SettingsGuard.Decide(
+                await Console.In.ReadToEndAsync(),
+                SettingsStore.ResolvePath(Environment.GetEnvironmentVariable),
+                () => new SettingsStore().Read().Journal.Path) is { } reason)
         {
             Console.Out.Write(SettingsGuard.DenyOutput(reason));
         }
