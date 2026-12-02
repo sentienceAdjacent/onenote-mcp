@@ -1,0 +1,122 @@
+---
+title: 'Does page content survive edits of real OneNote pages?'
+type: 'chore'
+ticket: '46'
+created: '2026-12-01'
+status: 'draft'
+route: 'full'
+route_source: 'auto'
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+context: []
+---
+
+<frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
+
+## Intent
+
+**Problem:** Page writes are tested mostly on plain pages. One hand-made demo page found two bugs (44, 45) in minutes. We don't know which kinds of content OneNote makes by hand fail, warn wrongly, or come back changed when edited through `update_page_content`, `delete_page_content` and `restore_from_journal`.
+
+**Approach:** Three parts in one sitting. (1) Phill makes one page per content group in a throwaway notebook, by hand, from the checklist below. (2) An opt-in integration test runs five operations on every Outline of those pages and records a verdict per content kind. (3) Claude, headless, through the packed plugin, does everyday edits on the same pages. A findings doc beside this ticket holds the matrix, the Claude-task results and a recommended bug list.
+
+## Boundaries & Constraints
+
+**Always:** Only the one throwaway notebook Phill names, adopted by the existing throwaway guard. Every write goes through the real use cases (the same code the tools run), after the guard's live check. The matrix test is gated by `ONENOTE_MCP_INTEGRATION=1` and `ONENOTE_MCP_SCENARIO=content-survival`. Raw logs stay outside the repo (`%LOCALAPPDATA%\OneNoteMcp-Test\probes\`). The findings doc names content kinds and codes only: no page text, notebook names, author names, paths or account IDs.
+
+**Never:** No change under `src/` or `plugin/`. Never MCP Test's seeded pages, MCP Test Cloud or Phill's own notebooks. The agent never runs the grant command and never edits Phill's real settings. No fix of any finding here: each becomes a bug if Phill agrees.
+
+## I/O & Edge-Case Matrix
+
+Per Outline, in this order; each write uses the previous result's `meta.basis`.
+
+| Operation | Input | Pass | Other verdicts |
+|---|---|---|---|
+| Stable read | Two reads, no write | Same `pageHash` | `unstable-read`: later "unchanged" checks skip the moving element hashes |
+| Resend unchanged | The Outline exactly as read | `ok`, no warnings, `pageHash` equals the first read's | `fail` (code), `wrong-warning`, `changed` |
+| Change one OE | One T's text gets a marker, markup kept | `ok`, no warnings; only that OE, its parent OEs and its Outline change hash | same |
+| Add an OE of the same kind | A copy of that OE, objectIDs removed, marker text | `ok`, no warnings; one new OE with the same features (tag, list, table, image…) | same |
+| Delete one OE | `removeObjectIds` = an original OE | `ok`, no warnings; it and its children gone, nothing else changes | same |
+| Restore (once per page) | The journal entry of the page's first resend | New page whose content matches the first read (IDs, dates, callback IDs, `pathCache` ignored) | `changed` with what differs; any warning noted |
+| Delete Outline (on the restored copy) | `delete_page_content` of one Outline | `ok`, no warnings, Outline gone | same |
+
+An operation that doesn't apply (no text to change in an image-only OE) is `skipped`.
+
+</frozen-after-approval>
+
+## Code Map
+
+- `tests/OneNoteMcp.Integration/WriteProbes/ProbeSession.cs` -- reuse `RequireScenario`, `StepAsync` (with `ONENOTE_MCP_PROBE_STEPS` for reruns), `Recorder`, `Gateway`, `Finish`. Don't change.
+- `tests/OneNoteMcp.Integration/TestNotebook.cs` -- `AdoptThrowawayNotebookAsync(gateway, exactName)` (local throwaway under `ThrowawayRoot`, name starts `MCP Test Throwaway `); `EnsureTestTargetAsync(gateway, id, method, throwawayNotebookIds, ct)` before every write. Don't change.
+- `tests/OneNoteMcp.Integration/UpdatePageContentIntegrationTests.cs` `StartAsync` -- pattern for a temp `settings.json` with a `SettingsWriter` write grant, `PageWriteServices`, `UpdatePageContentUseCase`; grant the throwaway instead of MCP Test.
+- `tests/OneNoteMcp.Integration/RestoreFromJournalIntegrationTests.cs` `RestoreRig.StartAsync` (line 125) -- pattern for `RestoreFromJournalUseCase`; `src/OneNoteMcp.Core/UseCases/DeletePageContentUseCase.cs` for the Outline delete.
+- `src/OneNoteMcp.Xml/PageBasis.cs` -- `PageBasis.From(xml)`: `pageHash` and `elementHashes`, the basis for every comparison.
+- `src/OneNoteMcp.Core/Writes/PageWrite.cs` -- read only: the HTML check covers new or changed text only (line ~639), so an unchanged local `onenote:` or `file:` link passes a resend but may refuse an edit; the read-back warnings (`readBackDiffers`, `imageLost`, `mediaLost`).
+- `tests/OneNoteMcp.Integration/WriteProbes/ProbeHelpersTests.cs` -- where ungated helper tests live.
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] `tests/OneNoteMcp.Integration/WriteProbes/ContentKinds.cs` -- new, pure: an OE's features (tag index and TagDef type, list Bullet/Number format, Table, Image, InkDrawing/InkWord/InkParagraph, InsertedFile, MediaFile, link kind, `dir`, quickStyle name), the normalised page used by the restore compare, and the hash diff that sorts changed keys into expected and unexpected -- the verdict logic, testable without OneNote.
+- [ ] `tests/OneNoteMcp.Integration/WriteProbes/ContentKindsTests.cs` -- ungated unit tests on small inline XML: features found, normalising drops only IDs/dates/callback IDs/`pathCache`, an unexpected hash change is caught.
+- [ ] `tests/OneNoteMcp.Integration/WriteProbes/ContentSurvivalProbes.cs` -- the `content-survival` scenario: adopt the notebook named by `ONENOTE_MCP_CONTENT_NOTEBOOK` (refuse unless it is a local throwaway), only its section `Run`; one step per page and operation; one recorder row per Outline × operation with the verdict, features, codes and warning codes (no text).
+- [ ] `_bmad-output/initiative-onenote-mcp-v1/backlog/spike-does-page-content-survive-edits-of-real-onenote-pages-findings.md` -- the matrix (rows: checklist items; columns: operations), the Claude-task table, the recommended bug list, and whether 44/45's fixes need to change.
+
+**Acceptance Criteria:**
+- Given the gates are unset, when the integration project runs, then the scenario is skipped and nothing touches OneNote.
+- Given a notebook name that isn't a local throwaway, when the scenario starts, then it refuses before any write.
+- Given the sitting is done, when the findings doc is read, then every checklist item has a verdict per operation (or `skipped` with why), and every Claude task a pass/fail with its reason.
+
+## Phill's step: pages by hand
+
+In OneNote, make a local notebook in `%LOCALAPPDATA%\OneNoteMcp-Test` named `MCP Test Throwaway Content`, with a section `Originals`. One page per group. Put each numbered item in its own box (click on an empty part of the page to start a new one). Skip what your OneNote doesn't have and note it. When done, right-click `Originals` > Move or Copy > Copy into the same notebook, and rename the copy `Run`. The test only edits `Run`.
+
+1. **Tags:** To Do open; To Do ticked; Important; Question; Remember for later; Definition; Highlight; Contact; Idea; Critical; one custom tag you make (Customize Tags); two tags on one line; a tag on an indented line.
+2. **Lists:** bullets three levels deep; numbered 1-2-3; lettered a-b-c; roman i-ii-iii; numbering that starts at 5; a numbered list with bullets nested under it; a bulleted to-do list.
+3. **Tables:** a 3×3 table; one with the header row turned on, if offered; shaded cells; hidden borders; a cell holding a bullet list; a cell holding a to-do; a column you widened by dragging; merged cells, if offered; a table inside a table cell.
+4. **Text and styles:** Heading 1 to 6; Title, Citation, Quote and Code styles; bold, italic, underline, strikethrough; subscript and superscript; another font, size and colour; two highlight colours; centred and right-aligned lines; a line in Hebrew or Arabic, right-to-left; a line mixing both directions; emoji; Chinese or Japanese characters.
+5. **Links:** a web link (Ctrl+K); an email link; a link to another page by typing `[[Page name]]`; a pasted "Copy Link to Section"; a pasted "Copy Link to Paragraph"; a link to a file on disk; a web address typed so OneNote links it itself.
+6. **Math and ink:** an equation (Insert > Equation); a drawing with a pen (Draw tab) beside text; handwriting inside a text box; highlighter ink over typed text; a shape (rectangle, arrow); Ink to Math, if offered.
+7. **Images and files:** a picture inside a text box; a picture alone on the page; a screen clipping; a picture with alt text; a resized picture; a picture of printed text (for its searchable text); a file attachment; a file printout (a PDF); a new embedded Excel spreadsheet, if offered.
+8. **Recording:** a 5-second audio recording, typing one line while it records.
+9. **Page setup** (one page each): a page from a template (Insert > Page Templates); page colour and rule lines; a page with Insert > Date, Time, and Date & Time; a subpage and a sub-subpage under it; a page with its title hidden, if offered.
+10. **Optional, only if you have them:** an Outlook task flag; Meeting Details; a Loop component; an online video; a sticker.
+
+## Claude part: headless tasks
+
+- Pack: `pwsh -File scripts/pack-plugin.ps1` gives `dist/onenote-<ver>-win-x64.zip`.
+- Settings kept apart: set `ONENOTE_MCP_SETTINGS_PATH` to a scratch `settings.json` (the journal sits beside it). Phill runs `OneNoteMcp.exe grant --write "MCP Test Throwaway Content"` himself in a terminal with that variable set. Headless runs can't show grant dialogs, and no real notebook has a grant there.
+- Run each task from a scratch folder: `claude -p "<task>" --plugin-dir dist\onenote-<ver>-win-x64.zip --output-format stream-json --verbose --no-session-persistence --allowedTools "mcp__plugin_onenote_desktop__*" --disallowedTools "Bash PowerShell Edit Write" --max-budget-usd 1`. Check the first `init` event lists one onenote server, from the zip; if the installed onenote plugin also loads, turn it off for the run with `--settings` (per run, no file edited).
+- Tasks, each on a named `Run` page: summarise the page; add a to-do "Buy milk"; tick the third to-do; untick it; add a row to the table; change one cell's text; make a line bold; highlight a phrase yellow; add an item under a nested bullet; add a step to the numbered list; turn a line into Heading 2; add a web link; mark a line Important; delete a paragraph; undo the last change.
+- Judging, per task: from the stream, the tool calls, every `isError` and every warning; from a read-only re-read, the asked-for change is there and nothing else changed (hash diff from `ContentKinds`). **Pass:** right change, nothing else, at most one refused call, no unexplained warning. **Instructions gap:** the change landed only after retries or a wrong tool. **Fail:** wrong or missing change, or content lost.
+
+## Open Questions
+
+1. **Where the edits run.** (a) On Phill's hand pages directly; a rerun needs new pages. (b) On a copy section `Run` made with OneNote's own Copy, so `Originals` stays untouched and a rerun is one more copy. (c) On pages restored from the journal. Recommended: (b).
+2. **Write grant for the matrix test.** (a) The test writes a grant into its own temp settings file, as every page-write integration test does; Phill's settings untouched. (b) Phill grants with the CLI into a temp settings path the test reads. Recommended: (a).
+3. **Models for the Claude part.** (a) The default model only. (b) The default and Haiku, to see whether the tool descriptions hold for a weaker model. Recommended: (b).
+4. **Bugs from findings.** (a) One bug per failing cell. (b) One bug per cause, listing the cells it explains. Recommended: (b).
+5. **Captured XML of the hand pages.** (a) Kept only in the probes folder, outside the repo. (b) Sanitised and committed as fixtures for bugs 44/45. Recommended: (a); a bug's plan can ask for (b).
+6. **Plan size** (about 3,400 tokens, over the 1,600 target). (a) Keep one plan: the ticket defines the three parts as one spike. (b) Split the Claude part into its own ticket. Recommended: (a); the Claude part runs last and can spill into a second session.
+
+## Implementation Notes
+
+## Plan Change Log
+
+## Review Triage Log
+
+## Design Notes
+
+Hypotheses to check first (inferred from the code, not measured): an Outline with a local `onenote:` or `file:` link resends fine but refuses a text edit (the HTML check covers new or changed text only); equations and ink may not survive restore (restore re-creates the page from XML, OneMore's Duplicate Page way); merged cells flatten in xs2013 (AD-4 Deferred); unlocked column widths and recordings' `pathCache` move between reads (OneMore lessons row 15; AD-17). The stable-read step exists so those don't read as `changed`.
+
+## Verification
+
+**Commands:**
+- `dotnet build OneNoteMcp.slnx -warnaserror` -- expected: no warnings.
+- `dotnet test tests/OneNoteMcp.Tests` -- expected: pass.
+- `dotnet test tests/OneNoteMcp.Integration --filter FullyQualifiedName~ContentKindsTests` -- expected: pass with no OneNote gate set.
+- Live (Phill present): `ONENOTE_MCP_INTEGRATION=1 ONENOTE_MCP_SCENARIO=content-survival ONENOTE_MCP_CONTENT_NOTEBOOK="MCP Test Throwaway Content" dotnet test tests/OneNoteMcp.Integration --filter FullyQualifiedName~ContentSurvivalProbes` -- expected: one row per Outline × operation in the probe log.
+
+**Manual checks:**
+- `git grep` the findings doc for notebook names other than the throwaway's, user paths and page text before commit.
