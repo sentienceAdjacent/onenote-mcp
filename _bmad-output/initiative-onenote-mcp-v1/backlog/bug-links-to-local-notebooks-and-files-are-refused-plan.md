@@ -3,7 +3,7 @@ title: 'Links to local notebooks and files are refused'
 type: 'bugfix'
 ticket: '47'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
