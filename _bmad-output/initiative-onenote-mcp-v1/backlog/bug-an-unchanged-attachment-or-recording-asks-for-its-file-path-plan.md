@@ -3,7 +3,7 @@ title: 'An unchanged attachment or recording asks for its file path'
 type: 'bugfix'
 ticket: '49'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'oneshot'
 route_source: 'auto'
 review: 'quick'
