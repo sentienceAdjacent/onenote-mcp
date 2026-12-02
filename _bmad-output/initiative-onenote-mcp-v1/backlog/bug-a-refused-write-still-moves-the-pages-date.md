@@ -16,7 +16,7 @@ estimate: ""
 
 ## Description
 
-An `update_page_content` that OneNote refused as `InvalidXml` (0x80042001) still moved the page's `lastModifiedTime` (03:05:21 to 03:06:52), with the content hash unchanged (2026-12-01, measured, local throwaway notebook `MCP Test Throwaway Content`, hand-made pages, server at v0.11.0-rc.1 with the spike branch's test code, one run). A model that retries with its old basis then gets `StaleWrite`, which says the page changed, though nothing on it did. The `InvalidXml` error's `userAction` says only to fix the XML and retry.
+An `update_page_content` that OneNote refused as `InvalidXml` (0x80042001) can still move the page's `lastModifiedTime` (03:05:21 to 03:06:52 once), with the content hash unchanged (2026-12-01, measured, local throwaway notebook `MCP Test Throwaway Content`, hand-made pages, server at v0.11.0-rc.1 with the spike branch's test code). In the clean matrix run it happened on 2 of 39 refusals, both on the Tags page; the other 37, including 14 refused by OneNote for the same cause, left the date alone (the log's `dateMovedOnFailure`). When it happens, a model that retries with its old basis gets `StaleWrite`, which says the page changed, though nothing on it did. The `InvalidXml` error's `userAction` says only to fix the XML and retry.
 
 ## Acceptance Criteria
 
