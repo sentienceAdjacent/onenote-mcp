@@ -3,7 +3,7 @@ title: 'Permanently deleting a recycled section is refused as a stale write'
 type: 'bugfix'
 ticket: '56'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
