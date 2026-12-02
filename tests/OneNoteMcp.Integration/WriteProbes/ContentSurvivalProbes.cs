@@ -443,9 +443,13 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
     private static void Row(ProbeSession s, PageRun run, string outlineId, string op, XElement outline, Outcome write, HashDiff diff, Read after, object extra, bool landed)
     {
         var basisMatchesRead = write.Code is null && run.Basis?.PageHash == after.Basis.PageHash;
-        if (write.Code is null && write.Success?.Meta.Basis is null)
+        var dateMovedOnFailure = write.Code is not null && run.Basis is not null && run.Basis.LastModifiedTime != after.Basis.LastModifiedTime;
+        if (write.Code is not null || write.Success?.Meta.Basis is null)
         {
-            run.Basis = ToCore(after.Basis); // no meta.basis came back: the next write uses the read-back's
+            // No meta.basis came back, or the write failed: the next write uses the read-back's. A refused write can still
+            // move the page's lastModifiedTime (measured 2026-12-01: InvalidXml did), so keeping the old basis would make
+            // every later operation on the page a StaleWrite that says nothing about its own content.
+            run.Basis = ToCore(after.Basis);
         }
 
         s.Recorder.Row($"{run.Label}-{op}-{outlineId}", Q, "UpdatePageContent", new { page = run.Label, outline = outlineId, op }, write.Attempt, new
@@ -458,6 +462,7 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
             removed = diff.Removed.Count,
             basisFromResult = write.Success?.Meta.Basis is not null,
             basisMatchesRead,
+            dateMovedOnFailure,
             extra,
         }, ContentKinds.Verdict(write.Code, write.Warnings, diff, landed));
     }
