@@ -3,7 +3,8 @@ using System.Xml;
 namespace OneNoteMcp.Xml;
 
 /// <summary>
-/// The one change the server makes to page XML it sends (backlog 2; Phill, 2026-11-15): the <c>z</c> attribute is cut
+/// The first of the two changes the server makes to page XML it sends (backlog 2; Phill, 2026-11-15; the other is
+/// <see cref="SentDefinitions"/>, backlog 45): the <c>z</c> attribute is cut
 /// from every <c>one:Position</c>. Resending an Outline with its <c>z</c>, even the value just read, makes OneNote
 /// re-stack the page's Outlines, which changes the hash of Outlines the caller didn't send; sent without <c>z</c>,
 /// nothing moves (Z probe 57, 2026-11-15 sitting). Only an unprefixed <c>z</c> on a <c>Position</c> in the 2013
