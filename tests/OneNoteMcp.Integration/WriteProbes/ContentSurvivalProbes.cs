@@ -522,9 +522,13 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
         }
     }
 
+    /// <summary>The temp-copy names this run's reads returned, as the server keeps them (backlog 49).</summary>
+    private static readonly IssuedPathCaches IssuedCaches = new();
+
     private static async Task<Read> ReadAsync(ProbeSession s, string pageId)
     {
         var xml = await s.Gateway.GetPageContentAsync(pageId, CorePageInfo.Basic, Ct);
+        IssuedCaches.Remember(pageId, xml); // as get_page_content does, so a resent attachment's temp copy isn't new (backlog 49)
         return new Read(XDocument.Parse(xml).Root!, PageBasis.From(xml));
     }
 
@@ -612,7 +616,8 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
                 gateway,
                 access,
                 new ReadAccess(gateway, store.Read, writer: null, TimeProvider.System),
-                new PageSnapshot(gateway, new JournalStore(store.Read)));
+                new PageSnapshot(gateway, new JournalStore(store.Read)),
+                IssuedCaches);
             return new Rig(
                 new UpdatePageContentUseCase(services, pipeline),
                 new DeletePageContentUseCase(services, pipeline),

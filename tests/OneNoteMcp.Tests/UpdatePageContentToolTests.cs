@@ -199,6 +199,39 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Single(gateway.UpdateCalls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecordingResentExactlyAsRead_AsksNothing_OnlyWithTheReadsMemory(bool remembered)
+    {
+        // Backlog 49 (live 2026-12-02: no dialog through the server): pathSource matches the write's own read, and the
+        // pathCache OneNote renamed since is one this server's read returned. Spike 46's rig wrote without that memory and
+        // was refused. The attachment's twins are AnAttachmentResentAsAReadReturnedIt_NeedsNoDialog_ThoughOneNoteRenamedItsTempCopy
+        // and AnAttachmentWithATempNameNoReadReturned_StillAsks.
+        var issued = new IssuedPathCaches();
+        gateway.Pages[PageId] = WithRecording(Read, temp.Combine("{1}.bin"));
+        var read = await new GetPageContentUseCase(gateway, Services(gateway).ReadAccess, remembered ? issued : null).ExecuteAsync(new ToolCallContext("r"), PageId, false, Ct);
+        gateway.Pages[PageId] = WithRecording(Read, temp.Combine("{2}.bin"));
+        var basis = PageBasis.From(read.Xml!);
+        var prompt = new FakePrompt();
+        var call = UseCase(issued: issued).ExecuteAsync(
+            new ToolCallContext("c", Prompt: prompt), PageId, Sent(OutlineOf(read.Xml!, 40)), new PageWriteBasis(basis.LastModifiedTime, basis.PageHash, basis.ElementHashes), null, Ct);
+
+        if (remembered)
+        {
+            var success = await call;
+            Assert.Empty(prompt.Order);
+            Assert.Empty(success.Warnings);
+            Assert.Single(gateway.UpdateCalls);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<FilePathsUnconfirmed>(() => call);
+            Assert.Single(prompt.FileQuestions);
+            await AssertRefusedAsync();
+        }
+    }
+
     [Fact]
     public async Task ARecordingGoneAfterTheWrite_IsOk_WithMediaLost_AndItsEntryIsBinaryIncomplete()
     {
