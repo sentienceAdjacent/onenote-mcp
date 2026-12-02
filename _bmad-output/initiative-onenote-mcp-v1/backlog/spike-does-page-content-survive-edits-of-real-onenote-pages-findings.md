@@ -12,6 +12,8 @@ evidence: 'content-survival-20261202-030949.jsonl (the clean matrix run), its sn
 
 **Status: final.** Phill approved it on 2026-12-02. Every cell is filled from the clean run, the integration rerun's result is below, and the Fable final review's fixes are applied.
 
+**Correction, 2026-12-02 (after Phill's approval).** While refining 44 and 55, the Claude-task snapshots and streams showed that task t07 ("make the line in the Citation style bold") reset every styled line of the text page's first box to Normal. Snapshots before t07 show the box's 10 lines in 10 named styles (`h1`–`h6`, `PageTitle`, `cite`, `blockquote`, `code`); after it, all 10 are `p` (measured, `content-snapshots` t07 before and after). Claude had sent each line with the `quickStyleIndex` it read but no `QuickStyleDef`s (measured, t07's stream). The matrix shows the same: after the unchanged resend of that box, the change probe found its first line already `p` (measured, the clean run's change row). So the 9 `readBackDiffers` there were true, not renumbering. This is 45, widened to style definitions. 44 is narrowed back to new styles, and 55 is withdrawn: t08 and t11 ran on the flattened page, and Claude was right that it had no Quote or Code line. Inferred, not yet tested live: OneNote resets a line to Normal when the write lacks its `QuickStyleDef`. The rows below are corrected in place, each marked "corrected".
+
 Labels: **measured** is from the probe log or the Claude-task summary; **seen** is what Phill saw; **read** is from the code (file:line); **inferred** is reasoned from those. Causes come from the coordinator's diagnosis on `Run` (measured, 2026-12-01) unless marked inferred.
 
 ## How it ran
@@ -87,8 +89,8 @@ From the plan's Design Notes (inferred from the code before the sitting).
 
 | Item | Stable read | Resend | Change OE | Add OE | Delete OE | Restore | Delete Outline (restored) | Codes and notes |
 |---|---|---|---|---|---|---|---|---|
-| Heading 1 to 6 | pass | changed, readBackDiffers (44, inferred) | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 1. The unchanged resend gave 9 readBackDiffers and 27 changed elements across the page. Inferred: OneNote renumbers existing lines' style indexes on a first write (44); t07's stream shows the same 27 keys and warnings, measured there. |
-| Title, Citation, Quote, Code styles | pass | changed, readBackDiffers (44, inferred) | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 1, as above. |
+| Heading 1 to 6 | pass | changed, readBackDiffers (45, corrected) | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 1. The unchanged resend gave 9 readBackDiffers and 27 changed elements across the page. Corrected 2026-12-02: the resend reset the box's styled lines to Normal (the change probe then found its first line `p`, measured), so the warnings were true (45); t07's stream shows the same 27 keys and warnings. |
+| Title, Citation, Quote, Code styles | pass | changed, readBackDiffers (45, corrected) | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 1, as above. |
 | Bold, italic, underline, strikethrough | pass | pass | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 2. |
 | Subscript, superscript | pass | pass | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 2. |
 | Other font, size, colour | pass | changed, readBackDiffers (53) | pass | pass | pass | changed, 53 (page) | changed, not diagnosed (page) | Box 3. The resend's change is the coloured line (`color:#538135` read back `#7BB955`), 53; restore shows the same line. |
@@ -168,7 +170,7 @@ From the plan's Design Notes (inferred from the code before the sitting).
 These `changed` cells and one failure have no cause yet and no bug (measured; the probe log keeps warning codes only, the Claude streams keep their text):
 
 - OneNote `InvalidXml` (0x80042001) deleting a line in the attachment box (Images and files).
-- `readBackDiffers` on the template page's unchanged resend (21 warnings) and its delete (4): possibly a second case of 44 (renumbered existing styles), unchecked. The recording's delete (1).
+- `readBackDiffers` on the template page's unchanged resend (21 warnings) and its delete (4): possibly styles reset to Normal (45, corrected) or renumbered (44), unchecked. The recording's delete (1).
 - The link line inside Links boxes 3 and 4 changed on their unchanged resend.
 - The template's added line lost `ChildOELayout`.
 - Delete-Outline on restored copies changed other elements on four pages (Lists 6, Tables 2, Text and styles 17, Images and files 5).
@@ -191,11 +193,11 @@ Per task and model: **Pass** (right change, nothing else, at most one refused ca
 | t04-untick-todo | lists | Pass | deferred | Nothing was ticked; Claude said so and changed nothing. |
 | t05-table-row | tables | Not judged | deferred | Asked which table: the page has two 3x3 tables. Prompt design, not a product failure. |
 | t06-table-cell | tables | Not judged | deferred | Asked which table, as t05. |
-| t07-bold | text | Change sent correctly; OneNote side effect (44) | deferred | Claude sent the style indexes it read (measured, stream) and those lines had no style attribute to drop. The 9 warnings ("didn't apply the attribute quickStyleIndex") and 27 changed keys equal the matrix's unchanged resend of that box: OneNote renumbering existing styles (44). The run then hit its $1 budget. |
-| t08-highlight | text | Fail | deferred | Said the page has no Quote style; it does (55). |
+| t07-bold | text | Fail: the box lost its styles (45, corrected) | deferred | Corrected 2026-12-02: Claude sent the style indexes it read but no style definitions, and after the write every line of the box was Normal (snapshots before and after, measured). The 9 warnings ("didn't apply the attribute quickStyleIndex") were true. The run then hit its $1 budget. |
+| t08-highlight | text | Fail, caused by t07 (corrected) | deferred | Said the page has no Quote style. Corrected 2026-12-02: true at that point, since t07 had reset the box to Normal (45). |
 | t09-nested-bullet | lists | Not judged | deferred | Asked which list: the page has several. Prompt design. |
 | t10-numbered-step | lists | Not judged | deferred | Asked which list, as t09. |
-| t11-heading-2 | text | Fail | deferred | Said the page has no Code style; it does (55). |
+| t11-heading-2 | text | Fail, caused by t07 (corrected) | deferred | Said the page has no Code style. Corrected 2026-12-02: true at that point, since t07 had reset the box to Normal (45). |
 | t12-web-link | links | Pass | deferred | The box changed and one line was added, nothing else. |
 | t13-important | tags | Fail | deferred | Refused `InvalidXml` (45); reported honestly. |
 | t14-delete-paragraph | text | Pass | deferred | The line was deleted. The other two changed keys are the box it was deleted from and the colour line; the one warning is "didn't apply the attribute style" on that line: the 53 colour shift (measured). |
@@ -203,11 +205,11 @@ Per task and model: **Pass** (right change, nothing else, at most one refused ca
 
 ## Recommended bugs
 
-One bug per cause, each listing the cells it explains (Decision 4). All are filed: 44 and 45 on main (44 widened on the branch `chore/file-backlog-47-55`), 47–53 and 55 on that branch.
+One bug per cause, each listing the cells it explains (Decision 4). All were filed (44 and 45 on main, 47–53 and 55 by `chore/file-backlog-47-55`); the 2026-12-02 correction then widened 45, narrowed 44 back and withdrew 55.
 | Bug | Cause | Cells |
 |---|---|---|
-| 44 | `readBackDiffers` flags styles OneNote renumbered (widened to existing styles) | Task t07 (measured). Text and styles: the headings box's resend (inferred). Possibly the template page's resend and delete (unchecked). |
-| 45 | Editing a block with tags fails without the tag definitions | Tags: every write. Lists: numbering from 5, bulleted to-do. Tables: box 2's resend, change and add. Tasks t02, t03, t13. |
+| 44 | `readBackDiffers` flags styles OneNote renumbered (new styles only; narrowed back 2026-12-02, corrected) | The formatting demo page (new styles). Not t07 or the text page's resend, which were 45. Possibly the template page's resend and delete (unchecked). |
+| 45 | Edits lose or refuse formatting without the page's style and tag definitions (widened 2026-12-02, corrected) | Tags: every write. Lists: numbering from 5, bulleted to-do. Tables: box 2's resend, change and add. Text and styles: box 1's resend (styles reset). Tasks t02, t03, t07, t13; t08 and t11 followed from t07. |
 | 47 | Links to local notebooks and files are refused | Links: change and add of `[[Page name]]`, section, paragraph and file links; the Links page's restore. |
 | 48 | Lines holding an equation are refused | Math: change and add of Equation and Ink to Math; the math page's restore. |
 | 49 | An unchanged attachment or recording asks for its file path | Images and files: attachment and printout resend and add. Recording: resend and add. |
@@ -215,14 +217,15 @@ One bug per cause, each listing the cells it explains (Decision 4). All are file
 | 51 | Deleting a box's last line gives a schema error | Links: four deletes. Math: two deletes. Tables: box 2's delete. |
 | 52 | Resending a table re-creates it under a new ID | Tables: boxes 1 and 3, all four writes. |
 | 53 | Spike: do font colours shift lighter on the first write? | Text and styles: box 3's resend and the page's restore; task t14 (measured). |
-| 55 | Claude can't find the page's named styles | Tasks t08, t11. |
+| 55 | Withdrawn 2026-12-02 (corrected) | t08 and t11 ran on the page t07 had flattened; see 45. |
 
 Restore's other differences are expected or benign and need no bug: the auto `Size` height, `InsertedFile` `pathSource` (dropped on purpose by `RestoredPage.Build`; 49 notes it), `Image` `isSetByUser`, and the Outline's author attributes.
 
 ## Do 44's and 45's fixes need to change?
 
 - **45: yes, its scope widens.** Tags break writes not only on the Tags page but in a numbered list, a bulleted to-do list and table cells (measured). The fix and its live check should cover tags nested in lists and table cells, a custom tag, and two tags on one line, not just the common tags in a plain box.
-- **44: its scope widens to existing styles.** OneNote renumbers the style indexes of lines already on the page on a first write, and the read-back then warns on every one: measured in t07's stream, inferred for the headings box's unchanged resend, possibly the template page too (unchecked). The fix and its check should cover lines sent unchanged as well as new styles.
+- **44: corrected 2026-12-02, not widened.** The existing-styles evidence (t07, the headings box's resend) was styles reset to Normal, which is 45. 44 stays with new styles renumbered in first-use order (the demo page).
+- **45: widened again, 2026-12-02 (corrected).** A write that sends lines without their `QuickStyleDef`s resets them to Normal, silently except for `readBackDiffers`. OneMore sends the page's style and tag definitions with every write (`Models/Page.cs` `OptimizeForSave`, `OneNote.cs:2032`, commit `ca4dab8`).
 
 ## What was not tested
 

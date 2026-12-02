@@ -46,3 +46,4 @@ Verify: unit tests on captured XML of a page with an attachment and a recording:
 
 - Filed 2026-12-01 from spike 46; Phill approved filing it (Inbox, 2026-12-01). Evidence: the spike's findings doc `spike-does-page-content-survive-edits-of-real-onenote-pages-findings.md` (beside the spike 46 ticket, on branch `spike/backlog-46-page-content`).
 - Measured: the `WriteNotGranted` on an unchanged resend, for both kinds. Inferred: the `pathSource` suspicion. Read, from the code: `RestoredPage.Build` removes `pathSource` on purpose; whether that came from backlog 35 wasn't checked.
+- OneMore (commit `ca4dab8`, 2026-12-02 review): before writing it drops top-level page parts whose hash hasn't changed (`Models/Page.cs` `OptimizeForSave`), so an untouched attachment is never resent; and it refuses to write while a recording is in progress (`HasActiveMedia`). Option for the plan: leave unchanged `InsertedFile`/`MediaFile` out of the write. Research note row 32.

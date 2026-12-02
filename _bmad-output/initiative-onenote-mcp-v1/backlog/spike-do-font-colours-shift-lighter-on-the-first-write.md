@@ -39,3 +39,4 @@ Verify: a findings note beside this ticket saying whether the shift happens with
 
 - Filed 2026-12-01 from spike 46; Phill approved filing it (Inbox, 2026-12-01). Evidence: the spike's findings doc `spike-does-page-content-survive-edits-of-real-onenote-pages-findings.md` (beside the spike 46 ticket, on branch `spike/backlog-46-page-content`).
 - Measured: the colour change on first write and on restore, and later writes keeping it, once. Inferred: the dark-mode cause. Not recorded: whether the write warned `readBackDiffers` for it.
+- OneMore (commit `ca4dab8`, 2026-12-02 review): TechNote "Colors" says the XML always holds light-mode colours and switching modes never rewrites it; a colour entered in dark mode is stored converted. `#538135` is in its palette table (`UI/ColorPicker/ColorPalette.cs`), and its dark-mode counterpart there is `#6CAA46`, not the `#7BB955` we read back, so a plain dark-mode swap doesn't explain it (read). Research note row 35.
