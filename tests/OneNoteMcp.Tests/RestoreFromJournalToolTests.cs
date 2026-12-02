@@ -687,6 +687,23 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Contains("example.com", Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("<a href=\"onenote:///C:/Users/me/N/S.one#P&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;end\">p</a>")]
+    [InlineData("<a href=\"onenote:S.one#P&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;base-path=C:/Users/me/N\">p</a>")]
+    [InlineData("<a href=\"onenote:///\\\\host\\share\\N\\S.one#P\">p</a>")]
+    [InlineData("<a href=\"file:///C:/x/a.docx\">f</a>")]
+    [InlineData("<a href=\"file://host/share/a.docx\">f</a>")]
+    public async Task TextWithALocalOrNetworkLink_Restores_WithNoDialog(string html)
+    {
+        // Backlog 47 (Phill, 2026-12-02, Q2): restore never asks, whatever the link's target.
+        XNamespace one = OneNoteXml.Namespace2013;
+        var entryId = WriteEntry(Plain() with { Xml = After(p => p.Descendants(one + "T").First().Value = html) });
+
+        Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Contains("href=", Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnHtmlBlock_IsDroppedAndCountedAsOther_EvenWithInlineData_AndNestedInAnOE()
     {

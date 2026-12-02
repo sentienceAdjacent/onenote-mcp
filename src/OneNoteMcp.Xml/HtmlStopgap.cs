@@ -6,12 +6,13 @@ namespace OneNoteMcp.Xml;
 /// <summary>
 /// The HTML stopgap's scan of one <c>one:T</c>'s HTML (Phill, 2026-11-12, until the <c>html-local-ref</c> probe shows
 /// what OneNote fetches). An allowlist (Phill, 2026-11-12, after the bypass review of <c>e0ba25b</c>): an entity .NET can't decode left after the last stage refuses the text, and at every stage
-/// of entity decoding, the text is refused for a <c>file:</c> URL, a comment, declaration or processing instruction
+/// of entity decoding, the text is refused for a <c>file:</c> URL anywhere but as the href of an <c>a</c> tag (backlog 47), a comment, declaration or processing instruction
 /// (<c>&lt;!</c>, <c>&lt;?</c>), or any tag or attribute outside the small set OneNote's own page text uses
 /// (<see cref="AllowedTags"/>, <see cref="GlobalAttributes"/>, <c>href</c> on <c>a</c>, and <c>face</c>, <c>size</c>,
 /// <c>color</c> on <c>font</c>). An attribute value is refused for a backtick (old IE quotes with it), an entity
 /// reference .NET can't decode left after the last stage (such as <c>&amp;lpar;</c>), an <c>href</c> that isn't an
-/// absolute http, https or mailto URL or an allowed <c>onenote:</c> link, or a <c>style</c> with any CSS function but
+/// absolute http, https or mailto URL, an allowed <c>onenote:</c> link, or a <c>file:</c> link or <c>onenote:</c> link to
+/// a local or network notebook in the forms <see cref="LocalLink"/> allows (backlog 47), or a <c>style</c> with any CSS function but
 /// an rgb or hsl colour (so no <c>url()</c>), a backslash escape or an at-rule. Text that still changes after five
 /// rounds of decoding is refused. Tags are found twice, by an HTML5-style tokenizer (quotes, <c>/</c> separators) and
 /// by a plain regex scan, and both results count. Refusing too much is the safe failure here.
@@ -107,13 +108,22 @@ internal static class HtmlStopgap
 
         foreach (var stage in stages)
         {
-            if (FileUrl.IsMatch(stage) || MarkupDeclaration.IsMatch(stage) || NonAsciiTagStart.IsMatch(stage)
-                || DisallowedEndTag.IsMatch(stage))
+            if (MarkupDeclaration.IsMatch(stage) || NonAsciiTagStart.IsMatch(stage) || DisallowedEndTag.IsMatch(stage))
             {
                 return true;
             }
 
-            if (Tokenize(stage).Concat(NaiveTags(stage)).Any(IsRefused))
+            var tokenized = Tokenize(stage);
+            var naive = NaiveTags(stage).ToList();
+            if (tokenized.Concat(naive).Any(IsRefused))
+            {
+                return true;
+            }
+
+            // Backlog 47 (Phill, 2026-12-02): a file: URL may stand only as the href of an a tag, which IsRefused(Tag) has
+            // checked as a file link. Every file: in this stage must be inside such an href, as both scans see them.
+            var files = FileUrl.Count(stage);
+            if (files > 0 && (files != FileUrlsInHrefs(tokenized) || files != FileUrlsInHrefs(naive)))
             {
                 return true;
             }
@@ -121,6 +131,90 @@ internal static class HtmlStopgap
 
         return false;
     }
+
+    /// <summary>
+    /// The link targets that <paramref name="text"/>'s <c>a</c> tags name (backlog 47): each href that is a
+    /// <c>file:</c> link or an <c>onenote:</c> link to a local or network notebook, at every stage of entity
+    /// decoding and as both scans see the tags. Other hrefs add nothing; callers run <see cref="IsRefused(string)"/> first.
+    /// </summary>
+    public static IReadOnlyList<LinkTarget> LinkTargets(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var targets = new List<LinkTarget>();
+        foreach (var stage in Stages(text) ?? [text])
+        {
+            foreach (var tag in Tokenize(stage).Concat(NaiveTags(stage)))
+            {
+                if (!tag.Name.Equals("a", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var (name, value) in tag.Attributes)
+                {
+                    if (!name.Equals("href", StringComparison.OrdinalIgnoreCase) || value is null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var v in Stages(value) ?? [value])
+                    {
+                        if (LocalLink(v) is { } target && !targets.Contains(target))
+                        {
+                            targets.Add(target);
+                        }
+                    }
+                }
+            }
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// The link targets that are really on a page read (backlog 47 review): the <c>href</c> values of the <c>a</c> tags in
+    /// <paramref name="text"/> as OneNote returned it, found by one parse, with no extra round of decoding of the text (so
+    /// escaped markup such as <c>&amp;lt;a href=…&amp;gt;</c> shown as text names nothing). An href counts only when every
+    /// entity-decoding stage of the value itself names the same target, and only when both scans see it. The read side of
+    /// <see cref="PageWriteScan.NewLinkTargets"/>: counting less here only means more dialogs.
+    /// </summary>
+    public static IReadOnlyList<LinkTarget> ReadLinkTargets(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var tokenized = HrefTargets(Tokenize(text));
+        var naive = HrefTargets(NaiveTags(text));
+        return [.. tokenized.Where(naive.Contains).Distinct()];
+
+        static List<LinkTarget> HrefTargets(IEnumerable<Tag> tags)
+        {
+            var found = new List<LinkTarget>();
+            foreach (var tag in tags.Where(t => t.Name.Equals("a", StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (var (name, value) in tag.Attributes)
+                {
+                    if (!name.Equals("href", StringComparison.OrdinalIgnoreCase) || value is null || Stages(value) is not { } stages)
+                    {
+                        continue;
+                    }
+
+                    var targets = stages.Select(LocalLink).ToList();
+                    if (targets[0] is { } target && targets.All(t => t == target))
+                    {
+                        found.Add(target);
+                    }
+                }
+            }
+
+            return found;
+        }
+    }
+
+    /// <summary>How many <c>file:</c> matches the <c>href</c> values of these <c>a</c> tags hold.</summary>
+    private static int FileUrlsInHrefs(IEnumerable<Tag> tags) =>
+        tags.Where(t => t.Name.Equals("a", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(t => t.Attributes)
+            .Where(a => a.Name.Equals("href", StringComparison.OrdinalIgnoreCase) && a.Value is not null)
+            .Sum(a => FileUrl.Count(a.Value!));
 
     private static bool IsRefused(Tag tag)
     {
@@ -152,7 +246,8 @@ internal static class HtmlStopgap
     }
 
     /// <summary>
-    /// True for an absolute http, https or mailto URL, or an allowed onenote link. As a browser does, tabs and newlines
+    /// True for an absolute http, https or mailto URL, an allowed onenote link, or (backlog 47) a file: link or an onenote:
+    /// link to a local or network notebook as <see cref="LocalLink"/> allows it, sent exactly. As a browser does, tabs and newlines
     /// anywhere, and controls and spaces at either end, are removed first; any other control character refuses the URL, and
     /// so does a backslash, as sent or percent-decoded. A <c>mailto:</c> query may hold only subject, body, cc, bcc and to.
     /// </summary>
@@ -162,8 +257,18 @@ internal static class HtmlStopgap
             .Replace("\n", string.Empty, StringComparison.Ordinal)
             .Replace("\r", string.Empty, StringComparison.Ordinal)
             .Trim(Enumerable.Range(0, 0x21).Select(c => (char)c).ToArray());
-        if (url.Length == 0 || url.Any(c => c < 0x20 || c is >= '\u007f' and <= '\u009f')
-            || FullyDecoded(url) is not { } decoded || decoded.Contains('\\', StringComparison.Ordinal))
+        if (url.Length == 0 || url.Any(c => c < 0x20 || c is >= '\u007f' and <= '\u009f'))
+        {
+            return false;
+        }
+
+        // Backlog 47: a file: link, or an onenote: link to a local or network notebook, checked as sent (nothing stripped).
+        if (LocalLink(value) is not null)
+        {
+            return true;
+        }
+
+        if (FullyDecoded(url) is not { } decoded || decoded.Contains('\\', StringComparison.Ordinal))
         {
             return false;
         }
@@ -190,7 +295,8 @@ internal static class HtmlStopgap
     /// <c>#</c> part holding a page title and only the parameters OneNote's own links carry (<see cref="OneNoteParameter"/>).
     /// Each part must stop changing within four rounds of percent-decoding, and its decoded form must hold no backslash and
     /// no <c>base-path</c> (which OneNote's links to local notebooks carry); the decoded title must hold no <c>&amp;</c>,
-    /// <c>=</c> or <c>#</c>, so no parameter hides in it. Links to local, relative or network notebooks are refused.
+    /// <c>=</c> or <c>#</c>, so no parameter hides in it. Links to local, relative or network notebooks are not taken here
+    /// but by <see cref="LocalLink"/> (backlog 47), which allows only their own forms.
     /// </summary>
     private static bool IsAllowedOneNoteLink(string url)
     {
@@ -220,6 +326,223 @@ internal static class HtmlStopgap
         return FullyDecoded(parts[0]) is { } title && !OneNotePathMarker.IsMatch(title) && title.IndexOfAny(['&', '=', '#']) < 0
             && parts.Skip(1).All(OneNoteParameter.IsMatch);
     }
+
+    /// <summary>
+    /// Backlog 47 (Phill, 2026-12-02): the target of a <c>file:</c> link or of an <c>onenote:</c> link to a local or
+    /// network notebook; null for any other URL, and for such a link in any form but these:
+    /// <list type="bullet">
+    /// <item><c>file:///X:/…</c> (a local drive) or <c>file://host/share/…</c> (a network share), with no backslash,
+    /// <c>&amp;</c>, query or fragment;</item>
+    /// <item><c>onenote:///X:\…</c> or <c>onenote:///\\host\share\…</c> (either separator), with no <c>&amp;</c> or
+    /// <c>?</c> before an optional <c>#</c> part that holds a title or one of OneNote's own parameters, then only OneNote's
+    /// own parameters (no <c>base-path</c>);</item>
+    /// <item>the relative form OneNote's section Copy writes, <c>onenote:Section.one#…&amp;base-path=X:/…</c> (or a
+    /// network share), with exactly one <c>base-path</c>.</item>
+    /// </list>
+    /// The value must be sent exactly: no control character and no space at either end. Each path part must decode in one
+    /// round of percent-decoding (a second changes nothing) without changing its separators (no encoded <c>/</c> or
+    /// <c>\</c>), and name a drive, or a plain host name and a share (so no device path, no <c>@</c> or port); no segment may
+    /// be empty (but a trailing one), <c>.</c> or <c>..</c>, or hold <c>: ? # * " &lt; &gt; |</c> or a control character.
+    /// Nothing is followed or opened.
+    /// </summary>
+    private static LinkTarget? LocalLink(string value)
+    {
+        if (value.Length == 0 || value.Any(char.IsControl) || value[0] == ' ' || value[^1] == ' ')
+        {
+            return null;
+        }
+
+        if (value.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            return FileLink(value[5..]);
+        }
+
+        return value.StartsWith("onenote:", StringComparison.OrdinalIgnoreCase) ? LocalOneNoteLink(value[8..]) : null;
+    }
+
+    /// <summary>A <c>file:</c> link's target from what follows <c>file:</c>; see <see cref="LocalLink"/>.</summary>
+    private static LinkTarget? FileLink(string body)
+    {
+        if (!body.StartsWith("//", StringComparison.Ordinal) || body.IndexOfAny(['\\', '&', '?', '#']) >= 0)
+        {
+            return null;
+        }
+
+        // file:///C:/… names a local drive and file://host/share/… a network share; file:////host/… and
+        // file://localhost/C:/… (a share named "C:") are refused by WindowsPath.
+        var rest = body[2..];
+        var path = rest.StartsWith('/') ? rest[1..] : "//" + rest;
+        return WindowsPath(path) is { } target ? new LinkTarget(LinkTargetKind.File, target) : null;
+    }
+
+    /// <summary>An <c>onenote:</c> link's local or network target from what follows <c>onenote:</c>; see <see cref="LocalLink"/>.</summary>
+    private static LinkTarget? LocalOneNoteLink(string body)
+    {
+        var hash = body.IndexOf('#', StringComparison.Ordinal);
+        var head = hash < 0 ? body : body[..hash];
+        var fragment = hash < 0 ? null : body[(hash + 1)..];
+        if (head.IndexOfAny(['&', '?']) >= 0)
+        {
+            return null;
+        }
+
+        if (head.StartsWith("///", StringComparison.Ordinal))
+        {
+            return WindowsPath(head[3..]) is { } target && (fragment is null || IsLocalFragment(fragment, basePathRequired: false, out _))
+                ? new LinkTarget(LinkTargetKind.OneNote, target)
+                : null;
+        }
+
+        // The relative form: a relative path, then a fragment naming the notebook's folder in base-path.
+        if (fragment is null || RelativePath(head) is not { } relative || !IsLocalFragment(fragment, basePathRequired: true, out var basePath)
+            || WindowsPath(basePath!) is not { } folder)
+        {
+            return null;
+        }
+
+        return new LinkTarget(LinkTargetKind.OneNote, folder.TrimEnd('\\') + "\\" + relative);
+    }
+
+    /// <summary>
+    /// A local link's <c>#</c> part: a page title (checked as <see cref="IsAllowedOneNoteLink"/> checks one) or one of
+    /// OneNote's own parameters (<see cref="OneNoteParameter"/>; a section link starts with its <c>section-id</c>), then
+    /// only OneNote's own parameters, plus exactly one <c>base-path</c> when <paramref name="basePathRequired"/>, else none.
+    /// <paramref name="basePath"/> is that parameter's value as sent.
+    /// </summary>
+    private static bool IsLocalFragment(string fragment, bool basePathRequired, out string? basePath)
+    {
+        basePath = null;
+        var parts = ParameterSeparator.Split(fragment);
+        if (!OneNoteParameter.IsMatch(parts[0])
+            && (FullyDecoded(parts[0]) is not { } title || OneNotePathMarker.IsMatch(title) || title.IndexOfAny(['&', '=', '#']) >= 0))
+        {
+            return false;
+        }
+
+        foreach (var part in parts.Skip(1))
+        {
+            if (basePathRequired && basePath is null && part.StartsWith(BasePath, StringComparison.Ordinal))
+            {
+                basePath = part[BasePath.Length..];
+                continue;
+            }
+
+            if (!OneNoteParameter.IsMatch(part))
+            {
+                return false;
+            }
+        }
+
+        return !basePathRequired || basePath is not null;
+    }
+
+    private const string BasePath = "base-path=";
+
+    /// <summary>The characters no segment of a link's path may hold, besides control characters.</summary>
+    private static readonly char[] BadSegmentCharacters = [':', '?', '#', '*', '"', '<', '>', '|'];
+
+    /// <summary>
+    /// A link's path part as a Windows path with backslashes, <c>X:\…</c> or <c>\\host\share\…</c>, or null; see
+    /// <see cref="LocalLink"/> for the rules.
+    /// </summary>
+    private static string? WindowsPath(string raw)
+    {
+        if (OnceDecoded(raw) is not { } decoded)
+        {
+            return null;
+        }
+
+        var path = decoded.Replace('/', '\\');
+        string rest;
+        var network = false;
+        if (DriveRoot.IsMatch(path))
+        {
+            rest = path[3..];
+        }
+        else if (path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            var end = path.IndexOf('\\', 2);
+            if (end < 0 || !HostName.IsMatch(path[2..end]))
+            {
+                return null;
+            }
+
+            rest = path[(end + 1)..];
+            network = true;
+        }
+        else
+        {
+            return null;
+        }
+
+        var segments = rest.Split('\\');
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var segment = segments[i];
+            var refused = segment.Length == 0
+                ? i < segments.Length - 1 || (network && i == 0) // only a trailing separator; a share needs its name
+                : segment is "." or ".." || IsBadSegment(segment);
+            if (refused)
+            {
+                return null;
+            }
+        }
+
+        return path;
+    }
+
+    /// <summary>The relative path of OneNote's copied link form (<c>Section.one</c>, with backslashes), or null; see <see cref="LocalLink"/>.</summary>
+    private static string? RelativePath(string raw)
+    {
+        if (raw.Length == 0 || raw[0] is '/' or '\\' || OnceDecoded(raw) is not { } decoded)
+        {
+            return null;
+        }
+
+        var path = decoded.Replace('/', '\\');
+        return path.Split('\\').All(s => s.Length > 0 && s is not "." and not ".." && !IsBadSegment(s)) ? path : null;
+    }
+
+    private static bool IsBadSegment(string segment) => segment.IndexOfAny(BadSegmentCharacters) >= 0 || HasHidden(segment);
+
+    /// <summary>
+    /// True for a control character, an invisible formatting or text-direction character (category Cf), a line or
+    /// paragraph separator, or a lone surrogate: the rule Core's <c>ScreenText</c> applies, here for every link target.
+    /// </summary>
+    private static bool HasHidden(string text)
+    {
+        for (var i = 0; i < text.Length;)
+        {
+            if (System.Text.Rune.DecodeFromUtf16(text.AsSpan(i), out var r, out var used) != System.Buffers.OperationStatus.Done
+                || System.Text.Rune.IsControl(r)
+                || System.Text.Rune.GetUnicodeCategory(r) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+            {
+                return true;
+            }
+
+            i += used;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// <paramref name="raw"/> percent-decoded once, or null when a second round would change it again or decoding changed
+    /// how many separators (<c>/</c>, <c>\</c>) it has.
+    /// </summary>
+    private static string? OnceDecoded(string raw)
+    {
+        var decoded = Uri.UnescapeDataString(raw);
+        return Uri.UnescapeDataString(decoded) == decoded && Separators(decoded) == Separators(raw) ? decoded : null;
+
+        static int Separators(string s) => s.Count(c => c is '/' or '\\');
+    }
+
+    /// <summary>An ASCII drive letter only: with IgnoreCase, the Kelvin sign (U+212A) would match <c>k</c>.</summary>
+    private static readonly Regex DriveRoot = new(@"^[A-Za-z]:\\", RegexOptions.CultureInvariant);
+
+    /// <summary>A plain host name or IPv4 address: ASCII letters, digits and hyphens in dot-separated labels.</summary>
+    private static readonly Regex HostName = new(@"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// The web-notebook hosts an <c>onenote:</c> link may name (Phill, 2026-11-12): OneDrive (<c>d.docs.live.net</c>) and

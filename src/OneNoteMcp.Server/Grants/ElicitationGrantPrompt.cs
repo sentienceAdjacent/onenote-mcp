@@ -378,12 +378,33 @@ public sealed class ElicitationGrantPrompt(McpServer server) : IGrantPrompt
     {
         ArgumentNullException.ThrowIfNull(question);
         var list = string.Join("\n", question.Paths.Select(p => "  " + p));
-        return new ElicitRequestParams
+        var links = question.Links ?? [];
+        string message;
+        if (links.Count == 0)
         {
-            Message =
+            message =
                 $"Claude wants to change a OneNote page by reading {(question.Paths.Count == 1 ? "this file" : "these files")} from this PC into it:\n{list}\n"
                 + "OneNote copies each file's content into the notebook. Accept only if you want that. "
-                + "Decline to keep the files out; nothing is written. This covers this one change only. Only you can allow this: the model can't.",
+                + "Decline to keep the files out; nothing is written. This covers this one change only. Only you can allow this: the model can't.";
+        }
+        else
+        {
+            // Backlog 47 (Phill, 2026-12-02, Q2 and Q3): a new link to a file or a network share.
+            var linkList = string.Join("\n", links.Select(p => "  " + p));
+            var one = links.Count == 1;
+            message =
+                (question.Paths.Count == 0
+                    ? string.Empty
+                    : $"Claude wants to change a OneNote page by reading {(question.Paths.Count == 1 ? "this file" : "these files")} from this PC into it:\n{list}\n"
+                        + "OneNote copies each file's content into the notebook.\n")
+                + $"Claude wants to {(question.Paths.Count == 0 ? "change a OneNote page by adding" : "also add")} {(one ? "a link" : "links")} to {(one ? "this file or network location" : "these files or network locations")}:\n{linkList}\n"
+                + "Clicking a link opens its target; for a network location (\\\\server\\… or a network drive) Windows contacts that server and can send your sign-in to it. "
+                + "Accept only if you want that. Decline to keep it all out; nothing is written. This covers this one change only. Only you can allow this: the model can't.";
+        }
+
+        return new ElicitRequestParams
+        {
+            Message = message,
             RequestedSchema = new ElicitRequestParams.RequestSchema
             {
                 Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>(),

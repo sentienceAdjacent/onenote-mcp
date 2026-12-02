@@ -446,13 +446,18 @@ public sealed class UpdatePageContentWrite : PageWrite
     public const string PathUserAction =
         "Name a file by its full local path (such as C:\\folder\\file.png), never a network, device or relative path, and with no control, invisible or wildcard characters; if you have no such path, ask the user for a local copy at a plain local path.";
 
+    public const string LinkUserAction =
+        "Write a link to a file or a network share with the target's plain characters (percent-encoding only spaces and other characters a URL can't hold), or send the text without the link.";
+
     public const string HtmlBlockUserAction =
         "HTML blocks can't be written yet; send the content as text (one:T) or an inline image (one:Data).";
 
     public const string RefusedHtmlUserAction =
         "For now text HTML may use only a, b, br, cite, code, del, em, font, i, ins, p, s, small, span, strike, strong, sub, sup and u, "
         + "with style, lang and dir (plus href on a, and face, size and color on font); no comments. "
-        + "A link must be an absolute http, https or mailto URL, an in-page onenote:# link, or an onenote: link to a OneDrive or SharePoint notebook. "
+        + "A link must be an absolute http, https or mailto URL, an in-page onenote:# link, an onenote: link to a OneDrive or SharePoint notebook, "
+        + "an onenote: link to a notebook on a local drive or a network share (onenote:///C:/... or onenote:///\\\\server\\share\\..., or OneNote's copied form onenote:Section.one#...&base-path=...), "
+        + "or a file link (file:///C:/... or file://server/share/...), written exactly as OneNote writes them; the user confirms a new link to a file or a network share in a dialog. "
         + "Style may use no CSS function but rgb()/hsl() colours. To insert a file or an image from disk, name it by its full local path (one:InsertedFile pathSource, or one:Image holding one:File path; the user confirms it in a dialog).";
 
     public const string ReadBackWithheldUserAction =
@@ -483,6 +488,7 @@ public sealed class UpdatePageContentWrite : PageWrite
     private readonly PageWriteBasis? basis;
     private readonly IReadOnlyList<string> removeObjectIds;
     private readonly HashSet<string> confirmedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> confirmedLinks = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<string> hashTargets = [];
     private string? expectedLastModified;
 
@@ -534,7 +540,8 @@ public sealed class UpdatePageContentWrite : PageWrite
 
         var hasPaths = PageWriteScan.FilePaths(xml).Count > 0;
         var hasHtml = PageWriteScan.HtmlProblems(xml, null) is not (0, 0);
-        if (!hasPaths && !hasHtml)
+        var hasLinks = PageWriteScan.LinkTargets(xml).Any(LinkTargetGate.NeedsConfirmation);
+        if (!hasPaths && !hasHtml && !hasLinks)
         {
             return;
         }
@@ -543,18 +550,23 @@ public sealed class UpdatePageContentWrite : PageWrite
 
         // The HTML stopgap before the path dialog, so the user is never asked about a call that is refused anyway.
         CheckHtml(read);
-        if (!hasPaths)
+        if (!hasPaths && !hasLinks)
         {
             return;
         }
 
         var unconfirmed = Unconfirmed(read);
-        if (unconfirmed.Count > 0)
+        var links = UnconfirmedLinks(read);
+        if (unconfirmed.Count > 0 || links.Count > 0)
         {
-            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, () => confirmedPaths.UnionWith(unconfirmed));
+            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, () =>
+            {
+                confirmedPaths.UnionWith(unconfirmed);
+                confirmedLinks.UnionWith(links);
+            });
 
-            // After a confirmation, a path that is new now means the page changed meanwhile: retryable, not "no dialog".
-            throw confirmedPaths.Count > 0
+            // After a confirmation, a path or link that is new now means the page changed meanwhile: retryable, not "no dialog".
+            throw confirmedPaths.Count > 0 || confirmedLinks.Count > 0
                 ? refusal.Because("the page changed while the user was deciding", unsupported: false, FilePathsUnconfirmed.ChangedUserAction)
                 : refusal;
         }
@@ -578,6 +590,17 @@ public sealed class UpdatePageContentWrite : PageWrite
                 ErrorCode.WriteNotGranted,
                 string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} names {unconfirmed.Count} new file path(s) the user didn't confirm in this call, so nothing was written."),
                 userAction: "Re-read the page and retry: the user is asked to confirm each new file path.",
+                retryable: true);
+        }
+
+        // Backlog 47: likewise a new link to a file or a network share.
+        var links = UnconfirmedLinks(NamesIds ? BasicXml : null);
+        if (links.Count > 0)
+        {
+            throw new OneNoteException(
+                ErrorCode.WriteNotGranted,
+                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} names {links.Count} new link(s) to a file or a network share the user didn't confirm in this call, so nothing was written."),
+                userAction: "Re-read the page and retry: the user is asked to confirm each new link to a file or a network share.",
                 retryable: true);
         }
 
@@ -685,7 +708,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         if (refused > 0)
         {
             return Invalid(
-                string.Create(CultureInfo.InvariantCulture, $"{subject} has {refused} new or changed text(s) whose HTML page writes don't accept yet (a tag, attribute or comment outside the formatting OneNote uses, a link that isn't an absolute web or mail URL or an allowed onenote: link, or CSS that could load something), so nothing was written."),
+                string.Create(CultureInfo.InvariantCulture, $"{subject} has {refused} new or changed text(s) whose HTML page writes don't accept yet (a tag, attribute or comment outside the formatting OneNote uses, a link that isn't an absolute web or mail URL or an allowed onenote: or file: link, or CSS that could load something), so nothing was written."),
                 RefusedHtmlUserAction);
         }
 
@@ -705,6 +728,28 @@ public sealed class UpdatePageContentWrite : PageWrite
             if (!confirmedPaths.Contains(canonical) && !unconfirmed.Contains(canonical, StringComparer.OrdinalIgnoreCase))
             {
                 unconfirmed.Add(canonical);
+            }
+        }
+
+        return unconfirmed;
+    }
+
+    /// <summary>
+    /// The dialog lines for the new link targets not yet confirmed in this call (backlog 47; <see cref="LinkTargetGate"/>):
+    /// every new <c>file:</c> link and every new <c>onenote:</c> link to a network share. One whose target holds a control,
+    /// invisible or text-direction character is <see cref="ErrorCode.InvalidArgument"/>. Counts only in messages.
+    /// </summary>
+    private List<string> UnconfirmedLinks(string? readXml)
+    {
+        var unconfirmed = new List<string>();
+        foreach (var target in PageWriteScan.NewLinkTargets(xml, readXml).Where(LinkTargetGate.NeedsConfirmation))
+        {
+            var shown = LinkTargetGate.Shown(target) ?? throw Invalid(
+                $"The XML for page {PageId} has a link to a file or a network share whose target is written with control, invisible or text-direction characters, so nothing was written.",
+                LinkUserAction);
+            if (!confirmedLinks.Contains(shown) && !unconfirmed.Contains(shown, StringComparer.OrdinalIgnoreCase))
+            {
+                unconfirmed.Add(shown);
             }
         }
 

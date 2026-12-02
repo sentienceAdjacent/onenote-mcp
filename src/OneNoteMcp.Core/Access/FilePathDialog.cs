@@ -23,25 +23,42 @@ public sealed class FilePathsUnconfirmed : OneNoteException
         "The user didn't confirm the file path(s). Ask the user whether they want the file read into the page, and retry only if they agree; "
         + "or ask the user to insert the file in OneNote themselves. Don't send the file another way unless the user asks for that.";
 
+    /// <summary>What to do when no dialog can ask the user about a new link to a file or a network share (backlog 47).</summary>
+    public const string LinksNoDialogUserAction =
+        "This client can't show the dialog in which the user confirms a new link to a file or to a network share, so the write can't add one. "
+        + "Send the text without that link, or ask the user to add the link in OneNote themselves.";
+
+    /// <summary>What to do when the user declined or dismissed the dialog that named new links (backlog 47).</summary>
+    public const string LinksDeclinedUserAction =
+        "The user didn't confirm the new link(s) to a file or a network share. Ask the user whether they want the link(s) on the page, and retry only if they agree; "
+        + "or send the text without them.";
+
     private readonly Action confirm;
 
     public FilePathsUnconfirmed(string pageId, IReadOnlyList<string> paths, Action confirm)
-        : this(pageId, paths, confirm, null, NoDialogUserAction, retryable: false)
+        : this(pageId, paths, [], confirm)
     {
     }
 
-    private FilePathsUnconfirmed(string pageId, IReadOnlyList<string> paths, Action confirm, string? why, string userAction, bool retryable)
+    /// <summary>A page write naming new file paths, new links to files or network shares (backlog 47), or both.</summary>
+    public FilePathsUnconfirmed(string pageId, IReadOnlyList<string> paths, IReadOnlyList<string> links, Action confirm)
+        : this(pageId, paths, links, confirm, null, NoDialog(paths, links), retryable: false)
+    {
+    }
+
+    private FilePathsUnconfirmed(string pageId, IReadOnlyList<string> paths, IReadOnlyList<string> links, Action confirm, string? why, string userAction, bool retryable)
         : base(
             ErrorCode.WriteNotGranted,
-            string.Create(CultureInfo.InvariantCulture, $"The XML for page {pageId} names {paths?.Count ?? 0} file path(s) the user hasn't confirmed")
-                + (why is null ? ", so nothing was written." : $": {why}, so nothing was written."),
+            What(pageId, paths, links) + (why is null ? ", so nothing was written." : $": {why}, so nothing was written."),
             userAction: userAction,
             retryable: retryable)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(links);
         ArgumentNullException.ThrowIfNull(confirm);
         PageId = pageId ?? string.Empty;
         Paths = paths;
+        Links = links;
         this.confirm = confirm;
     }
 
@@ -50,14 +67,30 @@ public sealed class FilePathsUnconfirmed : OneNoteException
     /// <summary>The canonical paths to confirm, for the dialog only.</summary>
     public IReadOnlyList<string> Paths { get; }
 
+    /// <summary>The targets of the new links to confirm (backlog 47), for the dialog only.</summary>
+    public IReadOnlyList<string> Links { get; }
+
+    private static string What(string pageId, IReadOnlyList<string>? paths, IReadOnlyList<string>? links) =>
+        (links?.Count ?? 0) == 0
+            ? string.Create(CultureInfo.InvariantCulture, $"The XML for page {pageId} names {paths?.Count ?? 0} file path(s) the user hasn't confirmed")
+            : (paths?.Count ?? 0) == 0
+                ? string.Create(CultureInfo.InvariantCulture, $"The XML for page {pageId} names {links!.Count} new link(s) to a file or a network share the user hasn't confirmed")
+                : string.Create(CultureInfo.InvariantCulture, $"The XML for page {pageId} names {paths!.Count} file path(s) and {links!.Count} new link(s) to a file or a network share the user hasn't confirmed");
+
+    private static string NoDialog(IReadOnlyList<string>? paths, IReadOnlyList<string>? links) =>
+        ActionFor(paths, links, NoDialogUserAction, LinksNoDialogUserAction);
+
+    private static string ActionFor(IReadOnlyList<string>? paths, IReadOnlyList<string>? links, string forPaths, string forLinks) =>
+        (links?.Count ?? 0) == 0 ? forPaths : (paths?.Count ?? 0) == 0 ? forLinks : forPaths + " " + forLinks;
+
     /// <summary>Records that the user confirmed <see cref="Paths"/>, on the write that threw this.</summary>
     public void Confirm() => confirm();
 
     /// <summary>The refusal after the dialog: <paramref name="unsupported"/> keeps it final; a decline or a cancel is retryable.</summary>
     internal FilePathsUnconfirmed Because(string why, bool unsupported, string? userAction = null) =>
         unsupported
-            ? new(PageId, Paths, confirm, why, NoDialogUserAction, retryable: false)
-            : new(PageId, Paths, confirm, why, userAction ?? DeclinedUserAction, retryable: true);
+            ? new(PageId, Paths, Links, confirm, why, NoDialog(Paths, Links), retryable: false)
+            : new(PageId, Paths, Links, confirm, why, userAction ?? ActionFor(Paths, Links, DeclinedUserAction, LinksDeclinedUserAction), retryable: true);
 
     /// <summary>What to do when a path became new after the user confirmed the others (the page changed meanwhile).</summary>
     public const string ChangedUserAction =
@@ -82,7 +115,7 @@ public static class FilePathDialog
         GrantPromptResult answer;
         try
         {
-            answer = await prompt.AskFilePathsAsync(new FilePathQuestion(unconfirmed.PageId, unconfirmed.Paths), ct).ConfigureAwait(false);
+            answer = await prompt.AskFilePathsAsync(new FilePathQuestion(unconfirmed.PageId, unconfirmed.Paths, unconfirmed.Links), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
