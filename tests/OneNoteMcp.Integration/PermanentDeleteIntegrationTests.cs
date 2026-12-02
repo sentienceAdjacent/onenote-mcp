@@ -250,9 +250,32 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
         await using var run = await StartAsync();
         var section = await NewSectionAsync(run, "P8");
         await NewPageAsync(run, section);
-        await TestNotebook.DeleteHierarchyAsync(run.Gateway.Inner, section, OneNoteDates.ToUtc(await HierarchyDateAsync(run, section))!.Value, permanently: false, created, new Dictionary<string, IReadOnlySet<string>>(), Ct);
 
-        var root = Ok(await Tool(run).PermanentlyDeleteHierarchyObject(section, new PageBasisArgument(await HierarchyDateAsync(run, section)), Ct));
+        // Backlog 56 (live 2026-12-02): OneNote updates a section's date a second or a few after a change (twice within 1.4 s
+        // after create_page; a soft delete 2 s after adding a page was refused by OneNote with 0x80042010). So every basis here
+        // is read once the date has settled: before the soft delete, and again before the permanent delete, whose step 5 stays
+        // strict. A move during the backup itself no longer refuses (only the pages and their dates are compared).
+        // The setup's own soft delete goes straight to COM, whose date check can refuse a settled date too (0x80042010, live
+        // 2026-12-02): retry it once after the date settles again.
+        try
+        {
+            await TestNotebook.DeleteHierarchyAsync(run.Gateway.Inner, section, OneNoteDates.ToUtc(await SettledHierarchyDateAsync(run, section))!.Value, permanently: false, created, new Dictionary<string, IReadOnlySet<string>>(), Ct);
+        }
+        catch (OneNoteException ex) when (ex.Code == ErrorCode.StaleWrite)
+        {
+            output.WriteLine($"P8: the setup's soft delete of {section} was refused as stale; retrying once with the re-settled date");
+            await TestNotebook.DeleteHierarchyAsync(run.Gateway.Inner, section, OneNoteDates.ToUtc(await SettledHierarchyDateAsync(run, section))!.Value, permanently: false, created, new Dictionary<string, IReadOnlySet<string>>(), Ct);
+        }
+
+        var result = await Tool(run).PermanentlyDeleteHierarchyObject(section, new PageBasisArgument(await SettledHierarchyDateAsync(run, section)), Ct);
+        if (Code(result) == "StaleWrite")
+        {
+            // Even a settled date moved again in 4 of 8 runs: re-read it once it settles and retry once, as a caller would.
+            output.WriteLine($"P8: StaleWrite on the first permanent delete of {section}; retrying once with the re-settled date");
+            result = await Tool(run).PermanentlyDeleteHierarchyObject(section, new PageBasisArgument(await SettledHierarchyDateAsync(run, section)), Ct);
+        }
+
+        var root = Ok(result);
 
         Assert.True(File.Exists(Path.Combine(Journal, JournalFiles.BackupsFolderName, root.GetProperty("meta").GetProperty("backupFile").GetString()!)));
         Assert.False(await ExistsAsync(run, section));
@@ -443,6 +466,35 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
 
     private static async Task<string> HierarchyDateAsync(Run run, string id) =>
         (string)XDocument.Parse(await run.Gateway.GetHierarchyAsync(id, CoreScope.Self, Ct)).Root!.Attribute("lastModifiedTime")!;
+
+    /// <summary>
+    /// The node's lastModifiedTime once it has held still for 4 s (read every 500 ms; the test fails after 10 s without it): OneNote can
+    /// still move it a few seconds after a write returns (backlog 56, live 2026-12-02: a 3 s jump on a recycled section).
+    /// </summary>
+    private static async Task<string> SettledHierarchyDateAsync(Run run, string id)
+    {
+        var settle = TimeSpan.FromSeconds(4);
+        var giveUp = System.Diagnostics.Stopwatch.StartNew();
+        var still = System.Diagnostics.Stopwatch.StartNew();
+        var date = await HierarchyDateAsync(run, id);
+        while (still.Elapsed < settle)
+        {
+            if (giveUp.Elapsed >= TimeSpan.FromSeconds(10))
+            {
+                Assert.Fail($"The section's date never settled: {id}'s lastModifiedTime didn't hold still for {settle.TotalSeconds} s within 10 s (last read {date}).");
+            }
+
+            await Task.Delay(500, Ct);
+            var again = await HierarchyDateAsync(run, id);
+            if (again != date)
+            {
+                date = again;
+                still.Restart();
+            }
+        }
+
+        return date;
+    }
 
     private static async Task<PageBasisArgument> PageBasisAsync(Run run, string pageId)
     {

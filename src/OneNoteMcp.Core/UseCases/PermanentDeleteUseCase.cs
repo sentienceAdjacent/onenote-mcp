@@ -497,17 +497,18 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
     }
 
     /// <summary>
-    /// After a section's backup: its <c>lastModifiedTime</c>, its page IDs in order and each page's
-    /// <c>lastModifiedTime</c> must still be step 3's, else <see cref="ErrorCode.StaleWrite"/>. Nothing is deleted; the
-    /// backup and the entries stay, and the message names the <c>onenoteBackup</c> entry.
+    /// After a section's backup: its page IDs in order and each page's <c>lastModifiedTime</c> must still be step 3's,
+    /// else <see cref="ErrorCode.StaleWrite"/>. Nothing is deleted; the backup and the entries stay, and the message names
+    /// the <c>onenoteBackup</c> entry. The section's own <c>lastModifiedTime</c> isn't compared: it isn't what the backup
+    /// holds, and OneNote moves a freshly recycled section's date for a few seconds with no content change (backlog 56, live
+    /// 2026-12-02). The caller's date still goes to step 7 (AD-17), and step 5's basis check stays strict.
     /// </summary>
     private async Task CheckSectionUnchangedAsync(CancellationToken ct)
     {
-        var self = await ReadTargetAsync(ct).ConfigureAwait(false);
         var pages = await services.Gateway.GetHierarchyAsync(objectId, HierarchyScope.Pages, ct).ConfigureAwait(false);
         var before = XmlReads.Readable(() => PermanentDeleteReads.PageDates(containerXml ?? string.Empty), $"GetHierarchy({objectId})");
         var after = XmlReads.Readable(() => PermanentDeleteReads.PageDates(pages), $"GetHierarchy({objectId})");
-        if (!string.Equals(self.LastModifiedTime, target?.LastModifiedTime, StringComparison.Ordinal) || !before.SequenceEqual(after))
+        if (!before.SequenceEqual(after))
         {
             throw new OneNoteException(
                 ErrorCode.StaleWrite,

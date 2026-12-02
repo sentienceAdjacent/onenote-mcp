@@ -827,7 +827,8 @@ public sealed class PermanentDeleteToolTests : IDisposable
     [Theory]
     [InlineData("pageAdded")]
     [InlineData("pageEdited")]
-    [InlineData("sectionDate")]
+    [InlineData("pagesReordered")]
+    [InlineData("pageEditedAndSectionDate")]
     public async Task ASectionChangedDuringItsBackup_IsStaleWrite_NothingDeleted_TheBackupStays(string change)
     {
         gateway.OnPublish = async (_, target, ct) =>
@@ -842,7 +843,14 @@ public sealed class PermanentDeleteToolTests : IDisposable
                 case "pageEdited":
                     gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] = pages.Replace($"<one:Page ID=\"{SecondPageId}\"", $"<one:Page lastModifiedTime=\"2026-11-13T00:00:00.000Z\" ID=\"{SecondPageId}\"", StringComparison.Ordinal);
                     break;
+                case "pagesReordered":
+                    gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] = pages
+                        .Replace(PageId, "{SWAP}", StringComparison.Ordinal)
+                        .Replace(SecondPageId, PageId, StringComparison.Ordinal)
+                        .Replace("{SWAP}", SecondPageId, StringComparison.Ordinal);
+                    break;
                 default:
+                    gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] = pages.Replace($"<one:Page ID=\"{SecondPageId}\"", $"<one:Page lastModifiedTime=\"2026-11-13T00:00:00.000Z\" ID=\"{SecondPageId}\"", StringComparison.Ordinal);
                     gateway.Hierarchies[(SectionId, HierarchyScope.Self)] = gateway.Hierarchies[(SectionId, HierarchyScope.Self)].Replace(SectionDate, "2026-11-13T00:00:00.000Z", StringComparison.Ordinal);
                     break;
             }
@@ -855,6 +863,76 @@ public sealed class PermanentDeleteToolTests : IDisposable
         Assert.Contains(backupEntry.EntryId.ToString("D"), error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Single(Directory.GetFiles(Backups));
         await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyTheSectionsOwnDateMovedDuringItsBackup_IsDeleted_WithTheCallersDate(bool recycled)
+    {
+        // Backlog 56 (live 2026-12-02): OneNote moves a freshly recycled section's own date for a few seconds with no
+        // content change. The pages and their dates are what the backup holds, so the delete goes ahead, and the caller's
+        // date still goes to COM (AD-17; OneNote's permanent delete accepts a stale date, story 5.6 P1).
+        var id = recycled ? RecycledSectionId : SectionId;
+        const string moved = "2026-11-13T00:00:03.000Z";
+        gateway.OnPublish = async (_, target, ct) =>
+        {
+            await File.WriteAllBytesAsync(target, [1, 2, 3], ct);
+            gateway.Hierarchies[(id, HierarchyScope.Self)] = gateway.Hierarchies[(id, HierarchyScope.Self)].Replace(SectionDate, moved, StringComparison.Ordinal);
+        };
+
+        var root = Ok(await Tool().PermanentlyDeleteHierarchyObject(id, new PageBasisArgument(SectionDate), Ct));
+
+        Assert.Equal((id, SectionDate, true), Assert.Single(gateway.DeleteHierarchyCalls));
+        Assert.True(File.Exists(Path.Combine(Backups, root.GetProperty("meta").GetProperty("backupFile").GetString()!)));
+        await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "StaleWrite")]
+    public async Task WithRealPageDates_OnlyAPageDateMovingRefuses_TheSectionDateAloneDoesNot(bool pageDateMoves, string code)
+    {
+        // Pages that carry real lastModifiedTime values, as OneNote's do: unchanged ones are compared equal, a moved one isn't.
+        const string firstDate = "2026-11-12T00:01:00.000Z";
+        const string secondDate = "2026-11-12T00:02:00.000Z";
+        var pages = gateway.Hierarchies[(SectionId, HierarchyScope.Pages)]
+            .Replace($"<one:Page ID=\"{PageId}\"", $"<one:Page lastModifiedTime=\"{firstDate}\" ID=\"{PageId}\"", StringComparison.Ordinal)
+            .Replace($"<one:Page ID=\"{SecondPageId}\"", $"<one:Page lastModifiedTime=\"{secondDate}\" ID=\"{SecondPageId}\"", StringComparison.Ordinal);
+        Assert.Contains(secondDate, pages, StringComparison.Ordinal);
+        gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] = pages;
+        gateway.OnPublish = async (_, target, ct) =>
+        {
+            await File.WriteAllBytesAsync(target, [1, 2, 3], ct);
+            gateway.Hierarchies[(SectionId, HierarchyScope.Self)] = gateway.Hierarchies[(SectionId, HierarchyScope.Self)].Replace(SectionDate, "2026-11-13T00:00:03.000Z", StringComparison.Ordinal);
+            if (pageDateMoves)
+            {
+                gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] = pages.Replace(secondDate, "2026-11-13T00:00:02.000Z", StringComparison.Ordinal);
+            }
+        };
+
+        var result = await Tool().PermanentlyDeleteHierarchyObject(SectionId, new PageBasisArgument(SectionDate), Ct);
+
+        if (pageDateMoves)
+        {
+            Error(result, code);
+            Assert.Empty(gateway.DeleteHierarchyCalls);
+        }
+        else
+        {
+            Ok(result);
+            Assert.Equal((SectionId, SectionDate, true), Assert.Single(gateway.DeleteHierarchyCalls));
+        }
+    }
+
+    [Fact]
+    public async Task NothingMovedDuringTheBackup_IsDeleted_WithTheCallersDate()
+    {
+        gateway.OnPublish = (_, target, ct) => File.WriteAllBytesAsync(target, [1, 2, 3], ct);
+
+        Ok(await Tool().PermanentlyDeleteHierarchyObject(SectionId, new PageBasisArgument(SectionDate), Ct));
+
+        Assert.Equal((SectionId, SectionDate, true), Assert.Single(gateway.DeleteHierarchyCalls));
     }
 
     [Theory]
