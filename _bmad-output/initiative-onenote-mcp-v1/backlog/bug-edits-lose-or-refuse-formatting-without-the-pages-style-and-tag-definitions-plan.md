@@ -86,7 +86,7 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 - Tags page tagged box resent: ok, no warnings, all 22 tags kept. One tagged line's text edited: ok, tags kept. New tagged line added: ok, the new To Do tag present, the rest unchanged.
 - Lists page, two tagged boxes (numbered and bulleted to-do) resent: ok, tags and styles kept; 3 readBackDiffers each on the first write (44), none on a second resend.
 - Tables page, tagged table box resent: ok, tags kept; readBackDiffers are OEs re-created under new IDs (52), 2 on a second resend.
-- Not yet run: spike 46's Claude tasks on the packed plugin.
+- Spike 46's Claude tasks on the packed plugin from this branch (default model, 2026-12-02, summary claude-tasks-20261202-160727.jsonl): all six changes landed as asked and every other style and tag stayed: t02 new To Do added; t03 to-do ticked; t07 Citation line bold; t08 Quote line highlighted; t11 Code line now Heading 2 (a style change, which also works now); t13 Important tag added. Each run then hit its $1 budget while re-checking, after its write; about $6.2 in total.
 
 ## Plan Change Log
 
