@@ -261,7 +261,11 @@ public static class PageWriteCheck
     /// compared the same way and reported under its new ID; when the counts differ, only the first pairs are.</item>
     /// </list>
     /// Skipped: what <see cref="ElementHash.IsExcluded"/> leaves out, and a sent OE <c>style</c> that OneNote dropped
-    /// because each of its declarations equals the read-back QuickStyleDef of the OE's <c>quickStyleIndex</c>. Numbers
+    /// because each of its declarations equals the read-back QuickStyleDef of the OE's <c>quickStyleIndex</c>. A
+    /// <c>quickStyleIndex</c> compares by the definition it names, whatever the raw values (backlog 44): when the sent XML and the
+    /// read-back both define the index, it is the same when the read-back's definition has the sent one's <c>name</c> and every
+    /// other attribute the sent one carries with the same value (<c>index</c> aside; font and colours ignoring case), and differs
+    /// otherwise, even at an equal raw index; when either definition can't be found, the raw indexes are compared. Numbers
     /// compare by value and booleans by meaning. Throws <see cref="OneNoteXmlException"/> when either XML can't be read.
     /// </summary>
     public static IReadOnlyList<ReadBackDiff> CompareReadBack(string sentXml, string afterXml, string? readXml = null)
@@ -286,7 +290,7 @@ public static class PageWriteCheck
                 continue;
             }
 
-            CompareOutline(outline, back, outlineId, after, diffs);
+            CompareOutline(outline, back, outlineId, sent, after, diffs);
         }
 
         // New Outlines (sent without an objectID), with step 3's read: matched in document order to the Outlines after the
@@ -302,7 +306,7 @@ public static class PageWriteCheck
                 .ToList();
             for (var i = 0; i < Math.Min(newSent.Count, newAfter.Count); i++)
             {
-                CompareOutline(newSent[i], newAfter[i], ObjectId(newAfter[i])!, after, diffs);
+                CompareOutline(newSent[i], newAfter[i], ObjectId(newAfter[i])!, sent, after, diffs);
             }
         }
 
@@ -319,7 +323,7 @@ public static class PageWriteCheck
                 continue;
             }
 
-            CompareAttributes(element, back, id, after, diffs);
+            CompareAttributes(element, back, id, sent, after, diffs);
         }
 
         return diffs;
@@ -379,10 +383,10 @@ public static class PageWriteCheck
             .ToList();
 
     /// <summary>One sent Outline against its read-back: its attributes, its OE lists positionally, its images and its media files.</summary>
-    private static void CompareOutline(XElement outline, XElement back, string reportId, XElement afterRoot, List<ReadBackDiff> diffs)
+    private static void CompareOutline(XElement outline, XElement back, string reportId, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
     {
-        CompareAttributes(outline, back, reportId, afterRoot, diffs);
-        if (!Walk(ChildLists(outline), ChildLists(back), afterRoot, diffs))
+        CompareAttributes(outline, back, reportId, sentRoot, afterRoot, diffs);
+        if (!Walk(ChildLists(outline), ChildLists(back), sentRoot, afterRoot, diffs))
         {
             diffs.Add(new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, reportId));
         }
@@ -403,7 +407,7 @@ public static class PageWriteCheck
     }
 
     /// <summary>Walks paired OE lists positionally; false at the first level whose list count or OE count differs.</summary>
-    private static bool Walk(List<List<XElement>> sentLists, List<List<XElement>> backLists, XElement afterRoot, List<ReadBackDiff> diffs)
+    private static bool Walk(List<List<XElement>> sentLists, List<List<XElement>> backLists, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
     {
         if (sentLists.Count != backLists.Count)
         {
@@ -430,8 +434,8 @@ public static class PageWriteCheck
                     diffs.Add(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, sentId, NewObjectId: backId));
                 }
 
-                CompareAttributes(sentOe, backOe, backId ?? sentId ?? string.Empty, afterRoot, diffs);
-                if (!Walk(ChildLists(sentOe), ChildLists(backOe), afterRoot, diffs))
+                CompareAttributes(sentOe, backOe, backId ?? sentId ?? string.Empty, sentRoot, afterRoot, diffs);
+                if (!Walk(ChildLists(sentOe), ChildLists(backOe), sentRoot, afterRoot, diffs))
                 {
                     return false;
                 }
@@ -441,7 +445,7 @@ public static class PageWriteCheck
         return true;
     }
 
-    private static void CompareAttributes(XElement sent, XElement back, string reportId, XElement afterRoot, List<ReadBackDiff> diffs)
+    private static void CompareAttributes(XElement sent, XElement back, string reportId, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
     {
         foreach (var attribute in sent.Attributes())
         {
@@ -464,7 +468,9 @@ public static class PageWriteCheck
 
                 diffs.Add(new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, reportId, name));
             }
-            else if (!SameValue(attribute.Value, backValue))
+            else if (name == "quickStyleIndex"
+                ? !SameQuickStyle(attribute.Value, backValue, sentRoot, afterRoot)
+                : !SameValue(attribute.Value, backValue))
             {
                 diffs.Add(new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, reportId, name));
             }
@@ -486,6 +492,64 @@ public static class PageWriteCheck
         return Boolean(sent) is { } x && Boolean(back) is { } y && x == y;
     }
 
+    /// <summary>
+    /// Backlog 44: OneNote renumbers QuickStyleDef indexes on a write, so a <c>quickStyleIndex</c> compares by the definition it
+    /// names, whatever the raw values. When the sent XML's definition at <paramref name="sentIndex"/> and the read-back's at
+    /// <paramref name="backIndex"/> both exist, they are the same style when the read-back one has every attribute the sent one
+    /// carries (<c>index</c> aside), <c>name</c> included, with a <see cref="SameValue"/> value (<c>font</c>, <c>fontColor</c> and
+    /// <c>highlightColor</c> ignoring case, as <see cref="StyleIsItsQuickStyle"/> compares them). Attributes only the read-back
+    /// definition has are ignored: OneNote may fill them in; one it lacks has its XSD default. When either can't be found, the raw indexes compare by
+    /// <see cref="SameValue"/>.
+    /// </summary>
+    private static bool SameQuickStyle(string sentIndex, string backIndex, XElement sentRoot, XElement afterRoot)
+    {
+        if (QuickStyleDefAt(sentRoot, sentIndex) is not { } sentDef || QuickStyleDefAt(afterRoot, backIndex) is not { } backDef)
+        {
+            return SameValue(sentIndex, backIndex);
+        }
+
+        foreach (var attribute in sentDef.Attributes())
+        {
+            if (attribute.IsNamespaceDeclaration || attribute.Name.Namespace != XNamespace.None || attribute.Name.LocalName == "index")
+            {
+                continue;
+            }
+
+            var attributeName = attribute.Name.LocalName;
+            if (((string?)backDef.Attribute(attributeName) ?? QuickStyleDefDefaults.GetValueOrDefault(attributeName)) is not { } backValue
+                || !(SameValue(attribute.Value, backValue)
+                    || (attributeName is "font" or "fontColor" or "highlightColor"
+                        && string.Equals(attribute.Value, backValue, StringComparison.OrdinalIgnoreCase))))
+            {
+                return false;
+            }
+        }
+
+        return sentDef.Attribute("name") is not null;
+    }
+
+    /// <summary>
+    /// The QuickStyleDef attribute defaults the 2013 XSD declares (<c>OneNoteApplication_2013.xsd</c>, l.889–900): OneNote leaves
+    /// out an attribute at its default, so a read-back definition without one has that value.
+    /// </summary>
+    private static readonly Dictionary<string, string> QuickStyleDefDefaults = new(StringComparer.Ordinal)
+    {
+        ["fontColor"] = "automatic",
+        ["highlightColor"] = "automatic",
+        ["bold"] = "false",
+        ["italic"] = "false",
+        ["underline"] = "false",
+        ["strikethrough"] = "false",
+        ["superscript"] = "false",
+        ["subscript"] = "false",
+        ["spaceBefore"] = "0",
+        ["spaceAfter"] = "0",
+    };
+
+    /// <summary>The root's first QuickStyleDef whose <c>index</c> equals <paramref name="index"/> by <see cref="SameValue"/>, if any.</summary>
+    private static XElement? QuickStyleDefAt(XElement root, string index) =>
+        root.Elements(QuickStyleDef).FirstOrDefault(d => SameValue((string?)d.Attribute("index") ?? string.Empty, index));
+
     private static double? Number(string value) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
 
@@ -505,7 +569,7 @@ public static class PageWriteCheck
     {
         var index = (string?)backOe.Attribute("quickStyleIndex") ?? (string?)sentOe.Attribute("quickStyleIndex");
         if (index is null
-            || afterRoot.Elements(QuickStyleDef).FirstOrDefault(d => SameValue((string?)d.Attribute("index") ?? string.Empty, index)) is not { } definition)
+            || QuickStyleDefAt(afterRoot, index) is not { } definition)
         {
             return false;
         }
