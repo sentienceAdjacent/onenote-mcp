@@ -2,7 +2,7 @@
 title: 'Findings: does page content survive edits of real OneNote pages?'
 type: 'spike-findings'
 findings_for: '46'
-status: 'draft'
+status: 'final'
 created: '2026-12-01'
 machine: 'Matrix at commit a382840 (re-read the basis after a refused write); Claude tasks at 5c9d89a with the packed plugin onenote-0.11.0-rc.1-win-x64.zip; OneNote desktop build not recorded in either log.'
 evidence: 'content-survival-20261202-030949.jsonl (the clean matrix run), its snapshot before-matrix-2.json, and claude-tasks-20261202-032503.jsonl with its folder of streams, all in the test probes folder outside the repo. The earlier content-survival-20261202-030520.jsonl is void (see How it ran). This doc names content kinds and codes only: no page text, notebook names other than the throwaway''s, author names, paths or account IDs.'
@@ -10,7 +10,7 @@ evidence: 'content-survival-20261202-030949.jsonl (the clean matrix run), its sn
 
 # Findings: does page content survive edits of real OneNote pages?
 
-**Status: draft.** Every cell is filled from the clean run. What's left: the integration rerun's result (below). The Fable final review's fixes are applied.
+**Status: final.** Phill approved it on 2026-12-02. Every cell is filled from the clean run, the integration rerun's result is below, and the Fable final review's fixes are applied.
 
 Labels: **measured** is from the probe log or the Claude-task summary; **seen** is what Phill saw; **read** is from the code (file:line); **inferred** is reasoned from those. Causes come from the coordinator's diagnosis on `Run` (measured, 2026-12-01) unless marked inferred.
 
