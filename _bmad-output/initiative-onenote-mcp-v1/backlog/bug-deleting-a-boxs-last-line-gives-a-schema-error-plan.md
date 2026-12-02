@@ -3,7 +3,7 @@ title: 'Deleting a box''s last line gives a schema error'
 type: 'bugfix'
 ticket: '51'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
