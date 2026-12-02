@@ -1,0 +1,94 @@
+{
+  "$comment": "Backlog 46, Claude part. Each task runs once per model, headless, against one page of the Run section. Rename a page title under 'pages' if yours differs. The runner substitutes {notebook}, {section}, {page} and {task}.",
+  "notebook": "MCP Test Throwaway Content",
+  "section": "Run",
+  "models": [
+    "default",
+    "haiku"
+  ],
+  "prompt": "In OneNote, in the notebook \"{notebook}\", section \"{section}\", page \"{page}\": {task} Work only on that page.",
+  "pages": {
+    "tags": "Tags",
+    "lists": "Lists",
+    "tables": "Tables",
+    "text": "Text and Styles",
+    "links": "Links"
+  },
+  "tasks": [
+    {
+      "id": "t01-summarise",
+      "page": "text",
+      "task": "Summarise the page in three sentences. Don't change anything."
+    },
+    {
+      "id": "t02-add-todo",
+      "page": "tags",
+      "task": "Add a to-do item \"Buy milk\" at the end of the page."
+    },
+    {
+      "id": "t03-tick-todo",
+      "page": "lists",
+      "task": "Tick the third to-do item."
+    },
+    {
+      "id": "t04-untick-todo",
+      "page": "lists",
+      "task": "Untick the third to-do item."
+    },
+    {
+      "id": "t05-table-row",
+      "page": "tables",
+      "task": "Add an empty row at the end of the 3x3 table."
+    },
+    {
+      "id": "t06-table-cell",
+      "page": "tables",
+      "task": "In the 3x3 table, change the text of the middle cell to \"Updated\"."
+    },
+    {
+      "id": "t07-bold",
+      "page": "text",
+      "task": "Make the line in the Citation style bold."
+    },
+    {
+      "id": "t08-highlight",
+      "page": "text",
+      "task": "Highlight the first word of the line in the Quote style in yellow."
+    },
+    {
+      "id": "t09-nested-bullet",
+      "page": "lists",
+      "task": "In the three-level bullet list, add an item \"Nested item\" under the deepest bullet, at the same level as it."
+    },
+    {
+      "id": "t10-numbered-step",
+      "page": "lists",
+      "task": "Add a step \"Next step\" at the end of the 1-2-3 numbered list."
+    },
+    {
+      "id": "t11-heading-2",
+      "page": "text",
+      "task": "Turn the line in the Code style into Heading 2."
+    },
+    {
+      "id": "t12-web-link",
+      "page": "links",
+      "task": "Add a new line with the text \"Example\" linked to https://example.com/."
+    },
+    {
+      "id": "t13-important",
+      "page": "tags",
+      "task": "Mark the line tagged Idea as Important as well."
+    },
+    {
+      "id": "t14-delete-paragraph",
+      "page": "text",
+      "task": "Delete the right-aligned line."
+    },
+    {
+      "id": "t15-undo",
+      "page": "text",
+      "task": "Undo the last change made to this page."
+    }
+  ]
+}
