@@ -3,7 +3,7 @@ title: 'readBackDiffers flags styles OneNote renumbered'
 type: 'bugfix'
 ticket: '44'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
