@@ -49,6 +49,9 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
     public const string AddMarker = " cs46-add";
 
     private const string Q = "Content survival";
+
+    /// <summary>The objects placed directly on a page beside its Outlines (AD-17's page-level objects).</summary>
+    private static readonly HashSet<string> PageLevelKinds = new(StringComparer.Ordinal) { "Image", "InkDrawing", "InsertedFile", "MediaFile" };
     private static readonly XNamespace One = OneNoteXml.Namespace2013;
 
     /// <summary>The page IDs this scenario's restores made, one per line, so later runs leave them out.</summary>
@@ -200,7 +203,17 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
             pageObjects = ContentKinds.PageObjects(first.Root),
             pageHashStable = !run.PageUnstable,
             movingKeys = run.Moving.Order(StringComparer.Ordinal),
-        });
+        }, run.PageUnstable ? ContentKinds.UnstableRead : ContentKinds.Pass);
+
+        foreach (var item in first.Root.Elements().Where(e => PageLevelKinds.Contains(e.Name.LocalName)))
+        {
+            s.Recorder.Row($"{run.Label}-page-object-{ProbeXml.ObjectId(item) ?? "?"}", Q, "GetPageContent", new { page = run.Label, op = "stable" }, null, new
+            {
+                kind = item.Name.LocalName,
+                objectId = ProbeXml.ObjectId(item),
+                reason = "page-level object; the matrix runs per Outline",
+            }, ContentKinds.Skipped);
+        }
 
         foreach (var outline in first.Root.Elements(One + "Outline"))
         {
@@ -263,15 +276,20 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
         var page = new XElement(before.Root);
         var outline = OutlineById(page, outlineId);
         var (target, repicked) = Target(run, outline);
-        var text = target is null ? null : TextOf(target);
-        if (target is null || text is null)
+
+        // A target with no text of its own (a table's OE) changes the first nested OE with text (a cell's).
+        var edited = target is null ? null
+            : TextOf(target) is not null ? target
+            : target.Descendants(One + "OE").FirstOrDefault(oe => ProbeXml.ObjectId(oe) is not null && TextOf(oe) is not null);
+        var text = edited is null ? null : TextOf(edited);
+        if (target is null || edited is null || text is null)
         {
-            SkippedRow(s, run, outlineId, "change", outline, target is null ? "the Outline has no OE" : "the OE has no text to change");
+            SkippedRow(s, run, outlineId, "change", outline, target is null ? "the Outline has no OE" : "the OE has no text to change, nor any OE inside it");
             return;
         }
 
-        var targetId = ProbeXml.ObjectId(target)!;
-        var featuresBefore = ContentKinds.Features(target);
+        var targetId = ProbeXml.ObjectId(edited)!;
+        var featuresBefore = ContentKinds.Features(edited);
         var mayChange = ContentKinds.AncestorKeys(page, targetId).Append(targetId).ToHashSet(StringComparer.Ordinal);
         text.ReplaceNodes(new XCData(text.Value + ChangeMarker));
         var write = await UpdateAsync(s, rig, run, LocalWriteProbes.PageOf(run.PageId, One, outline), null, "change");
@@ -281,7 +299,7 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
         var markerFound = landedOe is not null && landedOe.Elements(One + "T").Any(t => t.Value.Contains(ChangeMarker, StringComparison.Ordinal));
         var featuresAfter = landedOe is null ? null : ContentKinds.Features(landedOe);
         var featuresKept = featuresAfter is not null && featuresBefore.SequenceEqual(featuresAfter);
-        Row(s, run, outlineId, "change", outline, write, diff, after, new { target = targetId, repicked, markerFound, featuresKept, featuresBefore, featuresAfter }, write.Code is not null || (markerFound && featuresKept));
+        Row(s, run, outlineId, "change", outline, write, diff, after, new { target = ProbeXml.ObjectId(target), changedOe = targetId, nested = edited != target, repicked, markerFound, featuresKept, featuresBefore, featuresAfter }, write.Code is not null || (markerFound && featuresKept));
     }
 
     private static async Task AddAsync(ProbeSession s, Rig rig, PageRun run, string outlineId)
@@ -397,6 +415,7 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
         }
 
         var before = await ReadAsync(s, pageId);
+        var moving = ContentKinds.Moving(before.Basis.ElementHashes, (await ReadAsync(s, pageId)).Basis.ElementHashes);
         var outline = before.Root.Elements(One + "Outline").FirstOrDefault(o => ProbeXml.ObjectId(o) is not null);
         if (outline is null)
         {
@@ -409,7 +428,7 @@ public sealed partial class ContentSurvivalProbes(ITestOutputHelper output)
         await TestNotebook.EnsureTestTargetAsync(s.Gateway, pageId, "DeletePageContent", s.Throwaways, Ct);
         var outcome = await CallAsync(() => rig.Delete.ExecuteAsync(new ToolCallContext($"cs46-{probe}"), pageId, outlineId, ToCore(before.Basis), Ct));
         var after = await ReadAsync(s, pageId);
-        var diff = ContentKinds.Diff(before.Basis.ElementHashes, after.Basis.ElementHashes, mustGo: outcome.Code is null ? mustGo : null);
+        var diff = ContentKinds.Diff(before.Basis.ElementHashes, after.Basis.ElementHashes, mustGo: outcome.Code is null ? mustGo : null, moving: moving);
         s.Recorder.Row(probe, Q, "DeletePageContent", new { page = run.Label, restoredPage = pageId, outline = outlineId, op = "delete-outline" }, outcome.Attempt, new
         {
             features = OutlineFeatures(outline),

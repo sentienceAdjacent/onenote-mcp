@@ -365,12 +365,15 @@ internal static partial class ContentKinds
 
     // --- Restore compare -----------------------------------------------------------------------------------------
 
-    /// <summary>A copy of <paramref name="page"/> without the <see cref="DroppedAttributes"/> anywhere in it.</summary>
+    /// <summary>
+    /// A copy of <paramref name="page"/> without the <see cref="DroppedAttributes"/>, or any attribute AD-17's hash leaves out
+    /// (<see cref="ElementHash.IsExcluded"/>, such as an unlocked column's <c>width</c>, which OneNote sizes itself), anywhere in it.
+    /// </summary>
     public static XElement Normalise(XElement page)
     {
         ArgumentNullException.ThrowIfNull(page);
         var copy = new XElement(page);
-        foreach (var attribute in copy.DescendantsAndSelf().Attributes().Where(a => !a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.None && DroppedAttributes.Contains(a.Name.LocalName)).ToList())
+        foreach (var attribute in copy.DescendantsAndSelf().Attributes().Where(a => !a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.None && (DroppedAttributes.Contains(a.Name.LocalName) || ElementHash.IsExcluded(a))).ToList())
         {
             attribute.Remove();
         }

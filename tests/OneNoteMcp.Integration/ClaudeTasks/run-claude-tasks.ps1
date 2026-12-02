@@ -20,6 +20,12 @@
   script writes in its run folder), and other MCP servers (such as onenote-dev) are left out with --strict-mcp-config
   unless -NoStrictMcp is given.
 
+  Each model starts from untouched pages. Before a model's tasks the runner takes a snapshot and stops if two Run pages
+  share a title or any page is a restored copy from the content-survival matrix (so run the matrix on its own copy of
+  Originals, or replace Run before this script). Before every model after the first it pauses and asks Phill to replace
+  Run with a fresh OneNote copy of Originals (delete Run, copy Originals into the same notebook, rename the copy Run),
+  because the earlier model's tasks changed those pages.
+
   Needs OneNote running with the throwaway notebook open, and Phill present (it writes to that notebook).
 
 .EXAMPLE
@@ -55,7 +61,7 @@ $cwd = Join-Path $runDir 'cwd'
 $Zip = (Resolve-Path $Zip).Path
 if (-not $Zip.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { throw '-Zip must be the plugin zip from scripts/pack-plugin.ps1.' }
 $SettingsPath = (Resolve-Path $SettingsPath).Path
-$liveSettings = Join-Path $env:LOCALAPPDATA 'OneNoteMcp\settings.json'
+$liveSettings = Join-Path $env:APPDATA 'OneNoteMcp\settings.json' # SettingsStore's default (SpecialFolder.ApplicationData)
 if ([string]::Equals([IO.Path]::GetFullPath($SettingsPath), [IO.Path]::GetFullPath($liveSettings), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Refusing: -SettingsPath is the real settings file. Use a scratch settings.json (plan, Claude part).'
 }
@@ -217,9 +223,9 @@ function Compare-Snapshot($before, $after) {
         $pages.Add([ordered]@{
             id = $id
             page = $y.name
-            changed = @($hx.Keys | Where-Object { $hy.ContainsKey($_) -and $hy[$_] -ne $hx[$_] }).Count
-            added = @($hy.Keys | Where-Object { -not $hx.ContainsKey($_) }).Count
-            removed = @($hx.Keys | Where-Object { -not $hy.ContainsKey($_) }).Count
+            changed = @($hx.Keys | Where-Object { $hy.ContainsKey($_) -and $hy[$_] -ne $hx[$_] } | Sort-Object)
+            added = @($hy.Keys | Where-Object { -not $hx.ContainsKey($_) } | Sort-Object)
+            removed = @($hx.Keys | Where-Object { -not $hy.ContainsKey($_) } | Sort-Object)
         })
     }
     return , @($pages)
@@ -234,7 +240,23 @@ function Write-Row($row) {
 # --- Run ------------------------------------------------------------------------------------------------------------
 
 Write-Host "Summary: $summary"
+$firstModel = $true
 foreach ($model in $Models) {
+    if (-not $firstModel) {
+        Write-Host ''
+        Write-Host "Before the $model tasks: in OneNote, replace Run with a fresh copy of Originals (delete Run; right-click Originals > Move or Copy > Copy into this notebook; rename the copy Run)."
+        Read-Host 'Press Enter when Run is a fresh copy' | Out-Null
+    }
+    $firstModel = $false
+
+    # The pages must be untouched: no restored copies, no two pages with one title.
+    $start = Invoke-Snapshot "$stamp-$model-start"
+    $restoredCopies = @($start.pages | Where-Object { $_.restoredCopy })
+    $dupTitles = @($start.pages | Group-Object { $_.name } | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+    if ($restoredCopies.Count -gt 0 -or $dupTitles.Count -gt 0) {
+        throw "Stopped before the $model tasks: Run holds $($restoredCopies.Count) restored cop(ies) from the matrix and $($dupTitles.Count) title(s) used by more than one page. Replace Run with a fresh OneNote copy of Originals, then run again."
+    }
+
     $pre = Join-Path $runDir "$model-preflight.jsonl"
     $exit = Invoke-Claude 'Reply with the single word ready. Do not call any tool.' $model $pre
     $check = Read-Stream $pre

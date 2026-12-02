@@ -105,6 +105,17 @@ public sealed class ContentKindsTests
     }
 
     [Fact]
+    public void Normalise_DropsAnUnlockedColumnWidth_KeepsALockedOne()
+    {
+        var page = Page("""<one:Outline objectID="{O}"><one:OEChildren><one:OE objectID="{A}"><one:Table><one:Columns><one:Column index="0" width="50" /><one:Column index="1" width="80" isLocked="true" /></one:Columns></one:Table></one:OE></one:OEChildren></one:Outline>""");
+
+        var columns = ContentKinds.Normalise(page).Descendants(One + "Column").ToList();
+
+        Assert.Null(columns[0].Attribute("width"));
+        Assert.Equal("80", (string?)columns[1].Attribute("width"));
+    }
+
+    [Fact]
     public void ComparePages_IgnoresIds_AndNamesWhatDiffersWithoutText()
     {
         var a = Page("""<one:Outline objectID="{O}"><one:OEChildren><one:OE objectID="{A}"><one:T><![CDATA[secret one]]></one:T></one:OE><one:OE objectID="{B}" alignment="left"><one:T><![CDATA[two]]></one:T></one:OE></one:OEChildren></one:Outline>""");

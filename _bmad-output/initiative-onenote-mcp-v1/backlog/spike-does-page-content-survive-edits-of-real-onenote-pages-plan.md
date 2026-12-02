@@ -3,12 +3,12 @@ title: 'Does page content survive edits of real OneNote pages?'
 type: 'chore'
 ticket: '46'
 created: '2026-12-01'
-status: 'in-progress'
+status: 'built'
 route: 'full'
 route_source: 'auto'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 baseline_revision: '63509e544d6cb9aa63a5d8b1dfa7ca53aed1139e'
 context: []
@@ -117,9 +117,27 @@ In OneNote, make a local notebook in `%LOCALAPPDATA%\OneNoteMcp-Test` named `MCP
 - Runner: settings for the run (installed onenote plugin off) and an empty MCP config go in the run folder and are passed by path. `--strict-mcp-config` is on by default so a user-scope `onenote-dev` server doesn't trip the one-onenote-server check; whether it also drops the plugin's own server is not verified (`-NoStrictMcp` turns it off). The init check reads `mcp_servers` and, when present, `plugins[].path`; those field names are recalled, not verified against a live stream.
 - Page titles in `tasks.json` (`pages`) are guesses at Phill's page names; rename them to match `Run` before the run.
 
+- Matrix test audit: the I/O matrix rows are live behaviour. Their verdict logic is covered by the 24 ungated `ContentKindsTests`. The rows themselves are checked only by the gated `content-survival` scenario, which this session didn't run (Decision 7). The coordinator runs it with Phill.
+- Order at the sitting: the matrix first, on `Run`. Then, before the Claude part, Phill replaces `Run` with a fresh OneNote copy of `Originals`, and the runner asks for another fresh copy before Haiku.
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1, 2026-12-01, lens `quick` (one context-free reviewer) plus one finding from the build session's own read of the diff. Verdicts: high 0, medium 6, low 2, false 0, maybe-false 0. All patched by the implementer; nothing deferred.
+
+| # | Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|---|
+| 1 | `ChangeAsync`: a table Outline's change is always `skipped` | medium | patch | `PickTarget` picks the OE holding `one:Table`, which has no own `one:T`. Now the first nested OE with text (a cell's) is changed, and the row records `changedOe` and `nested`. |
+| 2 | Page-level objects get no matrix row | medium | patch | Rows were written per Outline only; AC 3 needs a verdict or `skipped` per item. `StableAsync` now writes a `skipped` row per page-level Image, InkDrawing, InsertedFile or MediaFile, with a reason. |
+| 3 | `Normalise` keeps unlocked column widths | medium | patch | `ElementHash.IsExcluded` drops them (src/OneNoteMcp.Xml/ElementHash.cs:98-104); `Normalise` didn't. It now also drops every `IsExcluded` attribute; new test `Normalise_DropsAnUnlockedColumnWidth_KeepsALockedOne`. |
+| 4 | The restore and delete-Outline checks ignore moving elements | low | patch | The delete-Outline check now reads the restored copy twice and passes the moving keys. The restore compare matches by path, not by key; finding 3's fix covers the known movers (`pathCache`, unlocked widths). |
+| 5 | The stable-read per-page row has no verdict | low | patch | It now gets `pass` when the two page hashes match, else `unstable-read`. |
+| 6 | Claude tasks start from pages the matrix changed (restored copies with the same titles, marker text); Haiku starts from pages the default model changed | medium | patch | The runner now snapshots before each model and stops if `Run` holds a restored copy or two pages with one title. Before each model after the first, it pauses for Phill to replace `Run` with a fresh copy of `Originals`. |
+| 7 | `Compare-Snapshot` records counts only | medium | patch | The summary now lists the changed, added and removed element keys per page. |
+| 8 | (build session) The runner's real-settings refusal checks `%LOCALAPPDATA%` | medium | patch | The real file is `%APPDATA%\OneNoteMcp\settings.json` (`SettingsStore.cs:62`, `SpecialFolder.ApplicationData`). It now compares against `$env:APPDATA`. |
+
+After the patches: `dotnet build OneNoteMcp.slnx -warnaserror` gave 0 warnings; `dotnet test tests/OneNoteMcp.Tests` gave 5104 passed, 3 skipped, 0 failed; `dotnet test tests/OneNoteMcp.Integration` with no gates set gave 552 passed, 140 skipped (every gated scenario, both new ones included), 0 failed.
 
 ## Design Notes
 

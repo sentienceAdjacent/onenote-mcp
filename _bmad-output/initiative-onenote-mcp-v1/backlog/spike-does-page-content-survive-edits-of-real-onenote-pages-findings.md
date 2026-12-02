@@ -18,6 +18,7 @@ Labels: **measured** is from the probe log or the Claude-task summary; **seen** 
 
 - **Pages:** Phill's hand-made pages in the local throwaway `MCP Test Throwaway Content`, section `Run` (a OneNote copy of `Originals`, which is never edited).
 - **Matrix:** `ONENOTE_MCP_INTEGRATION=1 ONENOTE_MCP_SCENARIO=content-survival ONENOTE_MCP_CONTENT_NOTEBOOK="MCP Test Throwaway Content" dotnet test tests/OneNoteMcp.Integration --filter FullyQualifiedName~ContentSurvivalProbes`. One row per Outline and operation in the probe log (`content-survival-<stamp>.jsonl`); this doc folds them into one row per checklist item.
+- **Between the two:** Phill replaces `Run` with a fresh OneNote copy of `Originals`; the runner refuses a `Run` that holds the matrix's restored copies, and pauses for another fresh copy before Haiku.
 - **Claude tasks:** `pwsh -File tests/OneNoteMcp.Integration/ClaudeTasks/run-claude-tasks.ps1 -Zip dist/onenote-<ver>-win-x64.zip -SettingsPath <scratch settings.json>`, on the default model and on Haiku. Summary: `claude-tasks-<stamp>.jsonl`.
 
 Verdicts: `pass`; `fail` (with its code); `wrong-warning` (ok, but a warning with no cause); `changed` (something else changed, or the asked-for change didn't land); `unstable-read` (two reads differ with no write; later "unchanged" checks skip the moving hashes); `skipped` (with why).
