@@ -146,7 +146,7 @@ All XML is in the OneNote 2013 schema, namespace `http://schemas.microsoft.com/o
 - **Title:** `one:Title/one:OE/one:T`.
 - **Text:** each `one:Outline` is a text box. Inside it, `one:OEChildren` holds `one:OE` paragraphs, and an OE's own `one:OEChildren` holds its indented children. Each OE has an `objectID`.
 - **`one:T` holds HTML inside CDATA**, such as `<![CDATA[Plan <span style='font-weight:bold'>B</span>]]>`. For plain text, drop the tags and decode entities. Keep `<a href="...">` targets when the user wants links.
-- **Headings:** an OE's `quickStyleIndex` points at a `one:QuickStyleDef@index`. Its `name` is `h1`…`h6` for headings. Treat every other name (`p`, `PageTitle`, `cite`, `code` and so on) as body text.
+- **Headings:** an OE's `quickStyleIndex` points at a `one:QuickStyleDef@index`. Its `name` is `h1`…`h6` for headings. Treat every other name (`p`, `PageTitle`, `cite`, `blockquote`, `code` and so on) as body text. OneNote's own style names map to these: Title is `PageTitle`, Heading 1 to Heading 6 are `h1` to `h6`, Citation is `cite`, Quote is `blockquote`, Code is `code`, Normal is `p`.
 - **Lists:** an OE with `one:List/one:Bullet` or `one:List/one:Number` is a list item.
 - **Order:** read Outlines in document order. If the layout matters, `one:Position` (`x`, `y`) places each one on the page.
 - **Tables:** `one:Table` > `one:Row` > `one:Cell` > `one:OEChildren` > `one:OE`. `hasHeaderRow="true"` means the first row is the header. Render small tables as Markdown tables.

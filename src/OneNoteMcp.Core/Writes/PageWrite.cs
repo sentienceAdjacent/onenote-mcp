@@ -398,12 +398,14 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
 /// position and element name only; Q3); the root <c>one:Page@ID</c> is <c>pageId</c> (Q1); every sent <c>objectID</c> is
 /// on the page (<see cref="ErrorCode.UnknownObjectId"/>); removals name OEs under sent Outlines and aren't also sent;
 /// no OE is moved between Outlines (Q4); sent Outlines are whole. Every check runs on the caller's XML; last, the text to
-/// send is made from it with <c>z</c> cut from each <c>one:Position</c> (<see cref="SentPositions.WithoutZ"/>; backlog 2).</item>
+/// send is made from it with <c>z</c> cut from each <c>one:Position</c> (<see cref="SentPositions.WithoutZ"/>; backlog 2) and
+/// each style and tag definition its content uses and lacks copied in from step 3's read (<see cref="SentDefinitions.Complete"/>;
+/// backlog 45); a reference nothing defines is <see cref="ErrorCode.InvalidArgument"/>.</item>
 /// <item>Step 5 (AD-17, Q5): a basis date must be step 3's instant; each sent Outline's hash, and each sent OE's outside a
 /// sent Outline (the title's), must equal step 3's, else <see cref="ErrorCode.StaleWrite"/>. A missing date or hash is
 /// <c>partialBasis</c>; no basis is <c>noBasis</c>. The caller's date, never the live one, goes to COM.</item>
-/// <item>Step 7: <c>UpdatePageContent</c> with the caller's XML less each <c>one:Position</c>'s <c>z</c>, every other byte
-/// unchanged (AD-4), and <c>force: false</c>.</item>
+/// <item>Step 7: <c>UpdatePageContent</c> with the caller's XML less each <c>one:Position</c>'s <c>z</c> and plus the
+/// definitions step 4 added, every other byte unchanged (AD-4), and <c>force: false</c>.</item>
 /// <item>Read-back: <see cref="PageWriteCheck.CompareReadBack"/> against the text sent; <c>readBackDiffers</c>, <c>imageLost</c>,
 /// <c>mediaLost</c>, <c>readBackFailed</c>, and <c>meta.basis</c> from the re-read (Q2).</item>
 /// </list>
@@ -437,7 +439,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         "Read the page with get_page_content first: that asks the user for the section's read grant. Then write with its meta.basis. "
         + "Without that grant, a write here may carry only basis.lastModifiedTime and new content: no hashes, no objectIDs, no removeObjectIds, "
         + "no attribute on one:Page but ID, and directly under it only Outline, Image, InkDrawing, InsertedFile and MediaFile, with the "
-        + "QuickStyleDefs and TagDefs they use (so no Title, not even on a page you just created: the user can type it in OneNote).";
+        + "QuickStyleDefs and TagDefs they use, which the server can't add from the page there (so no Title, not even on a page you just created: the user can type it in OneNote).";
 
     public const string PathUserAction =
         "Name a file by its full local path (such as C:\\folder\\file.png), never a network, device or relative path, and with no control, invisible or wildcard characters; if you have no such path, ask the user for a local copy at a plain local path.";
@@ -458,7 +460,11 @@ public sealed class UpdatePageContentWrite : PageWrite
         "Send the page XML without a <!DOCTYPE ...> declaration, starting at the one:Page root as get_page_content returns it.";
 
     public const string ReadBackUserAction =
-        "Re-read the page (get_page_content) to see what OneNote kept. OneNote ignores some edits, such as a changed quickStyleIndex on an existing OE.";
+        "Re-read the page (get_page_content) to see what OneNote kept. OneNote may renumber style indexes: compare styles by the QuickStyleDef name.";
+
+    public const string UndefinedWithoutReadGrantUserAction =
+        "Without the section's read grant, send a one:QuickStyleDef for every quickStyleIndex and a one:TagDef for every one:Tag index your new content uses "
+        + "(one:TagDef elements first, then one:QuickStyleDef, before the Outlines), or leave those attributes out.";
 
     public const string SentPositionsUserAction =
         "Send each one:Position as get_page_content returns it, or leave out its z attribute, which the server never sends; then retry.";
@@ -470,7 +476,7 @@ public sealed class UpdatePageContentWrite : PageWrite
     private IReadOnlyList<string> hashTargets = [];
     private string? expectedLastModified;
 
-    /// <summary>The text step 7 sends: <see cref="xml"/> with <c>z</c> cut from each <c>one:Position</c> (set in step 4).</summary>
+    /// <summary>The text step 7 sends: <see cref="xml"/> with <c>z</c> cut from each <c>one:Position</c> and the definitions it lacks added (set in step 4).</summary>
     private string? sentXml;
 
     /// <summary><see cref="sentXml"/>; step 4 always runs before step 7, so unset is a bug, never a reason to send <c>z</c>.</summary>
@@ -570,9 +576,10 @@ public sealed class UpdatePageContentWrite : PageWrite
         // Backlog 2 (Phill, 2026-11-15; Z probe 57): every check here ran on the caller's XML; COM gets it with z cut from
         // each one:Position, so resending an Outline doesn't re-stack the page's Outlines and change the hashes of those
         // not sent. The cut is by text span (AD-4); a failure here is a refusal, before the journal and COM.
+        string withoutZ;
         try
         {
-            sentXml = SentPositions.WithoutZ(xml);
+            withoutZ = SentPositions.WithoutZ(xml);
         }
         catch (OneNoteXmlException ex)
         {
@@ -582,6 +589,38 @@ public sealed class UpdatePageContentWrite : PageWrite
                 $"The server couldn't remove z from a one:Position in the XML for page {PageId} ({ex.Message}), so nothing was written.",
                 userAction: SentPositionsUserAction);
         }
+
+        // Backlog 45 (spike 46; live check 2026-12-02): OneNote reads a sent quickStyleIndex or Tag index against the
+        // definitions in the sent XML only, so each one the sent content uses and lacks is copied in from step 3's read, by
+        // text span (AD-4). Without a read grant nothing is added (Phill, 2026-12-02, Q1): the content must bring its own.
+        var definitions = XmlReads.Readable(() => SentDefinitions.Complete(withoutZ, NamesIds ? BasicXml : null), $"GetPageContent({PageId})");
+        if (definitions.Undefined.Count > 0)
+        {
+            throw UndefinedDefinitions(definitions.Undefined);
+        }
+
+        sentXml = definitions.Xml;
+    }
+
+    /// <summary>
+    /// A sent <c>quickStyleIndex</c> or <c>one:Tag</c> index that neither the sent XML nor the page defines (backlog 45):
+    /// <see cref="ErrorCode.InvalidArgument"/> before the journal and COM. With a read grant the <c>userAction</c> names
+    /// each missing definition; without one the message gives a count only (AD-21).
+    /// </summary>
+    private OneNoteException UndefinedDefinitions(IReadOnlyList<DefinitionRef> undefined)
+    {
+        if (!NamesIds)
+        {
+            return Invalid(
+                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} uses {undefined.Count} style or tag index(es) it doesn't define, and without the section's read grant the server adds none of the page's definitions, so nothing was written."),
+                UndefinedWithoutReadGrantUserAction);
+        }
+
+        var names = string.Join(", ", undefined.Take(MaxWarningsPerCode).Select(d => $"one:{d.Kind} index {d.Index}"))
+            + (undefined.Count > MaxWarningsPerCode ? string.Create(CultureInfo.InvariantCulture, $" and {undefined.Count - MaxWarningsPerCode} more") : string.Empty);
+        return Invalid(
+            string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} uses {undefined.Count} style or tag index(es) that neither it nor the page defines, so nothing was written."),
+            $"Missing: {names}. Use a quickStyleIndex or one:Tag index that the page's one:QuickStyleDef and one:TagDef elements (in get_page_content's XML) define, or send the missing definition in the XML: one:TagDef elements first, then one:QuickStyleDef, before one:Title and the Outlines.");
     }
 
     /// <summary>

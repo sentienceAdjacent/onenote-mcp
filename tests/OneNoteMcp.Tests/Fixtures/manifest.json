@@ -245,6 +245,16 @@
     {
       "method": "GetPageContent",
       "args": [
+        "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000045}",
+        "Basic"
+      ],
+      "file": "synthetic/styled-tagged-page-Basic.xml",
+      "source": "synthetic",
+      "note": "TagDefs 0-4 (one custom) and QuickStyleDefs 0-10 (PageTitle, p, h1-h6, cite, blockquote, code); an Outline of nine styled lines and an Outline of tagged lines (one with two tags, a list item, a table cell), hand-written for backlog 45"
+    },
+    {
+      "method": "GetPageContent",
+      "args": [
         "{5E000000-0000-4000-8000-000000000001}{11}{E1000000000000000000000000000000000000000002}",
         "Basic"
       ],

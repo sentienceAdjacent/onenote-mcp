@@ -658,3 +658,9 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-round-3-app-state-and-ui/story-skill-readme-harness-and-coverage-check-for-round-3-plan.md`
   summary: Resolved (story 4.10, Decision OQ3 a): the navigate_to description entry above. Its description now says it changes what OneNote shows and may bring OneNote forward, and no longer says it takes keyboard focus or that it shows and downloads nothing with OneNote running windowless (spine AD-11). The skill and the README say the same.
   evidence: NavigateToTool.cs description; NavigateToToolTests checks the new first sentence and that neither old claim is back. The contract snapshot strips descriptions (ToolContractTests), so tool-contract.json is unchanged.
+
+## Backlog 45 style and tag definitions (2026-12-02)
+
+- source_plan: `D:/Development/OneNote COM MCP/.claude/worktrees/b45/_bmad-output/initiative-onenote-mcp-v1/backlog/bug-edits-lose-or-refuse-formatting-without-the-pages-style-and-tag-definitions-plan.md`
+  summary: Move the no-read-grant undefined-definition refusal to step 1, so it comes before the write-grant and path dialogs.
+  evidence: Fable spine review 2026-12-02.

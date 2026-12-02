@@ -109,7 +109,8 @@ public sealed class UpdatePageContentToolTests : IDisposable
         var root = Ok(await Tool().UpdatePageContent(PageId, sent, BasisArgument(date: "2026-11-12T00:00:00Z"), cancellationToken: Ct));
 
         var (xml, date) = Assert.Single(gateway.UpdateCalls);
-        Assert.Equal(sent.Replace(" z=\"1\"", string.Empty, StringComparison.Ordinal), xml); // Backlog 2: the caller's XML, less z.
+        // Backlog 2: the caller's XML, less z; backlog 45: plus the page's definition of the style its OEs use.
+        Assert.Equal(Sent(BasicDef(1) + EditedOutlineB().Replace(" z=\"1\"", string.Empty, StringComparison.Ordinal)), xml);
         Assert.Equal("2026-11-12T00:00:00Z", date);
         Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
         var basis = root.GetProperty("meta").GetProperty("basis");
@@ -370,13 +371,13 @@ public sealed class UpdatePageContentToolTests : IDisposable
     [Fact]
     public async Task OeRemoved_ByName_IsOk()
     {
-        var sent = Sent(OutlineAsRead(40, o => Drop(o, 42)));
+        var body = OutlineAsRead(40, o => Drop(o, 42));
         AfterWrite(p => Drop(p, 42));
 
-        var root = Ok(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), [G(42)], Ct));
+        var root = Ok(await Tool().UpdatePageContent(PageId, Sent(body), BasisArgument(), [G(42)], Ct));
 
         Assert.Empty(Codes(root));
-        Assert.Equal(sent.Replace(" z=\"1\"", string.Empty, StringComparison.Ordinal), Assert.Single(gateway.UpdateCalls).PageXml);
+        Assert.Equal(Sent(BasicDef(1) + body.Replace(" z=\"1\"", string.Empty, StringComparison.Ordinal)), Assert.Single(gateway.UpdateCalls).PageXml);
     }
 
     [Fact]
@@ -1299,6 +1300,80 @@ public sealed class UpdatePageContentToolTests : IDisposable
 
         await AssertRefusedAsync();
     }
+
+    // --- Style and tag definitions (backlog 45) --------------------------------------------------------------------------
+
+    [Fact]
+    public async Task TheTaggedBoxResent_ReachesComWithThePagesTagAndStyleDefinitions_AndWritesCleanly()
+    {
+        var styled = AddStyledPage();
+        var body = SentDefinitionsTests.AsRead(40);
+        var basis = PageBasis.From(styled);
+
+        var root = Ok(await Tool().UpdatePageContent(
+            StyledPageId,
+            SentDefinitionsTests.Sent(body),
+            new PageBasisArgument(basis.LastModifiedTime, basis.PageHash, new Dictionary<string, string>(basis.ElementHashes, StringComparer.Ordinal)),
+            cancellationToken: Ct));
+
+        Assert.Empty(Codes(root));
+        var defs = string.Concat(Enumerable.Range(0, 5).Select(i => SentDefinitionsTests.ReadDef("TagDef", i)))
+            + SentDefinitionsTests.ReadDef("QuickStyleDef", 1) + SentDefinitionsTests.ReadDef("QuickStyleDef", 10);
+        Assert.Equal(SentDefinitionsTests.Sent(defs + body.Replace(" z=\"1\"", string.Empty, StringComparison.Ordinal)), Assert.Single(gateway.UpdateCalls).PageXml);
+        Assert.Single(Directory.GetFiles(Folder));
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task AnIndexNeitherTheXmlNorThePageDefines_IsInvalidArgument_NamingIt_BeforeCom()
+    {
+        var error = Error(await Tool().UpdatePageContent(PageId, Sent(NewOutline("quickStyleIndex=\"12\"")), BasisArgument(), cancellationToken: Ct), "InvalidArgument");
+
+        Assert.Contains("one:QuickStyleDef index 12", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ProtectedWithoutAReadGrant_AnIndexTheXmlDoesntDefine_IsInvalidArgument_WithACountOnly_ThoughThePageDefinesIt()
+    {
+        // Phill, 2026-12-02, Q1: without a read grant nothing is added, so new content brings its own definitions.
+        var sent = Sent("<one:Outline><one:OEChildren><one:OE quickStyleIndex=\"1\"><one:Tag index=\"3\" /><one:T>new</one:T></one:OE></one:OEChildren></one:Outline>", VaultPageId);
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, null, null, Ct));
+
+        Assert.Equal(ErrorCode.InvalidArgument, ex.Code);
+        Assert.Equal(UpdatePageContentWrite.UndefinedWithoutReadGrantUserAction, ex.UserAction);
+        Assert.Contains(" 2 style or tag index(es)", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("index 1", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("index 3", ex.Message, StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ProtectedWithoutAReadGrant_NewContentWithItsOwnDefinitions_IsSentUnchanged()
+    {
+        var sent = Sent("<one:TagDef index=\"3\" name=\"To Do\" type=\"0\" symbol=\"3\" /><one:QuickStyleDef index=\"1\" name=\"p\" font=\"Calibri\" fontSize=\"11.0\" />"
+            + "<one:Outline><one:OEChildren><one:OE quickStyleIndex=\"1\"><one:Tag index=\"3\" /><one:T>new</one:T></one:OE></one:OEChildren></one:Outline>", VaultPageId);
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, null, null, Ct);
+
+        Assert.Equal(sent, Assert.Single(gateway.UpdateCalls).PageXml);
+    }
+
+    private const string StyledPageId = SentDefinitionsTests.PageId;
+
+    /// <summary>Puts the styled and tagged synthetic page in the open section; returns its piBasic XML.</summary>
+    private string AddStyledPage()
+    {
+        gateway.Parents[StyledPageId] = SectionId;
+        Self(StyledPageId, $"<one:Page {Ns} ID=\"{StyledPageId}\" name=\"Synthetic Styles And Tags\" />");
+        return gateway.Pages[StyledPageId] = SentDefinitionsTests.Read;
+    }
+
+    /// <summary>The basic read's <c>one:QuickStyleDef</c> at <paramref name="index"/>, exactly as its text reads.</summary>
+    private static string BasicDef(int index) =>
+        System.Text.RegularExpressions.Regex.Match(Read, $"<one:QuickStyleDef index=\"{index}\"[^>]*/>").Value;
 
     // --- Warnings --------------------------------------------------------------------------------------------------------
 
