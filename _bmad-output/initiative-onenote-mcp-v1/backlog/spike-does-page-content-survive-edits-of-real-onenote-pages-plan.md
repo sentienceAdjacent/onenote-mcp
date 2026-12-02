@@ -3,13 +3,14 @@ title: 'Does page content survive edits of real OneNote pages?'
 type: 'chore'
 ticket: '46'
 created: '2026-12-01'
-status: 'draft'
+status: 'in-progress'
 route: 'full'
 route_source: 'auto'
 review: ''
 review_source: ''
 lenses_ran: []
 review_loop_iteration: 0
+baseline_revision: '63509e544d6cb9aa63a5d8b1dfa7ca53aed1139e'
 context: []
 ---
 
@@ -43,6 +44,18 @@ Per Outline, in this order; each write uses the previous result's `meta.basis`.
 
 An operation that doesn't apply (no text to change in an image-only OE) is `skipped`.
 
+## Decisions
+
+Phill, 2026-12-01 (Inbox, via the coordinator), on the plan's open questions:
+
+1. The edits run on the `Run` section, a copy Phill makes with OneNote's own Copy; `Originals` is never edited.
+2. The matrix test writes its own write grant into a temporary settings file, as the existing page-write integration tests do; Phill's settings are untouched.
+3. The Claude tasks run on the default model and on Haiku.
+4. Findings become one bug per cause, each listing the cells it explains.
+5. Captured page XML stays in the local probes folder, outside the repo; nothing from it is committed.
+6. One plan; the Claude part runs last and may spill into a second session.
+7. The build session doesn't run the gated scenarios, set `ONENOTE_MCP_INTEGRATION`, call a OneNote MCP tool or run the headless Claude tasks; the coordinator runs them with Phill.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -58,9 +71,11 @@ An operation that doesn't apply (no text to change in an image-only OE) is `skip
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `tests/OneNoteMcp.Integration/WriteProbes/ContentKinds.cs` -- new, pure: an OE's features (tag index and TagDef type, list Bullet/Number format, Table, Image, InkDrawing/InkWord/InkParagraph, InsertedFile, MediaFile, link kind, `dir`, quickStyle name), the normalised page used by the restore compare, and the hash diff that sorts changed keys into expected and unexpected -- the verdict logic, testable without OneNote.
-- [ ] `tests/OneNoteMcp.Integration/WriteProbes/ContentKindsTests.cs` -- ungated unit tests on small inline XML: features found, normalising drops only IDs/dates/callback IDs/`pathCache`, an unexpected hash change is caught.
-- [ ] `tests/OneNoteMcp.Integration/WriteProbes/ContentSurvivalProbes.cs` -- the `content-survival` scenario: adopt the notebook named by `ONENOTE_MCP_CONTENT_NOTEBOOK` (refuse unless it is a local throwaway), only its section `Run`; one step per page and operation; one recorder row per Outline × operation with the verdict, features, codes and warning codes (no text).
+- [x] `tests/OneNoteMcp.Integration/WriteProbes/ContentKinds.cs` -- new, pure: an OE's features (tag index and TagDef type, list Bullet/Number format, Table, Image, InkDrawing/InkWord/InkParagraph, InsertedFile, MediaFile, link kind, `dir`, quickStyle name), the normalised page used by the restore compare, and the hash diff that sorts changed keys into expected and unexpected -- the verdict logic, testable without OneNote.
+- [x] `tests/OneNoteMcp.Integration/WriteProbes/ContentKindsTests.cs` -- ungated unit tests on small inline XML: features found, normalising drops only IDs/dates/callback IDs/`pathCache`, an unexpected hash change is caught.
+- [x] `tests/OneNoteMcp.Integration/WriteProbes/ContentSurvivalProbes.cs` -- the `content-survival` scenario: adopt the notebook named by `ONENOTE_MCP_CONTENT_NOTEBOOK` (refuse unless it is a local throwaway), only its section `Run`; one step per page and operation; one recorder row per Outline × operation with the verdict, features, codes and warning codes (no text).
+- [x] `tests/OneNoteMcp.Integration/WriteProbes/ContentSurvivalProbes.cs` (second scenario, `content-snapshot`) -- read-only: writes every `Run` page's `pageHash`, `elementHashes` and per-OE features to a JSON file in the probes folder, named by `ONENOTE_MCP_SNAPSHOT_LABEL`; the before/after evidence for each Claude task.
+- [x] `tests/OneNoteMcp.Integration/ClaudeTasks/run-claude-tasks.ps1` and `tasks.json` -- the headless runner: for each task and model, snapshot, run `claude -p` as in the Claude part, snapshot again, then write one summary row (tool calls, `isError` results, warning codes, pages and element hashes changed) to the probes folder. It stops if the `init` event shows no onenote server from the zip, or more than one onenote server. Judging the right change stays with the person reading the summary.
 - [ ] `_bmad-output/initiative-onenote-mcp-v1/backlog/spike-does-page-content-survive-edits-of-real-onenote-pages-findings.md` -- the matrix (rows: checklist items; columns: operations), the Claude-task table, the recommended bug list, and whether 44/45's fixes need to change.
 
 **Acceptance Criteria:**
@@ -91,16 +106,16 @@ In OneNote, make a local notebook in `%LOCALAPPDATA%\OneNoteMcp-Test` named `MCP
 - Tasks, each on a named `Run` page: summarise the page; add a to-do "Buy milk"; tick the third to-do; untick it; add a row to the table; change one cell's text; make a line bold; highlight a phrase yellow; add an item under a nested bullet; add a step to the numbered list; turn a line into Heading 2; add a web link; mark a line Important; delete a paragraph; undo the last change.
 - Judging, per task: from the stream, the tool calls, every `isError` and every warning; from a read-only re-read, the asked-for change is there and nothing else changed (hash diff from `ContentKinds`). **Pass:** right change, nothing else, at most one refused call, no unexplained warning. **Instructions gap:** the change landed only after retries or a wrong tool. **Fail:** wrong or missing change, or content lost.
 
-## Open Questions
-
-1. **Where the edits run.** (a) On Phill's hand pages directly; a rerun needs new pages. (b) On a copy section `Run` made with OneNote's own Copy, so `Originals` stays untouched and a rerun is one more copy. (c) On pages restored from the journal. Recommended: (b).
-2. **Write grant for the matrix test.** (a) The test writes a grant into its own temp settings file, as every page-write integration test does; Phill's settings untouched. (b) Phill grants with the CLI into a temp settings path the test reads. Recommended: (a).
-3. **Models for the Claude part.** (a) The default model only. (b) The default and Haiku, to see whether the tool descriptions hold for a weaker model. Recommended: (b).
-4. **Bugs from findings.** (a) One bug per failing cell. (b) One bug per cause, listing the cells it explains. Recommended: (b).
-5. **Captured XML of the hand pages.** (a) Kept only in the probes folder, outside the repo. (b) Sanitised and committed as fixtures for bugs 44/45. Recommended: (a); a bug's plan can ask for (b).
-6. **Plan size** (about 3,400 tokens, over the 1,600 target). (a) Keep one plan: the ticket defines the three parts as one spike. (b) Split the Claude part into its own ticket. Recommended: (a); the Claude part runs last and can spill into a second session.
-
 ## Implementation Notes
+
+- Build session, 2026-12-01: the scenario code, the runner and the findings layout are built; the findings doc stays `status: 'draft'` with every cell `pending` until the live sitting (Decision 7: this session ran no gated scenario and no headless task).
+- Target OE per Outline (change, add, delete): the first OE whose content kinds are more than a paragraph style, else the first with text, else the first (`ContentSurvivalProbes.PickTarget`). Its ID is kept across the three operations; if OneNote drops it, a new one is picked and the row says `repicked`.
+- Change appends ` cs46-edit` to the OE's first non-empty `one:T` (markup kept). Add copies the OE without its OEChildren, objectIDs removed, ` cs46-add` appended to each non-empty text, inserted after the original; the expected new keys are the copy's OE plus any OEs in its table cells. Delete sends the Outline without the OE and names it in `removeObjectIds`, as the tool requires.
+- The restore compare drops the IDs (`ID`, `objectID`, `callbackID`), `pathCache`, and the attributes AD-17's hash already ignores (dates, authorship, selection, view state). It names paths and reasons only (`Page/Outline[0]/…/T[0]: text`), never text.
+- Restored copies are listed in `%LOCALAPPDATA%\OneNoteMcp-Test\probes\content-survival-restored.txt`, so a re-run leaves them out of the matrix; the snapshot marks them `restoredCopy`.
+- Content kinds come from the XML only. The equation (`math`) and right-to-left (`dir:rtl`) detection are guesses at the 2013 markup (inferred, not checked against a real page); any element the features don't know shows as `other:<name>`, so the sitting's stable-read rows show what an item really is.
+- Runner: settings for the run (installed onenote plugin off) and an empty MCP config go in the run folder and are passed by path. `--strict-mcp-config` is on by default so a user-scope `onenote-dev` server doesn't trip the one-onenote-server check; whether it also drops the plugin's own server is not verified (`-NoStrictMcp` turns it off). The init check reads `mcp_servers` and, when present, `plugins[].path`; those field names are recalled, not verified against a live stream.
+- Page titles in `tasks.json` (`pages`) are guesses at Phill's page names; rename them to match `Run` before the run.
 
 ## Plan Change Log
 
