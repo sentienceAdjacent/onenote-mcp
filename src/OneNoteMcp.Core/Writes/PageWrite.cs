@@ -454,7 +454,7 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     public const string RefusedHtmlUserAction =
         "For now text HTML may use only a, b, br, cite, code, del, em, font, i, ins, p, s, small, span, strike, strong, sub, sup and u, "
-        + "with style, lang and dir (plus href on a, and face, size and color on font); no comments. "
+        + "with style, lang and dir (plus href on a, and face, size and color on font); no comments, except an equation in OneNote's own form, <!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\">...</math><![endif]-->, holding MathML presentation markup with no URL: one sent back as read, or a new one. "
         + "A link must be an absolute http, https or mailto URL, an in-page onenote:# link, an onenote: link to a OneDrive or SharePoint notebook, "
         + "an onenote: link to a notebook on a local drive or a network share (onenote:///C:/... or onenote:///\\\\server\\share\\..., or OneNote's copied form onenote:Section.one#...&base-path=...), "
         + "or a file link (file:///C:/... or file://server/share/...), written exactly as OneNote writes them; the user confirms a new link to a file or a network share in a dialog. "
@@ -708,7 +708,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         if (refused > 0)
         {
             return Invalid(
-                string.Create(CultureInfo.InvariantCulture, $"{subject} has {refused} new or changed text(s) whose HTML page writes don't accept yet (a tag, attribute or comment outside the formatting OneNote uses, a link that isn't an absolute web or mail URL or an allowed onenote: or file: link, or CSS that could load something), so nothing was written."),
+                string.Create(CultureInfo.InvariantCulture, $"{subject} has {refused} new or changed text(s) whose HTML page writes don't accept yet (a tag, attribute or comment outside the formatting and equations OneNote uses, a link that isn't an absolute web or mail URL or an allowed onenote: or file: link, or CSS that could load something), so nothing was written."),
                 RefusedHtmlUserAction);
         }
 

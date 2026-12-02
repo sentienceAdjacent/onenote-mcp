@@ -658,6 +658,8 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     [Theory]
     [InlineData("<link rel=\"stylesheet\" href=\"file:///C:/x.css\">")]
     [InlineData("<img src=\"file:///C:/secret.png\">")]
+    [InlineData("<!-- a comment -->")]
+    [InlineData("<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi xlink:href=\"https://example.invalid/\">x</mi></math><![endif]-->")] // backlog 48
     public async Task TextWithRefusedHtml_IsRefusedLikeAPageWrite_BeforeAnyPageIsCreated(string html)
     {
         // Phill, 2026-11-13: restore runs the page-write HTML check on text runs too.
@@ -685,6 +687,22 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Ok(await Tool().RestoreFromJournal(entryId, Ct));
 
         Assert.Contains("example.com", Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TextHoldingAnEquation_Restores_WithTheEquationBytesUnchanged()
+    {
+        // Backlog 48: OneNote's equation form passes the same MathML check as a page write (spike 46 found it refused).
+        const string equation = "<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><mn>1</mn><mo>+</mo><mn>1</mn><mo>=</mo><mn>2</mn></math><![endif]-->";
+        XNamespace one = OneNoteXml.Namespace2013;
+        var entryId = WriteEntry(Plain() with
+        {
+            Xml = After(p => p.Descendants(one + "T").First().ReplaceNodes(new XCData("x " + equation))),
+        });
+
+        Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Contains("<![CDATA[x " + equation + "]]>", Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
     }
 
     [Theory]
