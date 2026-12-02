@@ -65,6 +65,11 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 - `CompareAttributes` (and `CompareOutline`/`Walk`) now take the sent root; every `quickStyleIndex` compares through `SameQuickStyle` (loop 1: raw values equal or not): when both defs are found by `QuickStyleDefAt`, the sent def's attributes but `index` must all be on the read-back def with a `SameValue` value (`font`, `fontColor`, `highlightColor` also equal ignoring case), `name` required; when either is missing, the raw indexes compare by `SameValue`. `StyleIsItsQuickStyle` reuses `QuickStyleDefAt`. `ReadBackUserAction` (loop 1) now says a quickStyleIndex is reported only when the definition it names differs from the one sent, not "compare by name".
 - Tests: 10 cases in `PageWriteCheckTests` (one per matrix row, plus read-back-only attributes ignored; missing def is a two-case theory; loop 1 added a style change renumbered onto the same raw index, and font/colours in another case). Unit suite 5138 passed, 3 skipped; build 0 warnings (2026-12-02). Live acceptance checks not run (no OneNote here).
 
+### Live acceptance checks (2026-12-02, onenote-dev on this branch's build)
+- New styles (the demo-style write, 10 definitions on a new "Probe 45" page): ok, 0 warnings (the same write on 45's build gave 7), all 10 styles kept.
+- Style change cite → code on that page: ok, 0 warnings (2 before 44), applied.
+- Untouched boxes in "Run" resent unchanged (Links ×6, Page setup - template, Page setup - insert): ok, 0 warnings, styles kept.
+
 ## Plan Change Log
 
 - **Loop 1 (2026-12-02).** Trigger: review finding 1 (equal raw indexes bypass the definition compare). Amended: Tasks -- compare definitions for every quickStyleIndex, raw fallback only when a definition is missing; case-insensitive font and colours; ReadBackUserAction text; spine clause states the three cases separately; two more tests. Known-bad state avoided: a renumbered page where an ignored style change lands on the same raw number passes silently. KEEP: `SameQuickStyle` (sent attributes ⊆ read-back, `index` aside, `name` required), the `QuickStyleDefAt` helper reused by `StyleIsItsQuickStyle`, threading `sentRoot` through `CompareOutline`/`Walk`/`CompareAttributes`, and the 8 tests for the matrix rows.
