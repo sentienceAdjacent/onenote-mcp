@@ -3,7 +3,7 @@ title: 'The guard hook covers the journal folder'
 type: 'feature'
 ticket: '41'
 created: '2026-12-01'
-status: built
+status: done
 baseline_revision: '6875c864e7357add9ed7a920cee83d3d6091a38d'
 route: 'full'
 route_source: 'auto'

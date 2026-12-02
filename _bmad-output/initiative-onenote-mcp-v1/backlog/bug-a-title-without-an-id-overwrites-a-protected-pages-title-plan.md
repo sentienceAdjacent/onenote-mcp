@@ -3,7 +3,7 @@ title: 'A title without an ID overwrites a protected page''s title'
 type: 'bugfix'
 ticket: '37'
 created: '2026-12-01'
-status: built
+status: done
 baseline_revision: '6875c864e7357add9ed7a920cee83d3d6091a38d'
 route: 'full'
 route_source: 'auto'
