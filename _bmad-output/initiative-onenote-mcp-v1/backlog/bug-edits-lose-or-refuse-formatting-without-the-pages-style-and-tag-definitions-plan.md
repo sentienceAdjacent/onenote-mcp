@@ -80,6 +80,14 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 - Two existing tests (`FreshEdit_…`, `OeRemoved_ByName_IsOk`) asserted the exact sent text; they now expect the basic page's `QuickStyleDef` 1 inserted.
 - Spine AD-4 and AD-7 amended in the worktree; its Fable review (low) and Phill's sign-off are still to do, so that task stays open. No memlog entry was added.
 
+### Live acceptance checks (2026-12-02, onenote-dev on commit 9b36c47, "Run 45" = fresh copy of Originals, sent without definitions as a model would)
+- Text and Styles, styled box resent unchanged: ok, all 10 styles kept, other boxes unchanged; 4 readBackDiffers on this first write (44's renumbering).
+- Same box, first line made bold: ok, no warnings, styles kept, bold present (true).
+- Tags page tagged box resent: ok, no warnings, all 22 tags kept. One tagged line's text edited: ok, tags kept. New tagged line added: ok, the new To Do tag present, the rest unchanged.
+- Lists page, two tagged boxes (numbered and bulleted to-do) resent: ok, tags and styles kept; 3 readBackDiffers each on the first write (44), none on a second resend.
+- Tables page, tagged table box resent: ok, tags kept; readBackDiffers are OEs re-created under new IDs (52), 2 on a second resend.
+- Not yet run: spike 46's Claude tasks on the packed plugin.
+
 ## Plan Change Log
 
 ## Review Triage Log
