@@ -3,7 +3,7 @@ title: 'Lines holding an equation are refused'
 type: 'bugfix'
 ticket: '48'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
