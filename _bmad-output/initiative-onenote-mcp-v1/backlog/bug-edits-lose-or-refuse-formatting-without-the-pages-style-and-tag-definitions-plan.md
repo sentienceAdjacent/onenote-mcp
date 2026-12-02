@@ -3,7 +3,7 @@ title: 'Edits lose or refuse formatting without the page''s style and tag defini
 type: 'bugfix'
 ticket: '45'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
