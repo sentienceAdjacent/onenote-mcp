@@ -127,6 +127,85 @@ public sealed class PageWriteCheckTests
         Assert.Equal([G(41)], result.Problem.ObjectIds);
     }
 
+    // --- Backlog 51: empty Outlines and OE lists, before the schema gate ---------------------------------------------
+
+    [Fact]
+    public void AnOutlineWhoseOnlyOesAreRemoved_WithAnEmptyList_IsEmptyOutline()
+    {
+        var result = Check(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.RemoveNodes()), 41, 42);
+
+        Assert.Equal(PageWriteProblemKind.EmptyOutline, result.Problem!.Kind);
+        Assert.Equal([G(40)], result.Problem.ObjectIds);
+        Assert.Null(result.Problem.Schema);
+    }
+
+    [Fact]
+    public void AnOutlineWithEveryOeRemoved_AndNoList_IsEmptyOutline()
+    {
+        var result = Check(OutlineAsRead(20, o => o.Element(One + "OEChildren")!.Remove()), 21, 23, 30);
+
+        Assert.Equal(PageWriteProblemKind.EmptyOutline, result.Problem!.Kind);
+        Assert.Equal([G(20)], result.Problem.ObjectIds);
+    }
+
+    [Fact]
+    public void SomeOesRemoved_StillPasses()
+    {
+        Assert.Null(Check(OutlineAsRead(20, o => { Drop(o, 23); Drop(o, 30); }), 23, 30).Problem);
+    }
+
+    [Fact]
+    public void AnOeWithAnEmptyNestedList_IsEmptyOeChildren()
+    {
+        var result = Check(OutlineAsRead(20, o => Drop(o, 22)), 22);
+
+        Assert.Equal(PageWriteProblemKind.EmptyOeChildren, result.Problem!.Kind);
+        Assert.Equal([G(21)], result.Problem.ObjectIds);
+    }
+
+    [Fact]
+    public void AnOeSentWithoutItsNestedList_AndTheNestedOeRemoved_IsValid()
+    {
+        Assert.Null(Check(OutlineAsRead(20, o => Element21(o).Element(One + "OEChildren")!.Remove()), 22).Problem);
+    }
+
+    [Theory]
+    [InlineData("<one:Outline><one:OEChildren /></one:Outline>")] // a new Outline: the schema gate, as before
+    [InlineData("<one:Outline />")]
+    public void ANewEmptyOutline_IsStillInvalidXml(string body)
+    {
+        var result = Check(body);
+
+        Assert.Equal(PageWriteProblemKind.InvalidXml, result.Problem!.Kind);
+        Assert.NotEmpty(result.Problem.Schema!);
+    }
+
+    [Fact]
+    public void XmlThatIsntWellFormed_IsStillInvalidXml()
+    {
+        var result = PageWriteCheck.Validate(Sent(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.RemoveNodes())) + "<", PageId, Read, [G(41), G(42)]);
+
+        Assert.Equal(PageWriteProblemKind.InvalidXml, result.Problem!.Kind);
+    }
+
+    [Fact]
+    public void AnEmptyOutline_OnAnotherPageId_IsLeftToTheLaterChecks()
+    {
+        var result = PageWriteCheck.Validate(Sent(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.RemoveNodes()), G(1)), PageId, Read, [G(41), G(42)]);
+
+        Assert.NotEqual(PageWriteProblemKind.EmptyOutline, result.Problem!.Kind);
+    }
+
+    [Fact]
+    public void AnEmptyOutline_NotOnThePage_IsLeftToTheLaterChecks()
+    {
+        var result = Check(OutlineAsRead(40, o => { o.SetAttributeValue("objectID", G(77)); o.Element(One + "OEChildren")!.RemoveNodes(); }));
+
+        Assert.Equal(PageWriteProblemKind.InvalidXml, result.Problem!.Kind);
+    }
+
+    private static XElement Element21(XElement outline) => outline.Descendants().Single(e => (string?)e.Attribute("objectID") == G(21));
+
     [Fact]
     public void AnUnknownObjectId_IsUnknownObjectId()
     {
