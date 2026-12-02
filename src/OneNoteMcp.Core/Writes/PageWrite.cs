@@ -460,7 +460,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         "Send the page XML without a <!DOCTYPE ...> declaration, starting at the one:Page root as get_page_content returns it.";
 
     public const string ReadBackUserAction =
-        "Re-read the page (get_page_content) to see what OneNote kept. OneNote may renumber style indexes: compare styles by the QuickStyleDef name.";
+        "Re-read the page (get_page_content) to see what OneNote kept; a quickStyleIndex is reported only when the style it names differs from the one sent.";
 
     public const string UndefinedWithoutReadGrantUserAction =
         "Without the section's read grant, send a one:QuickStyleDef for every quickStyleIndex and a one:TagDef for every one:Tag index your new content uses "

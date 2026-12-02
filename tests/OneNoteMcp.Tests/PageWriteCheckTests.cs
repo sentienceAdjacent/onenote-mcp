@@ -369,6 +369,127 @@ public sealed class PageWriteCheckTests
         Assert.Empty(PageWriteCheck.CompareReadBack(sent, Read));
     }
 
+    // --- quickStyleIndex compares by the definition it names (backlog 44) ---------------------------------------------
+
+    /// <summary>A QuickStyleDef: <paramref name="index"/>, <paramref name="name"/>, and the font (Aptos unless given).</summary>
+    private static string Def(int index, string name, string font = "Aptos") =>
+        $"<one:QuickStyleDef index=\"{index}\" name=\"{name}\" fontColor=\"automatic\" highlightColor=\"automatic\" font=\"{font}\" fontSize=\"11.0\" />";
+
+    /// <summary>A page with <paramref name="defs"/> and Outline 70 whose OEs 71, 72, … use <paramref name="indexes"/> in order.</summary>
+    private static string StyledPage(string defs, params int[] indexes) =>
+        Sent(defs + "<one:Outline objectID=\"" + G(70) + "\"><one:OEChildren>"
+            + string.Concat(indexes.Select((index, i) => $"<one:OE objectID=\"{G(71 + i)}\" quickStyleIndex=\"{index}\"><one:T>line</one:T></one:OE>"))
+            + "</one:OEChildren></one:Outline>");
+
+    [Fact]
+    public void ReadBack_NewStylesRenumbered_AreNotReported()
+    {
+        var sent = StyledPage(Def(1, "h1") + Def(3, "p"), 1, 3);
+        var after = StyledPage(Def(1, "p") + Def(2, "h1"), 2, 1);
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_ExistingStylesRenumbered_AreNotReported()
+    {
+        string[] names = ["PageTitle", "p", "h1", "h2", "h3", "h4", "cite", "code", "blockquote", "h5"];
+        var sentDefs = string.Concat(names.Select((name, i) => Def(i, name)));
+        var sentIndexes = Enumerable.Range(0, names.Length).ToArray();
+
+        // OneNote's new order: the names reversed, so every OE's index moves and keeps its name.
+        var afterDefs = string.Concat(names.Reverse().Select((name, i) => Def(i, name)));
+        var afterIndexes = sentIndexes.Select(i => names.Length - 1 - i).ToArray();
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(StyledPage(sentDefs, sentIndexes), StyledPage(afterDefs, afterIndexes)));
+    }
+
+    [Fact]
+    public void ReadBack_AStyleChangeOneNoteDidntApply_IsAttributeDiffers()
+    {
+        // Sent on cite's index; read back still on code's.
+        var sent = StyledPage(Def(0, "p") + Def(1, "cite") + Def(2, "code"), 1);
+        var after = StyledPage(Def(0, "p") + Def(2, "cite") + Def(3, "code"), 3);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(71), "quickStyleIndex")], PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_TheSameNameWithOtherAttributes_IsAttributeDiffers()
+    {
+        // The caller's own p (Consolas) mapped to the page's plain p (Aptos): the style sent wasn't kept.
+        var sent = StyledPage(Def(5, "p", "Consolas"), 5);
+        var after = StyledPage(Def(1, "p") + Def(2, "p", "Consolas"), 1);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(71), "quickStyleIndex")], PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_AttributesOnlyTheReadBackDefinitionHas_AreIgnored()
+    {
+        var sent = StyledPage("<one:QuickStyleDef index=\"4\" name=\"h1\" font=\"Aptos\" fontSize=\"16\" />", 4);
+        var after = StyledPage(Def(0, "p") + "<one:QuickStyleDef index=\"1\" name=\"h1\" fontColor=\"#1F3864\" font=\"Aptos\" fontSize=\"16.0\" spaceBefore=\"0.0\" />", 1);
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Theory]
+    [InlineData(false, true)] // the sent XML doesn't define it
+    [InlineData(true, false)] // the read-back doesn't
+    public void ReadBack_ADefinitionThatIsMissing_ComparesTheRawIndex(bool sentDefines, bool afterDefines)
+    {
+        var sent = StyledPage(sentDefines ? Def(3, "p") : string.Empty, 3);
+        var after = StyledPage(afterDefines ? Def(1, "p") : Def(0, "h1"), 1);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(71), "quickStyleIndex")], PageWriteCheck.CompareReadBack(sent, after));
+        Assert.Empty(PageWriteCheck.CompareReadBack(StyledPage(sentDefines ? Def(1, "p") : string.Empty, 1), after));
+    }
+
+    [Fact]
+    public void ReadBack_AStyleChangeRenumberedOntoTheSameIndex_IsAttributeDiffers()
+    {
+        // Sent on cite's index 1; OneNote ignored the change and renumbered, so the OE, still on code, reads back at 1 too.
+        var sent = StyledPage(Def(0, "p") + Def(1, "cite") + Def(2, "code"), 1);
+        var after = StyledPage(Def(0, "p") + Def(1, "code") + Def(2, "cite"), 1);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(71), "quickStyleIndex")], PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_ADefinitionsFontAndColoursInAnotherCase_AreTheSameStyle()
+    {
+        var sent = StyledPage("<one:QuickStyleDef index=\"3\" name=\"p\" fontColor=\"#1f3864\" highlightColor=\"Automatic\" font=\"aptos\" fontSize=\"11.0\" />", 3);
+        var after = StyledPage("<one:QuickStyleDef index=\"1\" name=\"p\" fontColor=\"#1F3864\" highlightColor=\"automatic\" font=\"Aptos\" fontSize=\"11\" />", 1);
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_SentDefaultsTheReadBackDefinitionLeavesOut_AreTheSameStyle()
+    {
+        var sent = StyledPage("<one:QuickStyleDef index=\"3\" name=\"p\" highlightColor=\"automatic\" bold=\"false\" font=\"Aptos\" fontSize=\"11.0\" />", 3);
+        var after = StyledPage("<one:QuickStyleDef index=\"1\" name=\"p\" font=\"Aptos\" fontSize=\"11.0\" />", 1);
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_ASentNonDefaultTheReadBackDefinitionLeavesOut_IsAttributeDiffers()
+    {
+        var sent = StyledPage("<one:QuickStyleDef index=\"3\" name=\"p\" bold=\"true\" font=\"Aptos\" fontSize=\"11.0\" />", 3);
+        var after = StyledPage("<one:QuickStyleDef index=\"1\" name=\"p\" font=\"Aptos\" fontSize=\"11.0\" />", 1);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(71), "quickStyleIndex")], PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_TheSameIndexAndDefinition_IsNotReported()
+    {
+        var page = StyledPage(Def(0, "p") + Def(1, "h1"), 0, 1);
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(page, page));
+    }
+
     /// <summary>The read page plus one new Outline <c>60</c> holding OE <c>61</c> with <paramref name="oeContent"/>: what a new Outline reads back as.</summary>
     private static string AfterWithNewOutline(params object[] oeContent) => After(p => p.Add(
         new XElement(One + "Outline", new XAttribute("objectID", G(60)), new XElement(One + "OEChildren",
