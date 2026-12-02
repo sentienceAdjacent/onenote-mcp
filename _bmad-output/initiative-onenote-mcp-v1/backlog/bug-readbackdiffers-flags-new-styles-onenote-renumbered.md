@@ -38,5 +38,5 @@ Verify: unit tests on captured XML: new styles renumbered in first-use order giv
 
 ## Notes
 
-- Filed 2026-12-01 from the formatting demo page; Phill decided it is a bug (Inbox, 2026-12-01).
+- Filed 2026-12-01 from the formatting demo page; Phill decided it is a bug and must be fixed before release (Inbox, 2026-12-01).
 - TagDefs weren't renumbered in that write (sent 0–4, kept 0–4); whether they can be is open.
