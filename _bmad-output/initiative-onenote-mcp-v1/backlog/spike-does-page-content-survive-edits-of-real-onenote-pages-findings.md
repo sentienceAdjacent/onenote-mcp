@@ -236,4 +236,10 @@ Restore's other differences are expected or benign and need no bug: the auto `Si
 ## Integration run
 
 - **First run** (the full integration suite against v0.11.0-rc.1): 596 passed, 29 failed, 41 skipped. Blocked: eight OneNoteMcp servers from four Claude sessions were running, so most failures were `ComBusy` or another server's write lock (measured, coordinator).
-- **Rerun with every server stopped:** to be added.
+- **Rerun with every server stopped, classes in parallel** (xUnit's default; the project never turns it off): 600 passed, 28 failed, 38 skipped in 31 min, still mostly `ComBusy`, `StaleWrite` and the two-process test's own write lock (measured). The suite clashes with itself, not with other sessions.
+- **Serial run** (`-- xUnit.ParallelizeTestCollections=false`, every server stopped, 2026-12-02): **617 passed, 8 failed, 41 skipped, 11.3 min** (measured). Run alone afterwards, 2 of the 8 passed (P4 permanent delete with backup; the cross-notebook merge, whose three tries had all hit OneNote's 0x8004201F), so they are order- or timing-dependent. The other 6:
+  - **P8, permanent delete of a recycled section: `StaleWrite`**, twice, also when run alone. It passed in the 2026-11-15 sitting, so it is likely a regression since then (inferred). Needs a bug.
+  - **Locked protected sections** (the cloud soft-delete L4, the hierarchy read over MCP Test, the Vault test): the sections were locked; these need Phill to unlock them (environment).
+  - **The throwaway notebook's package export** refuses sections left in it by earlier sittings (environment, not diagnosed further).
+  - **Quick filing** waits for a person to pick in OneNote's dialog (hitl by design).
+- The suite needs parallelism turned off in the project itself, so a plain `dotnet test` runs serially.
