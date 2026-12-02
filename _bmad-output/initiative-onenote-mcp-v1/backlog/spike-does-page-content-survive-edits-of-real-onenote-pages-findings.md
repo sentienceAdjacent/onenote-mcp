@@ -180,6 +180,7 @@ These `changed` cells and one failure have no cause yet and no bug (measured; th
 - The Lists verdict counts renumbered neighbours as unexpected; it should expect them.
 - The `math` feature didn't match OneNote's equation markup (the plan marked it a guess); the cause came from the refusal text.
 - A delete after a failed add removes a box's only line, so the 51 cells are knock-ons of the refused add, not separate findings.
+- **Backlog 49 was the rig, not the server (2026-12-02).** Resent unchanged through the server (Run › "Images and files" attachment box, Run › "Recording" box, main at 48), both writes went through with no dialog and no refusal (measured). The rig wrote without the server's memory of the `pathCache` names its reads return (`IssuedPathCaches`), so OneNote's renamed temp copy looked new (inferred from the code; unit tests reproduce the refusal without that memory and its absence with it: `AnAttachmentWithATempNameNoReadReturned_StillAsks` and `ARecordingResentExactlyAsRead_AsksNothing_OnlyWithTheReadsMemory`). The rig now keeps that memory (backlog 49). The "add" failures are expected: a copy's file is new.
 
 ## Claude tasks
 
