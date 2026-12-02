@@ -1088,6 +1088,9 @@ public sealed class UpdatePageContentToolTests : IDisposable
         "<a href=\"jav&#x09ascript:x\">x</a>",
         "<img src=\"https://example.invalid/a.png\">",
         "<span style=\"background:url(C:\\x\\a.png)\">x</span>",
+        "<!-- a comment -->",
+        "<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi href=\"https://example.invalid/\">x</mi></math><![endif]-->",
+        "<!--[if mathML]><math><semantics><mi>x</mi><annotation-xml encoding=\"text/html\"><img src=\"file:///C:/x/a.png\"></annotation-xml></semantics></math><![endif]-->",
     ];
 
     [Theory]
@@ -1127,6 +1130,40 @@ public sealed class UpdatePageContentToolTests : IDisposable
         await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, added.ToString(), null, null, Ct);
         Assert.Empty(prompt.Order);
         Assert.Equal(2, gateway.UpdateCalls.Count);
+    }
+
+    // --- Equations (backlog 48; Phill, Inbox, 2026-12-02) ----------------------------------------------------------------
+
+    /// <summary>An equation exactly as OneNote returned it in a one:T (live read, 2026-12-02).</summary>
+    private const string Equation = "<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><mn>1</mn><mo>+</mo><mn>1</mn><mo>=</mo><mn>2</mn></math><![endif]-->";
+
+    [Theory]
+    [InlineData(Equation)]
+    [InlineData("<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><mi>x</mi><mo>=</mo><mfrac><mrow><mo>−</mo><mi>b</mi><mo>±</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>−</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac></math><![endif]-->")] // the quadratic formula, as OneNote returned it (live check, 2026-12-02)
+    public async Task ALineHoldingAnEquation_ChangedAndCopied_IsWritten_WithTheEquationBytesUnchanged(string equation)
+    {
+        // OE 41 holds an equation; the caller changes the text beside it and copies the line into OE 42.
+        var withEquation = After(p => p.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41)).Element(One + "T")!
+            .ReplaceNodes(new XCData("x " + equation)));
+        gateway.Pages[PageId] = withEquation;
+        var edited = XElement.Parse(Sent(OutlineOf(withEquation, 40)));
+        edited.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41)).Element(One + "T")!.ReplaceNodes(new XCData("changed " + equation));
+        edited.Descendants().Single(e => (string?)e.Attribute("objectID") == G(42)).Element(One + "T")!.ReplaceNodes(new XCData(equation));
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c"), PageId, edited.ToString(), null, null, Ct);
+
+        var sent = Assert.Single(gateway.UpdateCalls).PageXml;
+        Assert.Contains("<![CDATA[changed " + equation + "]]>", sent, StringComparison.Ordinal);
+        Assert.Contains("<![CDATA[" + equation + "]]>", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ANewEquation_IsWritten_UnderTheSameCheck()
+    {
+        // Phill, Inbox, 2026-12-02, Q1: an equation not on the page is allowed under the same MathML allowlist.
+        await UseCase().ExecuteAsync(new ToolCallContext("c"), PageId, Sent(LinkOutline("a sum: " + Equation)), null, null, Ct);
+
+        Assert.Contains(Equation, Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
     }
 
     // --- Links to local notebooks and files (backlog 47; Phill, Inbox, 2026-12-02, Q1 to Q3) ----------------------------

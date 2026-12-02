@@ -458,6 +458,113 @@ public sealed class PageWriteSecurityTests : IDisposable
     public void HasRefusedHtml_AllowsFileLinksAndOneNoteLinksToLocalOrNetworkNotebooks(string text) =>
         Assert.False(PageWriteScan.HasRefusedHtml(text));
 
+    // --- Equations (backlog 48; Phill, Inbox, 2026-12-02) --------------------------------------------------------------
+
+    /// <summary>An equation exactly as OneNote returned it in a one:T (live read, 2026-12-02).</summary>
+    private const string Equation = "<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><mn>1</mn><mo>+</mo><mn>1</mn><mo>=</mo><mn>2</mn></math><![endif]-->";
+
+    /// <summary>The quadratic formula exactly as OneNote returned it (live check, 2026-12-02).</summary>
+    private const string Quadratic = "<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><mi>x</mi><mo>=</mo><mfrac><mrow><mo>−</mo><mi>b</mi><mo>±</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>−</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac></math><![endif]-->";
+
+    private const string Open = "<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\">";
+    private const string Close = "</math><![endif]-->";
+
+    [Theory]
+    [InlineData(Equation)]
+    [InlineData(Quadratic)]
+    [InlineData("x " + Equation + " and <span style='font-family:\"Cambria Math\"'>y</span>")]
+    [InlineData(Equation + "<br>" + Equation)]
+    [InlineData(Open + "<mi>x</mi><mo>&lt;</mo><mi>y</mi>" + Close)] // escaped < decodes to a bare < at the second stage
+    [InlineData(Open + "<mfrac><mrow><mi>a</mi></mrow><msup><mi>b</mi><mn>2</mn></msup></mfrac><mo>&#x2062;</mo><msqrt><mi>c</mi></msqrt>" + Close)]
+    [InlineData(Open + "<mi mathvariant=\"normal\">sin</mi><mo stretchy=\"false\" fence=\"true\" form=\"prefix\">(</mo><mi>x</mi><mo stretchy=\"false\">)</mo>" + Close)]
+    [InlineData(Open + "<mtable columnalign=\"left\" rowspacing=\"0.5ex\" columnspacing=\"1em\"><mtr><mtd><mi>x</mi></mtd></mtr></mtable><mstyle mathcolor=\"#FF0000\"><mi>y</mi></mstyle>" + Close)]
+    [InlineData(Open + "<mover accent=\"true\"><mi>v</mi><mo>&#x2192;</mo></mover><mfrac linethickness=\"0\"><mi>n</mi><mi>k</mi></mfrac><mo lspace=\"0.2em\" rspace=\"0.2em\">+</mo>" + Close)]
+    [InlineData("<!--[if mathML]> \r\n\t<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math >\r\n <![endif]-->")] // ASCII whitespace around the math element
+    [InlineData("<!--[if mathML]>\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math\t>\n<![endif]-->")]
+    [InlineData(Open + "<mi>f</mi><mo>&ApplyFunction;</mo><mi>x</mi><mo>&InvisibleTimes;</mo><mi>y</mi><mo>&InvisibleComma;</mo><mn>1</mn><mo>&InvisiblePlus;</mo><mfrac><mn>1</mn><mn>2</mn></mfrac>" + Close)] // MathML's invisible operators by name
+    [InlineData(Open + "<mi>a</mi><mo>&it;</mo><mi>b</mi><mo>&af;</mo><mi>c</mi><mo>&ic;</mo>" + Close)]
+    public void HasRefusedHtml_AllowsOneNotesEquationForm_WithMathMlPresentationMarkup(string text) =>
+        Assert.False(PageWriteScan.HasRefusedHtml(text));
+
+    [Theory]
+    // other comments stay refused
+    [InlineData("<!-- x -->")]
+    [InlineData("<!--[if IE]><b>x</b><![endif]-->")]
+    [InlineData("<!--[if MATHML]><math><mi>x</mi></math><![endif]-->")] // not OneNote's exact form
+    [InlineData("<!--[if mathML]><math><mi>x</mi></math><![endif]--><!-- x -->")]
+    [InlineData("<!DOCTYPE html>" + Equation)]
+    [InlineData("<!--[if mathML]><math><mi>x</mi></math><![endif]")] // never closed
+    [InlineData("<!--[if mathML]><mi>x</mi><![endif]-->")] // no math root
+    [InlineData("<!--[if mathML]><math><mi>x</mi></math><b>y</b><![endif]-->")] // something after the math element
+    // URLs and resource-loading markup inside
+    [InlineData(Open + "<mi href=\"https://example.invalid/\">x</mi>" + Close)]
+    [InlineData(Open + "<mi xlink:href=\"https://example.invalid/\">x</mi>" + Close)]
+    [InlineData("<!--[if mathML]><math xmlns=\"http://www.w3.org/1998/Math/MathML\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><mi>x</mi>" + Close)]
+    [InlineData("<!--[if mathML]><math xmlns=\"http://www.w3.org/1999/xhtml\"><mi>x</mi>" + Close)]
+    [InlineData(Open + "<maction actiontype=\"statusline\"><mi>x</mi><mtext>https://example.invalid/</mtext></maction>" + Close)]
+    [InlineData(Open + "<semantics><mi>x</mi><annotation-xml encoding=\"text/html\"><img src=\"https://example.invalid/a.png\"></annotation-xml></semantics>" + Close)]
+    [InlineData(Open + "<semantics><mi>x</mi><annotation-xml encoding=\"MathML-Presentation\"><mi>y</mi></annotation-xml></semantics>" + Close)]
+    [InlineData(Open + "<mglyph src=\"https://example.invalid/a.png\" />" + Close)]
+    [InlineData(Open + "<img src=\"file:///C:/x.png\">" + Close)]
+    [InlineData(Open + "<mi>x</mi><script>x</script>" + Close)]
+    [InlineData(Open + "<MI>x</MI>" + Close)] // MathML names are lowercase
+    [InlineData(Open + "<mi style=\"background:url(//evil/s/x.png)\">x</mi>" + Close)]
+    [InlineData(Open + "<mi class=\"x\" id=\"y\">x</mi>" + Close)]
+    [InlineData(Open + "<mstyle mathbackground=\"url(//evil/s/x.png)\"><mi>x</mi></mstyle>" + Close)]
+    [InlineData(Open + "<mstyle mathcolor=\"javascript:x\"><mi>x</mi></mstyle>" + Close)]
+    [InlineData(Open + "<mstyle mathcolor=\"re&#100;&#58;x\"><mi>x</mi></mstyle>" + Close)] // a colon only after decoding
+    [InlineData(Open + "<mstyle mathcolor=\"red\u202E\"><mi>x</mi></mstyle>" + Close)] // a hidden character in a value
+    [InlineData(Open + "<mi>file:///C:/x</mi>" + Close)]
+    [InlineData(Open + "<mi>x</mi></mi src=\"https://example.invalid/a.png\">" + Close)] // an end tag with attributes
+    [InlineData(Open + "<\u0131mg src=https://example.invalid/a.png>" + Close)] // dotless i
+    // comments, CDATA and declarations inside, and an early end
+    [InlineData(Open + "<mi>x</mi><!-- y -->" + Close)]
+    [InlineData(Open + "<mi>x</mi><![CDATA[<img src=x>]]>" + Close)]
+    [InlineData(Open + "<mi>x</mi>--><img src=\"https://example.invalid/a.png\"><!--" + Close)]
+    [InlineData(Open + "<mi>x</mi>--!><img src=\"https://example.invalid/a.png\"><!--" + Close)]
+    [InlineData(Open + "<mi>x</mi><?pi x?>" + Close)]
+    // markup that appears only after entity decoding
+    [InlineData(Open + "<mi>&lt;img src=\"https://example.invalid/a.png\"&gt;</mi>" + Close)]
+    [InlineData(Open + "<mi>&amp;lt;img src=x&amp;gt;</mi>" + Close)]
+    [InlineData(Open + "<mi>&lt;!-- x --&gt;</mi>" + Close)]
+    [InlineData("&lt;!--[if mathML]&gt;&lt;math&gt;&lt;mi href=x&gt;y&lt;/mi&gt;&lt;/math&gt;&lt;![endif]--&gt;")]
+    [InlineData(Open + "<mi>x</mi>&lt;![endif]--&gt;&lt;img src=x&gt;" + Close)] // decodes to an early end of the comment
+    // an equation where a tokenizer sees no comment: inside a tag, where its text would be CSS
+    [InlineData("<span style=\"" + Open + "<mi>a;background:url(//evil/s/x.png)</mi>" + Close + "\">x</span>")]
+    [InlineData("<span style=\"color:red\" " + Equation + ">x</span>")]
+    // something outside the equation is still checked
+    [InlineData(Equation + "<img src=\"https://example.invalid/a.png\">")]
+    // a tag, declaration or file: that straddles an equation (review of backlog 48)
+    [InlineData("<" + Open + "<mi>1</mi>" + Close + "img src=x onerror=alert(1)>")]
+    [InlineData("<" + Open + "<mi>1</mi>" + Close + "!-- plain -->")]
+    [InlineData("<" + Open + "<mi>1</mi>" + Close + "!DOCTYPE x>")]
+    [InlineData("<" + Open + "<mi>1</mi>" + Close + "/b foo=bar>")]
+    [InlineData("fi" + Open + "<mi>1</mi>" + Close + "le:///C:/x")]
+    // whitespace OneNote may write is tolerated only where it is ASCII, and MathML names only inside an equation
+    [InlineData("<!--[if mathML]>\u00A0<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi>" + Close)]
+    [InlineData(Open + "<mi>x</mi></math\u00A0><![endif]-->")]
+    [InlineData("a &InvisibleTimes; b")]
+    [InlineData(Open + "<mi>x</mi><mo>&NegativeThinSpace;</mo>" + Close)]
+    [InlineData(Open + "<mi>x</mi><mo>&amp;it;</mo>" + Close)] // decodes to a name only at the second stage
+    public void HasRefusedHtml_RefusesOtherCommentsAndHostileMathMl(string text) =>
+        Assert.True(PageWriteScan.HasRefusedHtml(text));
+
+    [Theory]
+    [InlineData("x<!--[if mathML]>", "", true)] // never closed: once took 26 s with 4,000 spaces (review of backlog 48)
+    [InlineData("x&lt;!--[if mathML]&gt;", "", true)] // the same at the second decoding stage
+    [InlineData("<!--[if mathML]>", "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math><![endif]-->", false)]
+    public void HasRefusedHtml_ManySpacesAfterTheEquationMarker_AreScannedInWellUnderASecond(string before, string after, bool refused)
+    {
+        var text = before + new string(' ', 20_000) + after;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = PageWriteScan.HasRefusedHtml(text);
+
+        clock.Stop();
+        Assert.Equal(refused, result);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"took {clock.Elapsed}");
+    }
+
     [Theory]
     [InlineData("<a href=\"fil&#101;:///C:/a.docx\">a</a>")] // an entity in the scheme
     [InlineData("<a href=\"file%3A///C:/a.docx\">a</a>")]

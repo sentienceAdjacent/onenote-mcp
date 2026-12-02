@@ -6,7 +6,7 @@ namespace OneNoteMcp.Xml;
 /// <summary>
 /// The HTML stopgap's scan of one <c>one:T</c>'s HTML (Phill, 2026-11-12, until the <c>html-local-ref</c> probe shows
 /// what OneNote fetches). An allowlist (Phill, 2026-11-12, after the bypass review of <c>e0ba25b</c>): an entity .NET can't decode left after the last stage refuses the text, and at every stage
-/// of entity decoding, the text is refused for a <c>file:</c> URL anywhere but as the href of an <c>a</c> tag (backlog 47), a comment, declaration or processing instruction
+/// of entity decoding, the text is refused for a <c>file:</c> URL anywhere but as the href of an <c>a</c> tag (backlog 47), a comment (but an equation, below), declaration or processing instruction
 /// (<c>&lt;!</c>, <c>&lt;?</c>), or any tag or attribute outside the small set OneNote's own page text uses
 /// (<see cref="AllowedTags"/>, <see cref="GlobalAttributes"/>, <c>href</c> on <c>a</c>, and <c>face</c>, <c>size</c>,
 /// <c>color</c> on <c>font</c>). An attribute value is refused for a backtick (old IE quotes with it), an entity
@@ -16,10 +16,23 @@ namespace OneNoteMcp.Xml;
 /// an rgb or hsl colour (so no <c>url()</c>), a backslash escape or an at-rule. Text that still changes after five
 /// rounds of decoding is refused. Tags are found twice, by an HTML5-style tokenizer (quotes, <c>/</c> separators) and
 /// by a plain regex scan, and both results count. Refusing too much is the safe failure here.
+/// <para>
+/// Backlog 48 (Phill, Inbox, 2026-12-02): the one comment allowed is OneNote's equation form,
+/// <c>&lt;!--[if mathML]&gt;&lt;math …&gt;…&lt;/math&gt;&lt;![endif]--&gt;</c>, where an HTML5 tokenizer sees a comment in text
+/// (never inside a tag), at any stage, when its inside passes <see cref="IsRefusedMathMl"/>: MathML 3 presentation
+/// elements and attributes only, no URL, no comment, CDATA or declaration inside. The rest of the scan then sees the
+/// equation's text in its place. The equation itself is never changed.
+/// </para>
 /// </summary>
 internal static class HtmlStopgap
 {
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    /// <summary>
+    /// Every regex here stops after this long (review of backlog 48); a timeout refuses the text (<see cref="IsRefused(string)"/>)
+    /// or names no read link target (<see cref="ReadLinkTargets"/>).
+    /// </summary>
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The tags OneNote's own page text uses: inline formatting, paragraphs, line breaks and links.</summary>
     private static readonly HashSet<string> AllowedTags = new(StringComparer.OrdinalIgnoreCase)
@@ -37,55 +50,55 @@ internal static class HtmlStopgap
     /// <summary>The only CSS functions a style attribute may call: colours, which never load anything.</summary>
     private static readonly HashSet<string> CssFunctions = new(StringComparer.OrdinalIgnoreCase) { "rgb", "rgba", "hsl", "hsla" };
 
-    private static readonly Regex FileUrl = new("(?<![a-z0-9+.-])file:", Options);
+    private static readonly Regex FileUrl = new("(?<![a-z0-9+.-])file:", Options, MatchTimeout);
 
     /// <summary>A comment, conditional comment, declaration, CDATA section or processing instruction.</summary>
-    private static readonly Regex MarkupDeclaration = new("<[!?]", Options);
+    private static readonly Regex MarkupDeclaration = new("<[!?]", Options, MatchTimeout);
 
     /// <summary>
     /// A <c>&lt;</c> or <c>&lt;/</c> before a non-ASCII letter: neither scan sees a tag there, but a parser that upper-cases
     /// with Unicode rules may (dotless i makes <c>IMG</c>, long s makes <c>STYLE</c>).
     /// </summary>
-    private static readonly Regex NonAsciiTagStart = new(@"</?(?![a-zA-Z])\p{L}", RegexOptions.CultureInvariant);
+    private static readonly Regex NonAsciiTagStart = new(@"</?(?![a-zA-Z])\p{L}", RegexOptions.CultureInvariant, MatchTimeout);
 
     /// <summary>
     /// An end tag that isn't exactly an allowed name and then <c>&gt;</c>: HTML5 drops end-tag attributes, a legacy parser
     /// may not, and <c>&lt;/br …&gt;</c> becomes a start tag.
     /// </summary>
     private static readonly Regex DisallowedEndTag = new(
-        @"</(?!(?:a|b|br|cite|code|del|em|font|i|ins|p|s|small|span|strike|strong|sub|sup|u)\s*>)", Options);
+        @"</(?!(?:a|b|br|cite|code|del|em|font|i|ins|p|s|small|span|strike|strong|sub|sup|u)\s*>)", Options, MatchTimeout);
 
     /// <summary>The only <c>mailto:</c> query keys allowed: no <c>attach</c>, which some mail clients honour with local paths.</summary>
     private static readonly HashSet<string> MailtoKeys = new(StringComparer.OrdinalIgnoreCase) { "subject", "body", "cc", "bcc", "to" };
 
     /// <summary>A named reference left after the last decoding stage: one .NET doesn't know, which an HTML5 parser may.</summary>
-    private static readonly Regex UnknownReference = new("&[a-z][a-z0-9]*;", Options);
+    private static readonly Regex UnknownReference = new("&[a-z][a-z0-9]*;", Options, MatchTimeout);
 
-    private static readonly Regex AllowedUrl = new("^(?:https?://|mailto:)", Options);
+    private static readonly Regex AllowedUrl = new("^(?:https?://|mailto:)", Options, MatchTimeout);
 
     /// <summary>An <c>onenote:</c> link: an optional web-notebook address (with a host), then an optional <c>#</c> part.</summary>
     private static readonly Regex OneNoteLink = new(
-        @"^onenote:(?<web>https?://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?(?:[/?][^#]*)?)?(?:#(?<fragment>.*))?$", Options | RegexOptions.Singleline);
+        @"^onenote:(?<web>https?://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?(?:[/?][^#]*)?)?(?:#(?<fragment>.*))?$", Options | RegexOptions.Singleline, MatchTimeout);
 
     /// <summary>The scheme and host at the start of a web-notebook address, so the path checks look only at what follows.</summary>
-    private static readonly Regex WebAuthority = new("^https?://[^/?#]*", Options);
+    private static readonly Regex WebAuthority = new("^https?://[^/?#]*", Options, MatchTimeout);
 
     /// <summary>What lets an onenote: link name a notebook file: base-path, a backslash, //, a .. segment, file: or a drive.</summary>
     private static readonly Regex OneNotePathMarker = new(
-        @"base-path|\\|//|file:|(?:^|[/=&])\.\.(?:[/&?]|$)|(?<![a-z0-9])[a-z]:[\\/]", Options);
+        @"base-path|\\|//|file:|(?:^|[/=&])\.\.(?:[/&?]|$)|(?<![a-z0-9])[a-z]:[\\/]", Options, MatchTimeout);
 
     /// <summary>The parameters OneNote's own page links carry after the title: GUID ids, a short hex index, and <c>end</c>.</summary>
     private static readonly Regex OneNoteParameter = new(
-        @"^(?:(?:section-id|page-id|object-id)=\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|[0-9a-f]{1,8}|end)$", Options);
+        @"^(?:(?:section-id|page-id|object-id)=\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|[0-9a-f]{1,8}|end)$", Options, MatchTimeout);
 
-    private static readonly Regex ParameterSeparator = new("&(?:amp;)?", Options);
+    private static readonly Regex ParameterSeparator = new("&(?:amp;)?", Options, MatchTimeout);
 
-    private static readonly Regex NaiveTag = new("<([a-zA-Z][^\\s/>]*)([^>]*)(?:>|$)", RegexOptions.CultureInvariant);
+    private static readonly Regex NaiveTag = new("<([a-zA-Z][^\\s/>]*)([^>]*)(?:>|$)", RegexOptions.CultureInvariant, MatchTimeout);
 
     private static readonly Regex NaiveAttribute = new(
-        """([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"?|'([^']*)'?|([^\s>]*)))?""", RegexOptions.CultureInvariant);
+        """([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"?|'([^']*)'?|([^\s>]*)))?""", RegexOptions.CultureInvariant, MatchTimeout);
 
-    private static readonly Regex NumericReference = new("&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?", RegexOptions.CultureInvariant);
+    private static readonly Regex NumericReference = new("&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?", RegexOptions.CultureInvariant, MatchTimeout);
 
     /// <summary>
     /// The named references that change the markup, in any case (HTML5 has <c>&amp;LT;</c>, <c>&amp;GT;</c>,
@@ -93,44 +106,121 @@ internal static class HtmlStopgap
     /// without one whatever follows (in text HTML5 decodes <c>&amp;ltimg</c> to <c>&lt;img</c>; in an attribute it
     /// wouldn't, but decoding more only shows the scan more).
     /// </summary>
-    private static readonly Regex LegacyReference = new("&(lt|gt|quot|amp);?", Options);
+    private static readonly Regex LegacyReference = new("&(lt|gt|quot|amp);?", Options, MatchTimeout);
+
+    /// <summary>
+    /// OneNote's equation form (backlog 48; live read 2026-12-02): a downlevel-hidden conditional comment holding MathML,
+    /// matched exactly as OneNote writes it, ending at the first <c>&lt;![endif]--&gt;</c>.
+    /// </summary>
+    private static readonly Regex MathMlComment = new(
+        @"<!--\[if mathML\]>(?>[ \t\r\n\f]*)(?<math><math.*?</math(?>[ \t\r\n\f]*)>)(?>[ \t\r\n\f]*)<!\[endif\]-->", RegexOptions.CultureInvariant | RegexOptions.Singleline, MatchTimeout);
+
+    private const string MathMlNamespace = "http://www.w3.org/1998/Math/MathML";
+
+    /// <summary>
+    /// MathML 3 presentation elements, without <c>mglyph</c> (it loads an image), <c>maction</c> (it acts on events) and the
+    /// annotation elements (<c>semantics</c>, <c>annotation</c>, <c>annotation-xml</c>, which can carry other markup).
+    /// </summary>
+    private static readonly HashSet<string> MathElements = new(StringComparer.Ordinal)
+    {
+        "math", "mi", "mn", "mo", "mtext", "mspace", "ms", "mrow", "mfrac", "msqrt", "mroot", "mstyle", "merror", "mpadded",
+        "mphantom", "mfenced", "menclose", "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts",
+        "mprescripts", "none", "mtable", "mtr", "mlabeledtr", "mtd", "maligngroup", "malignmark", "mstack", "mlongdiv",
+        "msgroup", "msrow", "mscarries", "mscarry", "msline",
+    };
+
+    /// <summary>
+    /// MathML 3 presentation attributes that only lay out or style the equation: none names a URL, a script, a class, an id
+    /// or CSS. <c>xmlns</c> is allowed only on <c>math</c>, and only as the MathML namespace.
+    /// </summary>
+    private static readonly HashSet<string> MathAttributes = new(StringComparer.Ordinal)
+    {
+        "display", "mathvariant", "mathsize", "mathcolor", "mathbackground", "dir", "displaystyle", "scriptlevel",
+        "stretchy", "fence", "separator", "form", "lspace", "rspace", "accent", "accentunder", "largeop", "movablelimits",
+        "symmetric", "minsize", "maxsize", "linethickness", "numalign", "denomalign", "bevelled", "columnalign", "rowalign",
+        "rowspacing", "columnspacing", "columnlines", "rowlines", "frame", "framespacing", "equalrows", "equalcolumns",
+        "columnspan", "rowspan", "columnwidth", "width", "height", "depth", "voffset", "notation", "open", "close",
+        "separators", "align", "side", "minlabelspacing", "subscriptshift", "superscriptshift", "lquote", "rquote",
+        "linebreak", "groupalign", "alignmentscope", "charalign", "charspacing", "stackalign", "longdivstyle", "position",
+        "shift", "location", "crossout", "scriptsizemultiplier", "scriptminsize", "infixlinebreakstyle", "decimalpoint",
+    };
+
+    /// <summary>An end tag in an equation that isn't exactly an allowed MathML name and then <c>&gt;</c>.</summary>
+    private static readonly Regex DisallowedMathEndTag = new(
+        @"</(?!(?:" + string.Join('|', MathElements.OrderByDescending(e => e.Length)) + @")[ \t\r\n\f]*>)", RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary>The <c>math</c> end tag closing an equation, ASCII whitespace allowed before its <c>&gt;</c>.</summary>
+    private static readonly Regex MathEnd = new(@"</math[ \t\r\n\f]*>\z", RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary>Any tag, start or end, removed to leave an equation's text.</summary>
+    private static readonly Regex AnyTag = new("<[^>]*>?", RegexOptions.CultureInvariant, MatchTimeout);
 
     private sealed record Tag(string Name, IReadOnlyList<(string Name, string? Value)> Attributes);
 
     public static bool IsRefused(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        // An entity left after the last stage is one .NET can't decode but an HTML5 parser may, into anything.
-        if (Stages(text) is not { } stages || UnknownReference.IsMatch(stages[^1]))
+        try
+        {
+            return IsRefusedText(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true; // a scan that can't finish in time refuses the text (review of backlog 48)
+        }
+    }
+
+    private static bool IsRefusedText(string text)
+    {
+        // An entity left after the last stage is one .NET can't decode but an HTML5 parser may, into anything. Inside an
+        // equation, MathML's invisible operators by name are read as their code points first (backlog 48).
+        if (Stages(WithMathEntities(text)) is not { } stages || UnknownReference.IsMatch(stages[^1]))
         {
             return true;
         }
 
-        foreach (var stage in stages)
+        // Backlog 48: OneNote's equations, checked against the MathML allowlist, are then scanned with their text in their
+        // place and again with nothing there, so no tag, declaration or file: can straddle one.
+        return stages.Any(decoded => WithoutEquations(decoded, keepText: true) is not { } withText || IsRefusedStage(withText)
+            || IsRefusedStage(WithoutEquations(decoded, keepText: false)!));
+    }
+
+    /// <summary>The scan of one decoding stage, with its equations already checked and taken out.</summary>
+    private static bool IsRefusedStage(string stage)
+    {
+        if (MarkupDeclaration.IsMatch(stage) || NonAsciiTagStart.IsMatch(stage) || DisallowedEndTag.IsMatch(stage))
         {
-            if (MarkupDeclaration.IsMatch(stage) || NonAsciiTagStart.IsMatch(stage) || DisallowedEndTag.IsMatch(stage))
-            {
-                return true;
-            }
-
-            var tokenized = Tokenize(stage);
-            var naive = NaiveTags(stage).ToList();
-            if (tokenized.Concat(naive).Any(IsRefused))
-            {
-                return true;
-            }
-
-            // Backlog 47 (Phill, 2026-12-02): a file: URL may stand only as the href of an a tag, which IsRefused(Tag) has
-            // checked as a file link. Every file: in this stage must be inside such an href, as both scans see them.
-            var files = FileUrl.Count(stage);
-            if (files > 0 && (files != FileUrlsInHrefs(tokenized) || files != FileUrlsInHrefs(naive)))
-            {
-                return true;
-            }
+            return true;
         }
 
-        return false;
+        var tokenized = Tokenize(stage);
+        var naive = NaiveTags(stage).ToList();
+        if (tokenized.Concat(naive).Any(IsRefused))
+        {
+            return true;
+        }
+
+        // Backlog 47 (Phill, 2026-12-02): a file: URL may stand only as the href of an a tag, which IsRefused(Tag) has
+        // checked as a file link. Every file: in this stage must be inside such an href, as both scans see them.
+        var files = FileUrl.Count(stage);
+        return files > 0 && (files != FileUrlsInHrefs(tokenized) || files != FileUrlsInHrefs(naive));
     }
+
+    /// <summary>
+    /// MathML's invisible operators by name, which .NET doesn't decode (backlog 48): read as their code points, inside an
+    /// equation only (<see cref="WithMathEntities"/>), and nothing else.
+    /// </summary>
+    private static readonly Regex MathEntity = new("&(InvisibleTimes|ApplyFunction|InvisibleComma|InvisiblePlus|it|af|ic);", RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary><paramref name="text"/> with <see cref="MathEntity"/> references inside each equation comment as numeric references; for the scan only.</summary>
+    private static string WithMathEntities(string text) =>
+        MathMlComment.Replace(text, equation => MathEntity.Replace(equation.Value, m => m.Groups[1].Value switch
+        {
+            "InvisibleTimes" or "it" => "&#x2062;",
+            "ApplyFunction" or "af" => "&#x2061;",
+            "InvisibleComma" or "ic" => "&#x2063;",
+            _ => "&#x2064;",
+        }));
 
     /// <summary>
     /// The link targets that <paramref name="text"/>'s <c>a</c> tags name (backlog 47): each href that is a
@@ -181,9 +271,16 @@ internal static class HtmlStopgap
     public static IReadOnlyList<LinkTarget> ReadLinkTargets(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var tokenized = HrefTargets(Tokenize(text));
-        var naive = HrefTargets(NaiveTags(text));
-        return [.. tokenized.Where(naive.Contains).Distinct()];
+        try
+        {
+            var tokenized = HrefTargets(Tokenize(text));
+            var naive = HrefTargets(NaiveTags(text));
+            return [.. tokenized.Where(naive.Contains).Distinct()];
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return []; // counting less here only means more dialogs
+        }
 
         static List<LinkTarget> HrefTargets(IEnumerable<Tag> tags)
         {
@@ -208,6 +305,101 @@ internal static class HtmlStopgap
             return found;
         }
     }
+
+    /// <summary>
+    /// <paramref name="stage"/> with each of OneNote's equation comments (<see cref="MathMlComment"/>) replaced by the
+    /// equation's text (tags and angle brackets removed), or null when one isn't a comment in text to an HTML5 tokenizer or
+    /// its inside fails <see cref="IsRefusedMathMl"/>. With <paramref name="keepText"/> the text stays, so the rest of the
+    /// scan still sees it in context; without it nothing stays, so the scan sees what the equation's two sides make.
+    /// </summary>
+    private static string? WithoutEquations(string stage, bool keepText)
+    {
+        var equations = MathMlComment.Matches(stage);
+        if (equations.Count == 0)
+        {
+            return stage;
+        }
+
+        var comments = new List<(int Start, int End)>();
+        Tokenize(stage, comments);
+        var result = new System.Text.StringBuilder(stage.Length);
+        var last = 0;
+        foreach (Match equation in equations)
+        {
+            var math = equation.Groups["math"].Value;
+            if (!comments.Contains((equation.Index, equation.Index + equation.Length)) || IsRefusedMathMl(math))
+            {
+                return null;
+            }
+
+            result.Append(stage, last, equation.Index - last);
+            if (keepText)
+            {
+                result.Append(AnyTag.Replace(math, string.Empty).Replace("<", string.Empty, StringComparison.Ordinal).Replace(">", string.Empty, StringComparison.Ordinal));
+            }
+
+            last = equation.Index + equation.Length;
+        }
+
+        return result.Append(stage, last, stage.Length - last).ToString();
+    }
+
+    /// <summary>
+    /// True unless <paramref name="math"/>, the inside of an equation comment at one decoding stage, is one <c>math</c>
+    /// element of MathML 3 presentation markup (<see cref="MathElements"/>, <see cref="MathAttributes"/>) as both the
+    /// tokenizer and the plain scan see it: no <c>--</c> (which could end the comment early), no comment, CDATA,
+    /// declaration or processing instruction, no <c>file:</c>, no non-ASCII tag start, and no end tag but an allowed name.
+    /// </summary>
+    private static bool IsRefusedMathMl(string math)
+    {
+        if (!math.StartsWith("<math", StringComparison.Ordinal) || !MathEnd.IsMatch(math)
+            || math.Contains("--", StringComparison.Ordinal) || MarkupDeclaration.IsMatch(math) || FileUrl.IsMatch(math)
+            || NonAsciiTagStart.IsMatch(math) || DisallowedMathEndTag.IsMatch(math))
+        {
+            return true;
+        }
+
+        var tags = Tokenize(math).Concat(NaiveTags(math)).ToList();
+        return tags.Count == 0 || !tags[0].Name.Equals("math", StringComparison.Ordinal) || tags.Any(IsRefusedMathTag);
+    }
+
+    private static bool IsRefusedMathTag(Tag tag)
+    {
+        if (!MathElements.Contains(tag.Name))
+        {
+            return true;
+        }
+
+        foreach (var (name, value) in tag.Attributes)
+        {
+            if (name == "xmlns")
+            {
+                if (tag.Name != "math" || value != MathMlNamespace)
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!MathAttributes.Contains(name) || Stages(value ?? string.Empty) is not { } stages || UnknownReference.IsMatch(stages[^1])
+                || stages.Any(IsRefusedMathValue))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True for a MathML attribute value that could hold a URL, markup or CSS: a colon, slash, backslash, angle bracket,
+    /// quote, backtick, equals or semicolon, <c>url(</c> or <c>expression</c>, or a hidden character (see <see cref="HasHidden"/>).
+    /// </summary>
+    private static bool IsRefusedMathValue(string value) =>
+        value.IndexOfAny([':', '/', '\\', '<', '>', '"', '\'', '`', '=', ';']) >= 0
+        || value.Contains("url(", StringComparison.OrdinalIgnoreCase) || value.Contains("expression", StringComparison.OrdinalIgnoreCase)
+        || HasHidden(value);
 
     /// <summary>How many <c>file:</c> matches the <c>href</c> values of these <c>a</c> tags hold.</summary>
     private static int FileUrlsInHrefs(IEnumerable<Tag> tags) =>
@@ -539,10 +731,10 @@ internal static class HtmlStopgap
     }
 
     /// <summary>An ASCII drive letter only: with IgnoreCase, the Kelvin sign (U+212A) would match <c>k</c>.</summary>
-    private static readonly Regex DriveRoot = new(@"^[A-Za-z]:\\", RegexOptions.CultureInvariant);
+    private static readonly Regex DriveRoot = new(@"^[A-Za-z]:\\", RegexOptions.CultureInvariant, MatchTimeout);
 
     /// <summary>A plain host name or IPv4 address: ASCII letters, digits and hyphens in dot-separated labels.</summary>
-    private static readonly Regex HostName = new(@"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z", RegexOptions.CultureInvariant);
+    private static readonly Regex HostName = new(@"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z", RegexOptions.CultureInvariant, MatchTimeout);
 
     /// <summary>
     /// The web-notebook hosts an <c>onenote:</c> link may name (Phill, 2026-11-12): OneDrive (<c>d.docs.live.net</c>) and
@@ -661,9 +853,10 @@ internal static class HtmlStopgap
     /// <summary>
     /// Start tags as an HTML5 tokenizer sees them: comments (<c>&lt;!--</c> to <c>--&gt;</c> or <c>--!&gt;</c>) and
     /// bogus comments (<c>&lt;!</c>, <c>&lt;?</c>, <c>&lt;/</c> not followed by a letter) are skipped, attribute values
-    /// may be quoted, and <c>/</c> separates attributes. A tag cut off at the end of the text still counts.
+    /// may be quoted, and <c>/</c> separates attributes. A tag cut off at the end of the text still counts. The comments
+    /// skipped, as start and end indexes, go to <paramref name="comments"/> when it is given (backlog 48).
     /// </summary>
-    private static List<Tag> Tokenize(string s)
+    private static List<Tag> Tokenize(string s, List<(int Start, int End)>? comments = null)
     {
         var tags = new List<Tag>();
         var n = s.Length;
@@ -679,7 +872,9 @@ internal static class HtmlStopgap
             var c = s[i + 1];
             if (c == '!' && string.CompareOrdinal(s, i, "<!--", 0, 4) == 0)
             {
-                i = CommentEnd(s, i + 4);
+                var end = CommentEnd(s, i + 4);
+                comments?.Add((i, end));
+                i = end;
                 continue;
             }
 
