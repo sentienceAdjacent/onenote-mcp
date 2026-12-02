@@ -668,3 +668,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-deleting-a-boxs-last-line-gives-a-schema-error-plan.md`
   summary: Emptying a table cell (removing its last line) still fails the schema gate with a bare one:OEChildren error and no advice.
   evidence: Quick review of backlog 51, 2026-12-02: the XSD requires a Cell's OEChildren with at least one OE (:573, :636); the right advice (keep an empty line? delete the row?) needs a live check of what OneNote accepts.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-links-to-local-notebooks-and-files-are-refused-plan.md`
+  summary: A new onenote: or file: link to a local-drive path that is a junction or symbolic link to a network share is treated as local and skips the confirmation dialog.
+  evidence: Quick review of backlog 47, 2026-12-02: LinkTargetGate checks only the drive letter's type; FilePathGate.Canonical resolves links for file paths but the link gate doesn't.

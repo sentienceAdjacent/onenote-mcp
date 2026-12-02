@@ -153,6 +153,8 @@ public sealed record PermanentDeleteQuestion(
 
 /// <summary>
 /// What the file-path dialog shows the user (AD-7): the page's ID and each new path, canonical (links and junctions
-/// resolved). The paths go to the user's client only, never into a tool result or a log (AD-9, AD-13).
+/// resolved), and each new link to a file or a network share by its target (backlog 47; <see cref="Links"/> is null or
+/// empty when there is none). The paths and targets go to the user's client only, never into a tool result or a log
+/// (AD-9, AD-13).
 /// </summary>
-public sealed record FilePathQuestion(string PageId, IReadOnlyList<string> Paths);
+public sealed record FilePathQuestion(string PageId, IReadOnlyList<string> Paths, IReadOnlyList<string>? Links = null);

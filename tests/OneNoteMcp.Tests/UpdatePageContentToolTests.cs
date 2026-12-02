@@ -1119,11 +1119,176 @@ public sealed class UpdatePageContentToolTests : IDisposable
 
         Assert.Single(gateway.UpdateCalls);
 
-        // The same link, newly added on another OE, is refused.
+        // Backlog 47 reverses what was asserted here (the same link added on another OE was refused): a link whose target
+        // is already on the page, added again on another OE, is written with no dialog (Phill, 2026-12-02, Q2).
         var added = XElement.Parse(sent);
         added.Descendants().Single(e => (string?)e.Attribute("objectID") == G(42)).Element(One + "T")!.ReplaceNodes(new XCData("<a href=\"file:///C:/x/notes.txt\">n</a>"));
-        var ex = await Assert.ThrowsAsync<OneNoteException>(() => UseCase().ExecuteAsync(new ToolCallContext("c"), PageId, added.ToString(), null, null, Ct));
-        Assert.Equal(UpdatePageContentWrite.RefusedHtmlUserAction, ex.UserAction);
+        var prompt = new FakePrompt();
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, added.ToString(), null, null, Ct);
+        Assert.Empty(prompt.Order);
+        Assert.Equal(2, gateway.UpdateCalls.Count);
+    }
+
+    // --- Links to local notebooks and files (backlog 47; Phill, Inbox, 2026-12-02, Q1 to Q3) ----------------------------
+
+    /// <summary>The four local link forms exactly as OneNote returned them in a page's one:T HTML (live read, 2026-12-02; user name and GUIDs redacted).</summary>
+    public static TheoryData<string, bool> OneNoteLocalHrefs => new()
+    {
+        { "onenote:///C:/Users/someone/AppData/Local/OneNoteMcp-Test/MCP%20Test/Seed.one#onenote-mcp-sentinel-03027f7e3e354d18a77cce462f1e9892&amp;section-id={11111111-2222-3333-4444-555555555555}&amp;page-id={11111111-2222-3333-4444-555555555555}&amp;end", false },
+        { "onenote:Originals.one#section-id={11111111-2222-3333-4444-555555555555}&amp;end&amp;base-path=C:\\Users\\someone\\AppData\\Local\\OneNoteMcp-Test\\MCP%20Test%20Throwaway%20Content", false },
+        { "onenote:Originals.one#Text%20and%20Styles&amp;section-id={11111111-2222-3333-4444-555555555555}&amp;page-id={11111111-2222-3333-4444-555555555555}&amp;end&amp;base-path=C:\\Users\\someone\\AppData\\Local\\OneNoteMcp-Test\\MCP%20Test%20Throwaway%20Content", false },
+        { "file:///C:/Users/someone/Downloads/Example%20file%20(draft)%20v2.doc", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(OneNoteLocalHrefs))]
+    public async Task AnOneNoteMadeLocalLink_OnAChangedLine_IsWritten_AskingOnlyForANewFileLink(string href, bool asks)
+    {
+        // OE 42's text changes to hold the link, which no line on the page has yet.
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
+        var sent = XElement.Parse(Sent(OutlineOf(Read, 40)));
+        sent.Descendants().Single(e => (string?)e.Attribute("objectID") == G(42)).Element(One + "T")!
+            .ReplaceNodes(new XCData($"changed <a href=\"{href}\">link</a>"));
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, sent.ToString(), null, null, Ct);
+
+        Assert.Equal(asks ? ["paths"] : [], prompt.Order);
+        Assert.Contains(href, Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(OneNoteLocalHrefs))]
+    public async Task AnOneNoteMadeLocalLink_AlreadyOnThePage_OnAChangedLine_NeedsNoDialog(string href, bool asks)
+    {
+        _ = asks;
+        // OE 41 already holds the link; the caller changes it, and copies it onto OE 42.
+        var withLink = After(p => p.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41)).Element(One + "T")!
+            .ReplaceNodes(new XCData($"<a href=\"{href}\">link</a>")));
+        gateway.Pages[PageId] = withLink;
+        var sent = XElement.Parse(Sent(OutlineOf(withLink, 40)));
+        sent.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41)).Element(One + "T")!
+            .ReplaceNodes(new XCData($"edited <a href=\"{href}\">link</a>"));
+        sent.Descendants().Single(e => (string?)e.Attribute("objectID") == G(42)).Element(One + "T")!
+            .ReplaceNodes(new XCData($"copy <a href=\"{href}\">link</a>"));
+        var prompt = new FakePrompt();
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, sent.ToString(), null, null, Ct);
+
+        Assert.Empty(prompt.Order);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    private static string LinkOutline(string html) =>
+        $"<one:Outline><one:OEChildren><one:OE><one:T><![CDATA[{html}]]></one:T></one:OE></one:OEChildren></one:Outline>";
+
+    [Theory]
+    [InlineData("<a href=\"onenote:///C:/Users/me/N/S.one#P&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;end\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:\\Users\\me\\N\\S.one#section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;end\">s</a>")]
+    [InlineData("<a href=\"onenote:S.one#P&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;base-path=C:/Users/me/N\">p</a>")]
+    public async Task ANewLinkToALocalDriveNotebook_IsWritten_WithNoDialog(string html)
+    {
+        var prompt = new FakePrompt();
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, Sent(LinkOutline(html)), null, null, Ct);
+
+        Assert.Empty(prompt.Order);
+        Assert.Contains("onenote:", Assert.Single(gateway.UpdateCalls).PageXml, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<a href=\"file:///C:/x/secret.docx\">f</a>", @"link to a file: C:\x\secret.docx")]
+    [InlineData("<a href=\"file://host/share/secret.docx\">f</a>", @"link to a file: \\host\share\secret.docx")]
+    [InlineData("<a href=\"onenote:///\\\\host\\share\\N\\secret.one#P\">p</a>", @"link to a OneNote notebook: \\host\share\N\secret.one")]
+    [InlineData("<a href=\"onenote:S.one#P&amp;base-path=\\\\host\\share\\secret\">p</a>", @"link to a OneNote notebook: \\host\share\secret\S.one")]
+    public async Task ANewFileOrNetworkLink_AsksTheUser_AndIsWrittenOnlyWhenAccepted(string html, string shown)
+    {
+        var declined = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Declined));
+
+        var ex = await Assert.ThrowsAsync<FilePathsUnconfirmed>(() => UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: declined), PageId, Sent(LinkOutline(html)), null, null, Ct));
+
+        var error = ToolErrors.From(ex, OperationClass.PageWrite);
+        Assert.Equal(ErrorCode.WriteNotGranted, ex.Code);
+        Assert.True(error.Retryable);
+        Assert.Equal(FilePathsUnconfirmed.LinksDeclinedUserAction, error.UserAction);
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.OrdinalIgnoreCase);
+        var question = Assert.Single(declined.FileQuestions);
+        Assert.Empty(question.Paths);
+        Assert.Equal([shown], question.Links);
+        await AssertRefusedAsync();
+
+        var accepted = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: accepted), PageId, Sent(LinkOutline(html)), null, null, Ct);
+
+        Assert.Single(accepted.FileQuestions);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ANewFileLink_OnAClientWithoutDialogs_IsWriteNotGranted_NotRetryable()
+    {
+        var ex = await Assert.ThrowsAsync<FilePathsUnconfirmed>(() => UseCase().ExecuteAsync(
+            new ToolCallContext("c"), PageId, Sent(LinkOutline("<a href=\"file:///C:/x/a.docx\">f</a>")), null, null, Ct));
+
+        var error = ToolErrors.From(ex, OperationClass.PageWrite);
+        Assert.False(error.Retryable);
+        Assert.Equal(FilePathsUnconfirmed.LinksNoDialogUserAction, error.UserAction);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ANewPathAndANewFileLink_AreAskedInOneDialog()
+    {
+        var path = temp.Combine("a.txt");
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Declined));
+
+        var ex = await Assert.ThrowsAsync<FilePathsUnconfirmed>(() => UseCase().ExecuteAsync(
+            new ToolCallContext("c", Prompt: prompt), PageId, Sent(FileOutline(path) + LinkOutline("<a href=\"file:///C:/x/a.docx\">f</a>")), null, null, Ct));
+
+        var question = Assert.Single(prompt.FileQuestions);
+        Assert.Equal([FilePathGate.Canonical(path, out _)!], question.Paths);
+        Assert.Equal([@"link to a file: C:\x\a.docx"], question.Links);
+        Assert.Equal(FilePathsUnconfirmed.DeclinedUserAction + " " + FilePathsUnconfirmed.LinksDeclinedUserAction, ex.UserAction);
+        Assert.Contains("1 file path(s) and 1 new link(s)", ex.Message, StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ANewFileLinkWithAHiddenCharacter_IsInvalidArgument_WithNoDialog()
+    {
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => UseCase().ExecuteAsync(
+            new ToolCallContext("c", Prompt: prompt), PageId, Sent(LinkOutline("<a href=\"file:///C:/x/gnp.%E2%80%AEexe\">f</a>")), null, null, Ct));
+
+        Assert.Equal(ErrorCode.InvalidArgument, ex.Code);
+        Assert.Equal(UpdatePageContentWrite.RefusedHtmlUserAction, ex.UserAction); // the HTML check refuses it first (review of backlog 47)
+        Assert.Empty(prompt.Order);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ANewFileLink_InAProtectedSectionWithoutAReadGrant_IsAskedOnce_AndStep4Agrees()
+    {
+        // Steps 1 and 4 decide "new" from the same read-grant rule: here neither has the page, so the link is new in both,
+        // and the user's confirmation in step 1 carries to step 4.
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), VaultPageId, Sent(LinkOutline("<a href=\"file:///C:/x/a.docx\">f</a>"), VaultPageId), null, null, Ct);
+
+        Assert.Equal(["paths"], prompt.Order);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public void TheFilePathDialog_NamesEachNewLink_AndWarnsAboutNetworkSignIn()
+    {
+        var request = OneNoteMcp.Server.Grants.ElicitationGrantPrompt.FilePathRequest(
+            new FilePathQuestion(PageId, [], [@"link to a file: \\host\share\a.docx"]));
+
+        Assert.Contains(@"link to a file: \\host\share\a.docx", request.Message, StringComparison.Ordinal);
+        Assert.Contains("sign-in", request.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("copies each file's content", request.Message, StringComparison.Ordinal);
+        Assert.Empty(request.RequestedSchema!.Properties);
     }
 
     [Fact]

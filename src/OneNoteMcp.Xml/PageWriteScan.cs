@@ -13,6 +13,27 @@ namespace OneNoteMcp.Xml;
 /// <param name="Attribute">The attribute's local name: <c>path</c>, <c>pathSource</c> or <c>pathCache</c>.</param>
 public sealed record SentFilePath(string Value, string? OwnerObjectId, string Element, string Attribute);
 
+/// <summary>What a link the HTML check allows points at (backlog 47).</summary>
+public enum LinkTargetKind
+{
+    /// <summary>A <c>file:</c> link: a file or folder on a local drive or a network share.</summary>
+    File,
+
+    /// <summary>An <c>onenote:</c> link to a notebook, section or page on a local drive or a network share.</summary>
+    OneNote,
+}
+
+/// <summary>
+/// The target of a <c>file:</c> link or an <c>onenote:</c> link to a local or network notebook in a <c>one:T</c>'s HTML
+/// (backlog 47): its kind, and its path percent-decoded with backslashes, <c>X:\…</c> or <c>\\host\share\…</c> (for
+/// OneNote's relative copied form, its <c>base-path</c> and then its relative path). Nothing here is followed or opened.
+/// </summary>
+public sealed record LinkTarget(LinkTargetKind Kind, string Path)
+{
+    /// <summary>True when the path names a network share (<c>\\host\…</c>). A mapped drive letter is not seen here.</summary>
+    public bool IsUnc => Path.StartsWith(@"\", StringComparison.Ordinal);
+}
+
 /// <summary>
 /// The parts of a page write's step 1 that read its XML before the page is read (story 2.9 security review; AD-7, AD-16,
 /// AD-17): the DOCTYPE-safe parse, whether it sends any <c>objectID</c> or page-level item, and which file paths it names and
@@ -171,10 +192,56 @@ public static class PageWriteScan
 
     /// <summary>
     /// True when <paramref name="text"/> (a <c>one:T</c>'s HTML) is refused by the deny-by-default stopgap: a
-    /// <c>file:</c> URL, a resource-loading tag, a URL that isn't an absolute http, https, mailto or onenote URL, or CSS
+    /// <c>file:</c> URL anywhere but as an allowed link's href, a resource-loading tag, a URL that isn't an absolute http,
+    /// https, mailto or allowed onenote URL or a file: or onenote: link to a local or network target (backlog 47), or CSS
     /// that could load something, at any stage of entity decoding. The rules are on <see cref="HtmlStopgap"/>.
     /// </summary>
     public static bool HasRefusedHtml(string text) => HtmlStopgap.IsRefused(text);
+
+    /// <summary>
+    /// Every link target the <c>one:T</c> texts of <paramref name="xml"/> name (backlog 47): each <c>file:</c> link and
+    /// each <c>onenote:</c> link to a local or network notebook that the HTML check allows, once each by kind and path
+    /// (ignoring case), in document order. Well-formed XML only.
+    /// </summary>
+    public static IReadOnlyList<LinkTarget> LinkTargets(string xml)
+    {
+        var targets = new List<LinkTarget>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var text in OneNoteXml.Parse(xml).Descendants(T))
+        {
+            foreach (var target in HtmlStopgap.LinkTargets(text.Value))
+            {
+                if (seen.Add(LinkKey(target)))
+                {
+                    targets.Add(target);
+                }
+            }
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// The link targets in <paramref name="sentXml"/> that are new (backlog 47, Phill, 2026-12-02, Q2): every one that no
+    /// real link (an <c>a</c> tag's href, not escaped text) in any <c>one:T</c> of <paramref name="readXml"/> names, by
+    /// kind and path, ignoring case. With
+    /// <paramref name="readXml"/> null (no read grant), every one is new.
+    /// </summary>
+    public static IReadOnlyList<LinkTarget> NewLinkTargets(string sentXml, string? readXml)
+    {
+        var sent = LinkTargets(sentXml);
+        if (readXml is null || sent.Count == 0)
+        {
+            return sent;
+        }
+
+        // The read side names only real links, found in the HTML as OneNote returned it (HtmlStopgap.ReadLinkTargets).
+        var onPage = OneNoteXml.Parse(readXml).Descendants(T).SelectMany(t => HtmlStopgap.ReadLinkTargets(t.Value))
+            .Select(LinkKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. sent.Where(t => !onPage.Contains(LinkKey(t)))];
+    }
+
+    private static string LinkKey(LinkTarget target) => target.Kind + "\n" + target.Path;
 
     /// <summary>An HTMLBlock's identity for the exemption: its nearest owner's <c>objectID</c> and its content; null without an owner.</summary>
     private static string? BlockKey(XElement block) =>

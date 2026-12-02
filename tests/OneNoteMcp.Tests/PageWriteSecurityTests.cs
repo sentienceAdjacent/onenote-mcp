@@ -266,8 +266,7 @@ public sealed class PageWriteSecurityTests : IDisposable
     [InlineData("<a href=\"\u0001file:///C:/a\">p</a>")]
     [InlineData("<a href=\"&#104;ttps://example.invalid/\">p</a>")] // a value is checked at every decoding, not only the last
     [InlineData("<a href=\"https&colon;//example.invalid/\">p</a>")]
-    // onenote: only within the page (#...) or to a web notebook (http/https), never to a local, relative or network path
-    [InlineData("<a href=\"onenote:///C:\\x\\s.one#p\">p</a>")]
+    // onenote: only within the page (#...), to a web notebook (http/https), or in the local forms backlog 47 allows (tested below)
     [InlineData("<a href=\"onenote:C:\\x\\s.one#p\">p</a>")]
     [InlineData("<a href=\"onenote:\\\\server\\share\\s.one#p\">p</a>")]
     [InlineData("<a href=\"onenote://server/share/s.one#p\">p</a>")]
@@ -437,12 +436,193 @@ public sealed class PageWriteSecurityTests : IDisposable
     public void HasRefusedHtml_AllowsOrdinaryTextFormattingAndWebMailOrOneNoteLinks(string text) =>
         Assert.False(PageWriteScan.HasRefusedHtml(text));
 
+    [Theory]
+    [InlineData("<a href=\"onenote:///C:\\x\\s.one#p\">p</a>")] // was refused before backlog 47: a local notebook
+    [InlineData("<a href=\"onenote:///C:/Users/me/Notebook/Section.one#Page&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;end\">p</a>")] // a page in a local notebook, as the spike read it
+    [InlineData("<a href=\"onenote:///C:\\Users\\me\\Notebook%20A\\Fixtures.one#Fixture%20Image&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;end\">p</a>")] // as GetHyperlinkToObject writes it
+    [InlineData("<a href=\"onenote:///C:\\Users\\me\\Notebook\\S.one#section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;end\">s</a>")] // a section link
+    [InlineData("<a href=\"onenote:///C:\\Users\\me\\Notebook\\S.one#P&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;object-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;22\">o</a>")] // a paragraph link
+    [InlineData("<a href=\"onenote:///C:/Users/me/Notebook/\">n</a>")] // a notebook folder
+    [InlineData("<a href=\"ONENOTE:///c:/n/S.one#P&page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}\">p</a>")] // separators as sent, not entity-encoded
+    [InlineData("<a href=\"onenote:Section.one#Page&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;end&amp;base-path=C:/Users/me/Notebook\">p</a>")] // the relative form OneNote's section Copy writes
+    [InlineData("<a href=\"onenote:My%20Section.one#My%20Page&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}&amp;base-path=C:/Users/me/My%20Notebook\">p</a>")]
+    [InlineData("<a href=\"onenote:Group/S.one#P&amp;base-path=C:\\n\">p</a>")] // a section in a section group
+    [InlineData("<a href=\"onenote:///\\\\host\\share\\Notebook\\S.one#P&amp;section-id={0f6e7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b}&amp;end\">p</a>")] // a network share (Q1)
+    [InlineData("<a href=\"onenote:S.one#P&amp;base-path=\\\\host.example.invalid\\share\\Notebook\">p</a>")]
+    [InlineData("<a href=\"file:///C:/x/a.docx\">a</a>")]
+    [InlineData("<a href=\"FILE:///c:/My%20Docs/a%20b.docx\">a</a>")]
+    [InlineData("<a href=\"file:///C:/x/R%26D.docx\">a</a>")] // an encoded & is part of the name
+    [InlineData("<a href=\"file://host/share/a.docx\">a</a>")] // a network share (Q1)
+    [InlineData("<a href=\"file:///D:/folder/\">f</a>")] // a folder
+    [InlineData("<b>see</b> <a href=\"file:///C:/x/a.docx\" style=\"color:#0563C1\">a</a> and <a href=\"file:///C:/x/b.docx\">b</a>")]
+    public void HasRefusedHtml_AllowsFileLinksAndOneNoteLinksToLocalOrNetworkNotebooks(string text) =>
+        Assert.False(PageWriteScan.HasRefusedHtml(text));
+
+    [Theory]
+    [InlineData("<a href=\"fil&#101;:///C:/a.docx\">a</a>")] // an entity in the scheme
+    [InlineData("<a href=\"file%3A///C:/a.docx\">a</a>")]
+    [InlineData("<a href=\"file:///C:/x/../a.docx\">a</a>")]
+    [InlineData("<a href=\"file:///C:/x/%2E%2E/a.docx\">a</a>")]
+    [InlineData("<a href=\"file:///C:/x%2Fa.docx\">a</a>")] // an encoded separator
+    [InlineData("<a href=\"file:///C:/x%5Ca.docx\">a</a>")]
+    [InlineData("<a href=\"file:///C:\\x\\a.docx\">a</a>")] // a backslash
+    [InlineData("<a href=\"file:///C:/a.docx?x=1\">a</a>")]
+    [InlineData("<a href=\"file:///C:/a.docx#x\">a</a>")]
+    [InlineData("<a href=\"file:///C:/a%3Fb.docx\">a</a>")]
+    [InlineData("<a href=\"file:///C:/a.docx:stream\">a</a>")]
+    [InlineData("<a href=\"file:///C:/a%250Ab.docx\">a</a>")] // still changing after one round
+    [InlineData("<a href=\"file:///C:/a%0Ab.docx\">a</a>")] // a control character, encoded
+    [InlineData("<a href=\"file:///C:/a&amp;b.docx\">a</a>")] // an entity in a file link
+    [InlineData("<a href=\"file:///C:/a&#46;docx\">a</a>")]
+    [InlineData("<a href=\" file:///C:/a.docx\">a</a>")] // a space before
+    [InlineData("<a href=\"file:///C:/a.docx \">a</a>")]
+    [InlineData("<a href=\"file:///C:/a\t.docx\">a</a>")]
+    [InlineData("<a href=\"file://host@evil/s/a\">a</a>")]
+    [InlineData("<a href=\"file://host:445/s/a\">a</a>")]
+    [InlineData("<a href=\"file:////host/share/a\">a</a>")]
+    [InlineData("<a href=\"file://localhost/C:/a\">a</a>")]
+    [InlineData("<a href=\"file://?/C:/a\">a</a>")]
+    [InlineData("<a href=\"file://./pipe/x\">a</a>")]
+    [InlineData("<a href=\"file://host\">a</a>")] // no share
+    [InlineData("<a href=\"file:C:/a.docx\">a</a>")]
+    [InlineData("<a href=\"file:///a.docx\">a</a>")] // no drive
+    [InlineData("<a lang=\"file:///C:/a\" href=\"file:///C:/b\">a</a>")] // file: outside the href
+    [InlineData("see file:///C:/a <a href=\"file:///C:/b\">b</a>")] // file: in the text
+    [InlineData("&lt;a href=\"file:///C:/a\"&gt;a&lt;/a&gt;")] // a link only after decoding
+    [InlineData("<span href=\"file:///C:/a\">a</span>")]
+    [InlineData("<font face=\"file:///C:/a\">a</font>")]
+    [InlineData("<a href=\"onenote:///C:/x/../s.one#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/x/%2E%2E/s.one#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/x%2Fs.one#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///\\\\?\\C:\\s.one#p\">p</a>")] // a device path
+    [InlineData("<a href=\"onenote:///\\\\.\\pipe\\s.one#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///\\\\host@SSL\\s\\x.one#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///\\\\host\\\">p</a>")] // no share
+    [InlineData("<a href=\"onenote:///C:/s.one?x=1#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/s&amp;x.one#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/s%23x.one\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/a%250A.one\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/a%0A.one\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/s.one#p&amp;base-path=\\\\evil\\s\">p</a>")] // base-path only in the relative form
+    [InlineData("<a href=\"onenote:///C:/s.one#p&amp;x=1\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/s.one#p%26base-path%3D%5C%5Cevil\">p</a>")] // a parameter hidden in the title
+    [InlineData("<a href=\"onenote:///C:/s.one#C:%2Fx.one\">p</a>")]
+    [InlineData("<a href=\"onenote:Section.one#p&amp;base-path=C:/a&amp;base-path=\\\\evil\\s\">p</a>")] // two base-paths
+    [InlineData("<a href=\"onenote:Section.one#p&amp;base-path=https://evil.example.invalid/x\">p</a>")]
+    [InlineData("<a href=\"onenote:Section.one#p&amp;base-path=C:/a/../b\">p</a>")]
+    [InlineData("<a href=\"onenote:Section.one#p&amp;base-path=a/b\">p</a>")] // a relative base-path
+    [InlineData("<a href=\"onenote:../Section.one#p&amp;base-path=C:/a\">p</a>")]
+    [InlineData("<a href=\"onenote:C:/Section.one#p&amp;base-path=C:/a\">p</a>")]
+    [InlineData("<a href=\"onenote:/Section.one#p&amp;base-path=C:/a\">p</a>")]
+    [InlineData("<a href=\"onenote:Section.one#p&amp;BASE-PATH=C:/a\">p</a>")]
+    [InlineData("<a href=\"onenote:Section.one#p&amp;base-path=C:/a%2Fb\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/s.one\t#p\">p</a>")]
+    [InlineData("<a href=\"onenote:///\u212A:/x/S.one#p\">p</a>")] // the Kelvin sign is no drive letter
+    [InlineData("<a href=\"file:///\u212A:/x/a.docx\">a</a>")]
+    [InlineData("<a href=\"file://h\u212Ast/share/a.docx\">a</a>")] // nor part of a host name
+    [InlineData("<a href=\"onenote:S.one#p&amp;base-path=\u212A:/n\">p</a>")]
+    [InlineData("<a href=\"onenote:///C:/x/gnp.%E2%80%AEeno.one#p\">p</a>")] // a text-direction character, in any link target
+    [InlineData("<a href=\"onenote:///C:/x/a%E2%80%8B.one#p\">p</a>")] // a zero-width space
+    [InlineData("<a href=\"file:///C:/x/a%E2%80%A8b.docx\">a</a>")] // a line separator
+    [InlineData("<a href=\"onenote:S%E2%80%AE.one#p&amp;base-path=C:/n\">p</a>")]
+    public void HasRefusedHtml_RefusesFileAndLocalOneNoteLinksInAnyOtherForm(string text) =>
+        Assert.True(PageWriteScan.HasRefusedHtml(text));
+
+    private static string TextPage(params string[] texts) =>
+        Page("<one:Outline><one:OEChildren>" + string.Concat(texts.Select(t => $"<one:OE><one:T><![CDATA[{t}]]></one:T></one:OE>")) + "</one:OEChildren></one:Outline>");
+
+    [Theory]
+    [InlineData("<a href=\"onenote:///C:/Users/someone/AppData/Local/OneNoteMcp-Test/MCP%20Test/Seed.one#onenote-mcp-sentinel-03027f7e3e354d18a77cce462f1e9892&amp;section-id={11111111-2222-3333-4444-555555555555}&amp;page-id={11111111-2222-3333-4444-555555555555}&amp;end\">link</a>")]
+    [InlineData("<a href=\"onenote:Originals.one#section-id={11111111-2222-3333-4444-555555555555}&amp;end&amp;base-path=C:\\Users\\someone\\AppData\\Local\\OneNoteMcp-Test\\MCP%20Test%20Throwaway%20Content\">link</a>")]
+    [InlineData("<a href=\"onenote:Originals.one#Text%20and%20Styles&amp;section-id={11111111-2222-3333-4444-555555555555}&amp;page-id={11111111-2222-3333-4444-555555555555}&amp;end&amp;base-path=C:\\Users\\someone\\AppData\\Local\\OneNoteMcp-Test\\MCP%20Test%20Throwaway%20Content\">link</a>")]
+    [InlineData("<a href=\"file:///C:/Users/someone/Downloads/Example%20file%20(draft)%20v2.doc\">link</a>")]
+    [InlineData("<a href=\"http://example.com/a/b\">w</a>")]
+    public void HasRefusedHtml_AllowsTheLinksOneNoteWroteOnALivePage(string text) =>
+        Assert.False(PageWriteScan.HasRefusedHtml(text)); // live read, 2026-12-02 (user name and GUIDs redacted)
+
+    [Theory]
+    [InlineData("<a href=\"file:///C:/My%20Docs/a.docx\">a</a>", LinkTargetKind.File, @"C:\My Docs\a.docx")]
+    [InlineData("<a href=\"file://host/share/a.docx\">a</a>", LinkTargetKind.File, @"\\host\share\a.docx")]
+    [InlineData("<a href=\"onenote:///C:/n/S.one#P&amp;page-id={1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d}\">p</a>", LinkTargetKind.OneNote, @"C:\n\S.one")]
+    [InlineData("<a href=\"onenote:///\\\\host\\share\\n\\S.one\">p</a>", LinkTargetKind.OneNote, @"\\host\share\n\S.one")]
+    [InlineData("<a href=\"onenote:My%20S.one#P&amp;base-path=C:/n/\">p</a>", LinkTargetKind.OneNote, @"C:\n\My S.one")]
+    [InlineData("<a href=\"onenote:G/S.one#P&amp;base-path=\\\\host\\share\">p</a>", LinkTargetKind.OneNote, @"\\host\share\G\S.one")]
+    public void LinkTargets_NameEachLinksTarget_AsAWindowsPath(string html, LinkTargetKind kind, string path) =>
+        Assert.Equal([new LinkTarget(kind, path)], PageWriteScan.LinkTargets(TextPage(html)));
+
+    [Fact]
+    public void LinkTargets_IgnoreWebMailAndInPageLinks_AndListEachTargetOnce()
+    {
+        var xml = TextPage(
+            "<a href=\"https://example.invalid/\">w</a><a href=\"mailto:a@example.invalid\">m</a><a href=\"onenote:#p\">p</a>",
+            "<a href=\"file:///C:/a.docx\">a</a> <a href=\"FILE:///c:/A.docx\">again</a>");
+
+        Assert.Equal([new LinkTarget(LinkTargetKind.File, @"C:\a.docx")], PageWriteScan.LinkTargets(xml));
+    }
+
+    [Fact]
+    public void NewLinkTargets_OnlyATargetNoTextOnThePageNames_IsNew()
+    {
+        const string A = "<a href=\"file:///C:/x/a.docx\">a</a>";
+        const string B = "<a href=\"file://host/share/b.docx\">b</a>";
+        var read = TextPage("before " + A);
+
+        Assert.Empty(PageWriteScan.NewLinkTargets(TextPage(A), read)); // the same link on a new line: already on the page
+        Assert.Empty(PageWriteScan.NewLinkTargets(TextPage("<a href=\"file:///c:/X/A.docx\">a</a>"), read)); // case doesn't matter
+        Assert.Equal([new LinkTarget(LinkTargetKind.File, @"\\host\share\b.docx")], PageWriteScan.NewLinkTargets(TextPage(A + B), read));
+        Assert.Single(PageWriteScan.NewLinkTargets(TextPage(A), null)); // no read grant: every one is new
+        Assert.Single(PageWriteScan.NewLinkTargets(TextPage("<a href=\"onenote:///C:/x/a.docx\">a</a>"), read)); // another kind
+    }
+
+    [Theory]
+    [InlineData("&lt;a href=\"file://evil/share/x\"&gt;x&lt;/a&gt;", "<a href=\"file://evil/share/x\">x</a>")] // escaped markup shown as text
+    [InlineData("<a href=\"https://example.com/\">&lt;a href=\"file://evil/share/x\"&gt;</a>", "<a href=\"file://evil/share/x\">x</a>")] // inside another link's text
+    [InlineData("&lt;a href=\"onenote:///\\\\evil\\share\\n\\S.one\"&gt;", "<a href=\"onenote:///\\\\evil\\share\\n\\S.one\">x</a>")] // the network onenote form
+    [InlineData("<a href=\"fil&amp;#101;://evil/share/x\">x</a>", "<a href=\"file://evil/share/x\">x</a>")] // only after a second decoding of the href
+    public void NewLinkTargets_TextThatOnlyLooksLikeALinkOnThePage_DoesNotMakeARealLinkOld(string readText, string sentText) =>
+        Assert.Single(PageWriteScan.NewLinkTargets(TextPage(sentText), TextPage(readText)));
+
+    [Fact]
+    public void LinkTargetGate_AsksForFileLinksAndNetworkOneNoteLinks_NeverForALocalDriveOneNoteLink()
+    {
+        static bool Local(string root) => false;
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.File, @"C:\a.docx"), Local));
+        Assert.True(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.File, @"\\host\s\a.docx"), Local));
+        Assert.True(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.OneNote, @"\\host\s\n"), Local));
+        Assert.False(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.OneNote, @"C:\n\S.one"), Local));
+        Assert.True(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.OneNote, @"Z:\n\S.one"), root => root == @"Z:\")); // a mapped drive
+    }
+
+    [Fact]
+    public void LinkTargetGate_ADriveNotKnownToBeLocal_Asks_FailingClosed()
+    {
+        var system = Path.GetPathRoot(Environment.SystemDirectory)!;
+        var present = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        var absent = Enumerable.Range('D', 23).Select(c => (char)c).First(c => !present.Contains(c));
+
+        Assert.False(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.OneNote, system + @"n\S.one")));
+        Assert.True(LinkTargetGate.NeedsConfirmation(new LinkTarget(LinkTargetKind.OneNote, absent + @":\n\S.one"))); // no such drive: its type can't show it's local
+    }
+
+    [Fact]
+    public void LinkTargetGate_ShowsNoTargetWithHiddenCharacters_AndMarksANetworkDrive()
+    {
+        static bool Local(string root) => false;
+
+        Assert.Equal(@"link to a file: C:\a.docx", LinkTargetGate.Shown(new LinkTarget(LinkTargetKind.File, @"C:\a.docx"), Local));
+        Assert.Equal(@"link to a OneNote notebook: Z:\n\S.one (network drive)", LinkTargetGate.Shown(new LinkTarget(LinkTargetKind.OneNote, @"Z:\n\S.one"), root => root == @"Z:\"));
+        Assert.Equal(@"link to a file: \\host\s\a.docx", LinkTargetGate.Shown(new LinkTarget(LinkTargetKind.File, @"\\host\s\a.docx"), root => true));
+        Assert.Null(LinkTargetGate.Shown(new LinkTarget(LinkTargetKind.File, "C:\\gnp.\u202Eexe"), Local));
+        Assert.Null(LinkTargetGate.Shown(new LinkTarget(LinkTargetKind.File, "C:\\a\u200B.docx"), Local));
+    }
+
     [Fact]
     public void HtmlProblems_CountsNewBlocksAndReferences_ButNotUnchangedOnesOnTheSameElement()
     {
         string Oe(string? id, string inner) => $"<one:OE{(id is null ? string.Empty : $" objectID=\"{id}\"")}>{inner}</one:OE>";
         string Outline(string body) => Page($"<one:Outline objectID=\"{Y}\"><one:OEChildren>{body}</one:OEChildren></one:Outline>");
-        const string Link = "<one:T><![CDATA[<a href=\"file:///C:/a.txt\">a</a>]]></one:T>";
+        const string Link = "<one:T><![CDATA[<img src=\"file:///C:/a.txt\">]]></one:T>";
         const string Block = "<one:HTMLBlock><one:Data><![CDATA[<p>x</p>]]></one:Data></one:HTMLBlock>";
         var read = Outline(Oe(X, Link) + Block);
 
