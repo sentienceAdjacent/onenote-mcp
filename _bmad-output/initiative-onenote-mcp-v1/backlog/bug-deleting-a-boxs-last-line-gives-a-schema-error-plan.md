@@ -64,6 +64,10 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 
 ## Implementation Notes
 
+### Live acceptance checks (2026-12-02, onenote-dev on this branch's build, a new "Probe 45" page)
+- One-line box, its only line removed: refused InvalidArgument, userAction names delete_page_content with the box's objectID; following it deleted the box.
+- Nested list emptied (OE sent with an empty one:OEChildren, the nested line in removeObjectIds): refused InvalidArgument with the "leave out the list" advice; sent that way it succeeded, the item kept and the nested line gone, no warnings.
+
 ## Plan Change Log
 
 ## Review Triage Log
