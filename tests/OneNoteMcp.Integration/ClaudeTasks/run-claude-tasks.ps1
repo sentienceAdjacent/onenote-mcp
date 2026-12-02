@@ -17,8 +17,9 @@
   It never runs the grant command and never edits a settings file: -SettingsPath must name a scratch settings.json that
   already holds the write grant for the throwaway notebook (Phill runs OneNoteMcp.exe grant --write himself with
   ONENOTE_MCP_SETTINGS_PATH set to it). The installed onenote plugin is turned off per run with --settings (a file this
-  script writes in its run folder), and other MCP servers (such as onenote-dev) are left out with --strict-mcp-config
-  unless -NoStrictMcp is given.
+  script writes in its run folder), and other MCP servers (such as onenote-dev) stay loaded but their tools are
+  denied (--allowedTools names only the plugin's tools). Measured 2026-12-01: --strict-mcp-config also drops the
+  plugin's own server, so it is off unless -StrictMcp is given.
 
   Each model starts from untouched pages. Before a model's tasks the runner takes a snapshot and stops if two Run pages
   share a title or any page is a restored copy from the content-survival matrix (so run the matrix on its own copy of
@@ -39,7 +40,7 @@ param(
     [string[]]$Models,
     [string[]]$Only,
     [string]$DisablePlugin = 'onenote@sentienceadjacent',
-    [switch]$NoStrictMcp,
+    [switch]$StrictMcp,
     [switch]$SkipBuild,
     [decimal]$MaxBudgetUsd = 1
 )
@@ -118,12 +119,12 @@ function Invoke-Claude([string]$prompt, [string]$model, [string]$out) {
         '--output-format', 'stream-json', '--verbose',
         '--no-session-persistence',
         '--allowedTools', 'mcp__plugin_onenote_desktop__*',
-        '--disallowedTools', 'Bash PowerShell Edit Write',
+        '--disallowedTools', 'Bash PowerShell Edit Write mcp__onenote-dev',
         '--max-budget-usd', "$MaxBudgetUsd",
         '--settings', $settingsOverride
     )
     if ($model -ne 'default') { $arguments += @('--model', $model) }
-    if (-not $NoStrictMcp) { $arguments += @('--strict-mcp-config', '--mcp-config', $emptyMcp) }
+    if ($StrictMcp) { $arguments += @('--strict-mcp-config', '--mcp-config', $emptyMcp) }
     Push-Location $cwd
     try {
         Use-Env @{ ONENOTE_MCP_SETTINGS_PATH = $SettingsPath } {
@@ -156,7 +157,7 @@ function Read-Stream([string]$file) {
     })
     $init = $events | Where-Object { (Get-Prop $_ 'type') -eq 'system' -and (Get-Prop $_ 'subtype') -eq 'init' } | Select-Object -First 1
     $servers = Get-Items $init 'mcp_servers'
-    $onenote = @($servers | Where-Object { (Get-Prop $_ 'name') -match 'onenote' })
+    $onenote = @($servers | Where-Object { (Get-Prop $_ 'name') -match '^plugin:onenote' })
     $allPlugins = Get-Items $init 'plugins'
     $plugins = @($allPlugins | Where-Object { (Get-Prop $_ 'name') -eq 'onenote' })
     $installed = @($plugins | Where-Object { "$(Get-Prop $_ 'path')" -match '[\\/]\.claude[\\/]plugins[\\/]' })
