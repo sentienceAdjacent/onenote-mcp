@@ -3,7 +3,7 @@ title: 'Does page content survive edits of real OneNote pages?'
 type: 'chore'
 ticket: '46'
 created: '2026-12-01'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
