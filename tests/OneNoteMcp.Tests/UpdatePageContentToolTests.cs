@@ -381,6 +381,85 @@ public sealed class UpdatePageContentToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOutlineWithItsLastOesRemoved_IsInvalidArgument_NamingDeletePageContent()
+    {
+        // Backlog 51: before, the schema gate refused it with no hint.
+        var sent = Sent(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.RemoveNodes()));
+
+        var error = Error(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), [G(41), G(42)], Ct), "InvalidArgument");
+
+        var userAction = error.GetProperty("userAction").GetString()!;
+        Assert.Contains("delete_page_content", userAction, StringComparison.Ordinal);
+        Assert.Contains($"objectId {G(40)}", userAction, StringComparison.Ordinal);
+        Assert.Contains(G(40), error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task AnOutlineSentWithNoList_AndEveryOeRemoved_IsInvalidArgument_NamingDeletePageContent()
+    {
+        var sent = Sent(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.Remove()));
+
+        var error = Error(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), [G(41), G(42)], Ct), "InvalidArgument");
+
+        Assert.Contains($"delete_page_content with objectId {G(40)}", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task AnOeWithAnEmptyNestedList_IsInvalidArgument_ToLeaveTheListOut()
+    {
+        var sent = Sent(OutlineAsRead(20, o => Drop(o, 22)));
+
+        var error = Error(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), [G(22)], Ct), "InvalidArgument");
+
+        Assert.Equal(UpdatePageContentWrite.EmptyOeChildrenUserAction, error.GetProperty("userAction").GetString());
+        Assert.Contains(G(21), error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task AnOeSentWithoutItsNestedList_AndTheNestedOeRemoved_IsOk()
+    {
+        var body = OutlineAsRead(20, o => o.Descendants().Single(e => (string?)e.Attribute("objectID") == G(21)).Element(One + "OEChildren")!.Remove());
+        AfterWrite(p => Drop(p, 22));
+
+        Ok(await Tool().UpdatePageContent(PageId, Sent(body), BasisArgument(), [G(22)], Ct));
+
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task XmlThatIsntWellFormed_IsStillInvalidXml_BeforeCom()
+    {
+        var sent = Sent(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.RemoveNodes())) + "<";
+
+        Error(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), [G(41), G(42)], Ct), "InvalidXml");
+
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task AnEmptyOutlineNotOnThePage_GetsNoDeletePageContentAdvice()
+    {
+        // Its objectID isn't one of this page's Outlines, so the schema gate speaks, as before backlog 51.
+        var sent = Sent(OutlineAsRead(40, o => { o.SetAttributeValue("objectID", G(77)); o.Element(One + "OEChildren")!.RemoveNodes(); }));
+
+        var error = Error(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), cancellationToken: Ct), "InvalidXml");
+
+        Assert.DoesNotContain("delete_page_content", error.ToString(), StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ANewEmptyOutline_IsStillInvalidXml()
+    {
+        Error(await Tool().UpdatePageContent(PageId, Sent("<one:Outline><one:OEChildren /></one:Outline>"), BasisArgument(), cancellationToken: Ct), "InvalidXml");
+
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
     public async Task SentPositions_ReachComWithoutZ_KeepingXAndY()
     {
         // Backlog 2 (Z probe 57): Outline B as read carries z="1"; the new Outline's Position has none.

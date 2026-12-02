@@ -664,3 +664,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `D:/Development/OneNote COM MCP/.claude/worktrees/b45/_bmad-output/initiative-onenote-mcp-v1/backlog/bug-edits-lose-or-refuse-formatting-without-the-pages-style-and-tag-definitions-plan.md`
   summary: Move the no-read-grant undefined-definition refusal to step 1, so it comes before the write-grant and path dialogs.
   evidence: Fable spine review 2026-12-02.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-deleting-a-boxs-last-line-gives-a-schema-error-plan.md`
+  summary: Emptying a table cell (removing its last line) still fails the schema gate with a bare one:OEChildren error and no advice.
+  evidence: Quick review of backlog 51, 2026-12-02: the XSD requires a Cell's OEChildren with at least one OE (:573, :636); the right advice (keep an empty line? delete the row?) needs a live check of what OneNote accepts.

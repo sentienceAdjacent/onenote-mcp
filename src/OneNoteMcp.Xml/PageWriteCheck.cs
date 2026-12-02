@@ -29,6 +29,19 @@ public enum PageWriteProblemKind
 
     /// <summary>OEs step 3 read under a sent Outline that it left out and didn't name for removal (AD-7 whole Outlines).</summary>
     OeOmitted,
+
+    /// <summary>
+    /// Sent Outlines with an <c>objectID</c> that hold no OE (every line removed, backlog 51): the schema would refuse them, and
+    /// the way to delete a whole Outline is <c>delete_page_content</c>. <see cref="PageWriteProblem.ObjectIds"/> are the Outlines.
+    /// </summary>
+    EmptyOutline,
+
+    /// <summary>
+    /// Sent OEs whose <c>one:OEChildren</c> holds no OE (every nested line removed, backlog 51): the schema would refuse
+    /// them, and the empty <c>one:OEChildren</c> should be left out. <see cref="PageWriteProblem.ObjectIds"/> are the OEs
+    /// that carry an <c>objectID</c>.
+    /// </summary>
+    EmptyOeChildren,
 }
 
 /// <summary>
@@ -105,11 +118,12 @@ public static class PageWriteCheck
     private static readonly XName Outline = OneNoteXml.One + "Outline";
     private static readonly XName OE = OneNoteXml.One + "OE";
     private static readonly XName OEChildren = OneNoteXml.One + "OEChildren";
+    private static readonly XName HtmlBlock = OneNoteXml.One + "HTMLBlock";
     private static readonly XName Title = OneNoteXml.One + "Title";
     private static readonly XName QuickStyleDef = OneNoteXml.One + "QuickStyleDef";
 
     /// <summary>
-    /// Step 4 for <c>UpdatePageContent</c>: the schema gate; the root is a <c>one:Page</c> whose <c>ID</c> is
+    /// Step 4 for <c>UpdatePageContent</c>: an empty sent Outline or <c>one:OEChildren</c> (backlog 51); the schema gate; the root is a <c>one:Page</c> whose <c>ID</c> is
     /// <paramref name="pageId"/>; every sent <c>objectID</c> is on the page, on an element of the same kind; no element is sent
     /// under another Outline than the one it was read in; each removal names an OE under a sent Outline and isn't also
     /// sent; and every sent Outline is whole. The first failing check is the problem. Throws
@@ -122,6 +136,11 @@ public static class PageWriteCheck
         ArgumentNullException.ThrowIfNull(removeObjectIds);
 
         var read = OneNoteXml.RequireRoot(OneNoteXml.Parse(readXml), "Page");
+        if (EmptyContainer(sentXml, pageId, read) is { } empty)
+        {
+            return Refused(empty);
+        }
+
         var schema = SchemaValidation.Problems(sentXml);
         if (schema.Count > 0)
         {
@@ -214,6 +233,54 @@ public static class PageWriteCheck
             .Distinct(StringComparer.Ordinal)
             .ToList();
         return new PageWriteValidation(null, targets);
+    }
+
+    /// <summary>
+    /// Backlog 51, before the schema gate: a sent <c>one:Outline</c> with an <c>objectID</c> that holds no OE
+    /// (<see cref="PageWriteProblemKind.EmptyOutline"/>), else a sent <c>one:OE</c> with a <c>one:OEChildren</c> that holds
+    /// no OE (<see cref="PageWriteProblemKind.EmptyOeChildren"/>). The schema refuses both, but its message doesn't say what
+    /// to do. Only on a well-formed <c>one:Page</c> root whose <c>ID</c> is <paramref name="pageId"/>, and an empty Outline only
+    /// when every empty one is an Outline in step 3's <paramref name="read"/>; anything else is left to the schema gate, as is an Outline sent
+    /// without an <c>objectID</c> and an empty <c>one:OEChildren</c> directly under an Outline that holds OEs elsewhere.
+    /// </summary>
+    private static PageWriteProblem? EmptyContainer(string sentXml, string pageId, XElement read)
+    {
+        XElement sent;
+        try
+        {
+            sent = OneNoteXml.ParseRoot(sentXml);
+        }
+        catch (OneNoteXmlException)
+        {
+            return null;
+        }
+
+        if (sent.Name != Page || !string.Equals((string?)sent.Attribute("ID"), pageId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        static bool HoldsNoOe(IEnumerable<XElement> lists) => !lists.Elements().Any(e => e.Name == OE || e.Name == HtmlBlock);
+
+        var emptyOutlines = sent.Descendants(Outline)
+            .Where(o => HoldsNoOe(o.Elements(OEChildren)))
+            .Select(ObjectId)
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (emptyOutlines.Count > 0)
+        {
+            // Only Outlines step 3 read: for any other ID, delete_page_content would fail too, so the later checks speak.
+            var readOutlines = read.Descendants(Outline).Select(ObjectId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            return emptyOutlines.All(readOutlines.Contains) ? new PageWriteProblem(PageWriteProblemKind.EmptyOutline, emptyOutlines) : null;
+        }
+
+        var emptyLists = sent.Descendants(OEChildren).Where(c => c.Parent?.Name == OE && HoldsNoOe([c])).ToList();
+        return emptyLists.Count == 0
+            ? null
+            : new PageWriteProblem(
+                PageWriteProblemKind.EmptyOeChildren,
+                emptyLists.Select(c => ObjectId(c.Parent)).OfType<string>().Distinct(StringComparer.Ordinal).ToList());
     }
 
     /// <summary>

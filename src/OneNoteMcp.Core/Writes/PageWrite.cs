@@ -394,7 +394,9 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
 /// <summary>
 /// <c>UpdatePageContent</c> as a <see cref="PageWrite"/> (AD-7, AD-17; story 2.9).
 /// <list type="bullet">
-/// <item>Step 4 (<see cref="PageWriteCheck.Validate"/>): the 2013 schema gate (<see cref="ErrorCode.InvalidXml"/>, line,
+/// <item>Step 4 (<see cref="PageWriteCheck.Validate"/>): first, a sent Outline with an <c>objectID</c> and no OE, or an OE with an
+/// empty <c>one:OEChildren</c>, is <see cref="ErrorCode.InvalidArgument"/> pointing to <c>delete_page_content</c> or to leaving the
+/// list out (backlog 51); then the 2013 schema gate (<see cref="ErrorCode.InvalidXml"/>, line,
 /// position and element name only; Q3); the root <c>one:Page@ID</c> is <c>pageId</c> (Q1); every sent <c>objectID</c> is
 /// on the page (<see cref="ErrorCode.UnknownObjectId"/>); removals name OEs under sent Outlines and aren't also sent;
 /// no OE is moved between Outlines (Q4); sent Outlines are whole. Every check runs on the caller's XML; last, the text to
@@ -465,6 +467,14 @@ public sealed class UpdatePageContentWrite : PageWrite
     public const string UndefinedWithoutReadGrantUserAction =
         "Without the section's read grant, send a one:QuickStyleDef for every quickStyleIndex and a one:TagDef for every one:Tag index your new content uses "
         + "(one:TagDef elements first, then one:QuickStyleDef, before the Outlines), or leave those attributes out.";
+
+    public const string EmptyOutlineUserAction =
+        "An Outline can't be empty, so update_page_content can't remove its last OE. To delete the whole box, call delete_page_content "
+        + "with that one:Outline's objectID as objectId and the read's meta.basis, one Outline per call; to keep the box, send at least one OE in it.";
+
+    public const string EmptyOeChildrenUserAction =
+        "A one:OEChildren can't be empty. To remove every nested OE under an OE, send that OE without its one:OEChildren and name "
+        + "the nested OEs in removeObjectIds; the OE itself is kept.";
 
     public const string SentPositionsUserAction =
         "Send each one:Position as get_page_content returns it, or leave out its z attribute, which the server never sends; then retry.";
@@ -876,6 +886,20 @@ public sealed class UpdatePageContentWrite : PageWrite
                     $"On page {PageId}, OE or other element {IdList(ids)} is sent under a different Outline than the one it is in, so nothing was written.",
                     $"On page {PageId}, {N(ids.Count)} OE(s) or other element(s) are sent under a different Outline than the one they are in, so nothing was written."),
                 MovedUserAction),
+            PageWriteProblemKind.EmptyOutline => Invalid(
+                Named(
+                    $"On page {PageId}, Outline {IdList(ids)} is sent with no OE, and an Outline can't be empty, so nothing was written.",
+                    $"On page {PageId}, {N(ids.Count)} Outline(s) are sent with no OE, and an Outline can't be empty, so nothing was written."),
+                NamesIds
+                    ? $"An Outline can't be empty, so update_page_content can't remove its last OE. To delete the whole box, call delete_page_content with objectId {IdList(ids)}{(ids.Count > 1 ? " (one Outline per call)" : string.Empty)} and the read's meta.basis; to keep the box, send at least one OE in it."
+                    : EmptyOutlineUserAction),
+            PageWriteProblemKind.EmptyOeChildren => Invalid(
+                ids.Count == 0
+                    ? $"The XML for page {PageId} sends an OE with an empty one:OEChildren, so nothing was written."
+                    : Named(
+                        $"On page {PageId}, OE {IdList(ids)} is sent with an empty one:OEChildren, so nothing was written.",
+                        $"On page {PageId}, {N(ids.Count)} OE(s) are sent with an empty one:OEChildren, so nothing was written."),
+                EmptyOeChildrenUserAction),
             _ => Invalid(
                 Named(
                     $"On page {PageId}, the sent Outlines leave out OE {IdList(ids)}, which removeObjectIds doesn't name, so nothing was written: an OE left out would be deleted.",
