@@ -51,3 +51,4 @@ Verify: unit tests on captured XML for each link form (local notebook, section, 
 
 - Filed 2026-12-01 from spike 46; Phill approved filing it (Inbox, 2026-12-01). Evidence: the spike's findings doc `spike-does-page-content-survive-edits-of-real-onenote-pages-findings.md` (beside the spike 46 ticket, on branch `spike/backlog-46-page-content`).
 - Measured: the refusals and the passing web links above. Seen: OneNote's Copy rewriting local links to the relative `base-path` form. Inferred, not measured: an unchanged resend of such a line passes, because the HTML check skips text unchanged on the same OE (`PageWriteScan.HtmlProblems`).
+- OneMore (commit `ca4dab8`, 2026-12-02 review): its TechNote "Hyperlinks" documents the local `onenote:///\\HOST\...\name.one#Page&section-id=…&page-id=…` form and `OneMore/Helpers/OneNoteLinkParser.cs` parses it; nothing on OneNote rewriting links on write, nothing on `file:///`. Research note row 33.
