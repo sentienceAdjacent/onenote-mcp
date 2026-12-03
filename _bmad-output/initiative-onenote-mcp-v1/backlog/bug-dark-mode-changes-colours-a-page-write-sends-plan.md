@@ -98,12 +98,25 @@ Live check (hitl, after the build, with Phill watching and his OK at the time fo
 
 ## Implementation Notes
 
-- 2026-12-03, implemented in the worktree; unit tests only (no OneNote, no real registry). The live check above is still to run, with Phill.
+- 2026-12-03, implemented in the worktree; unit tests only (no OneNote, no real registry). The live check ran later the same day with Phill (table below).
 - `DarkModeMarkerFile.DefaultFolder` follows `PendingWrites.DefaultFolder`'s rule: `ONENOTE_MCP_DARK_MODE_DIR`, else the folder of the settings file `ONENOTE_MCP_SETTINGS_PATH` names when set (so tests and the purge's settings-only override never reach the real `%LOCALAPPDATA%`), else `%LOCALAPPDATA%\OneNoteMcp`.
 - Only the server's gateway gets a `DarkModeSwitch`; the grant CLI's and purge's gateways have none, so they never touch the registry value.
 - A marker this process still can't put back (or a dead owner's that fails) means no new switch over it: the write runs with the value still 1 and warns `pageBackgroundLeftLight`. A stale (≥ 10 min) marker is deleted before the live-owner check, since no put-back may touch it anyway.
 - Docs: the ticket's wording "and the read-back reports it" was left out. The read-back compares attributes, not the HTML inside text, so a span colour OneNote changes isn't reported (inferred from `PageWriteCheck`, not measured).
 - The contract snapshot strips descriptions, so it needed no change.
+
+### Live check (2026-12-03, with Phill, onenote-dev at ed450e8, MCP Test Throwaway Content › Run › "Backlog 59 check")
+
+| Step | Registry before → after | Sent | Read back |
+|---|---|---|---|
+| Theme 4, setting on | UI Theme 4, canvas 0 → 0 | `#538135`, `#C00000` (OE style), `#538135` (span), twice | as sent, no warnings |
+| Restore of the entry holding them | 0 → 0 | — | new page with `#538135`, `#C00000` |
+| Setting off (theme 4) | 0 → 0 | same | `#7BB955`, `#9C0000`, span `#7BB955` (as before the fix) |
+| Theme 6, Windows dark, setting on | UI Theme 6, AppsUseLightTheme 0, canvas 0 → 0 | same | as sent |
+| Theme 3 (Dark Gray) | 0 → 0, nothing switched | same | as sent: light background |
+| Theme 5 (White) | 0 → 0, nothing switched | same | as sent: light background |
+
+The spine's "When" bullet now records 3 and 5 as light.
 
 ## Plan Change Log
 
