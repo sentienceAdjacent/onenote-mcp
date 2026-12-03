@@ -6,7 +6,7 @@ parent: none
 covers: [R4]
 after: [59]
 assignee: ""
-refined: false
+refined: true
 hitl: true
 risk: medium
 estimate: ""
@@ -34,25 +34,36 @@ Phill's decision (Inbox, 2026-12-03): when the written page is on screen, the se
 
 ## Acceptance Criteria
 
-Expected: after a page write or restore in which ticket 59 switched the background, when the written page is the current page of a OneNote window (`Window.CurrentPageId`), the server shows another page in that window and then the written page again. When the page isn't on screen, nothing is shown. A failed bounce warns; it never fails the write, which has already succeeded.
+Expected (spine AD-11, the redraw bounce; Phill's choices, Inbox, 2026-12-03):
 
-Verify: unit tests with a fake gateway: bounce only when the page is on screen and the switch ran; nothing when the setting is off; a failed first or second `NavigateTo` gives a warning and the write's result stands. Live, with Phill watching in dark mode: after a write to the page on screen, no white box is left, and the written page is the one shown.
+- After `update_page_content` succeeds and the gateway reports 59's switch done, the use case reads the windows after the write lock is released. For every window whose current page is the written page, it calls `Window.NavigateTo` with the next page in the section (hierarchy order, subpages counted; the one before when the written page is last), then the written page.
+- No bounce: setting off, switch not done (not needed, set failed, put-back failed, another live process's marker), write failed or `outcomeUnknown`, no window showing the page, and `restore_from_journal` (its page is always new).
+- With no other page in the section, a window showing the page gets no bounce, and the result warns `pageNotRedrawn`.
+- Any failure in the bounce gives one `pageNotRedrawn`, naming the page IDs and whether a window was left on the other page. The other windows are still tried, and the second `NavigateTo` of a window is always attempted after its first, even on cancel. Each call has the normal per-call timeout, and the whole bounce has a 30 s cap. The write's result stands.
+- The `update_page_content` description, the guide skill and `page-writes.md` say that when OneNote's page background is dark and the page is on screen, the server shows the next page and then the written page again.
 
-## Open questions (for the plan, each to settle or carry into criteria)
+Verify: unit tests with a fake gateway, covering:
+- bounce only when the switch was done and a window shows the page;
+- every window showing it bounced;
+- next page, and the one before for the last page;
+- a one-page section warns;
+- the setting off, and each switch outcome other than done, gives no bounce;
+- restore never bounces;
+- a failed windows read, section read, first or second `NavigateTo`, and the cap each give one warning, the write standing, and the second call attempted after a first;
+- cancel between the two calls still attempts the second.
 
-- **Which other page:** a sibling, the section, or something else? What if the section has one page?
-- **Second `NavigateTo` fails:** the user is left on another page. Say so in the warning, with the page's ID.
-- **Failure handling:** a warning, not a failure (above); the plan names the warning code (a new code changes the result envelope, AD-9, AD-14).
-- **Lock and deadline:** inside the write lock and the write's deadline, or after it?
-- **Timing:** only "about 2.5 s after the write, two calls 0.8 s apart" was measured. Whether it works sooner, or with no gap, is unmeasured.
-- **Focus:** AD-11 makes no promise about keyboard focus or which window is in front. The bounce must not either.
-- **Other OneNote windows** showing the same page: unmeasured.
-- **Scroll position** after the bounce: unmeasured.
-- **A page not on screen** shows no white box: inferred, not measured.
+Live, with Phill watching in dark mode:
+- after a write to the page on screen, no white is left, and the written page is the one shown;
+- the bounce is tried at once with no gap; if white remains, the live check sets the delay after the write and the gap between calls (fallback 2.5 s and 0.8 s), and the spine records it.
+
+## Still open (measured in the live check, or when a user meets them)
+
+- Timing: whether the bounce clears the page at once with no gap (the live check).
+- Scroll position after the bounce; a second window showing the page; the cursor while typing on the page; the neighbour page marked read; a cloud neighbour not yet downloaded; a write by another process during the bounce (spine Deferred).
 
 ## Boundaries
 
-- Only after a write in which ticket 59's switch ran.
+- Only after an `update_page_content` write whose switch was done.
 - No change to the write itself or to the colours.
 
 ## References
@@ -65,4 +76,5 @@ Verify: unit tests with a fake gateway: bounce only when the page is on screen a
 
 ## Notes
 
-- Filed 2026-12-03, split from ticket 59 after the final review of spike 53's tickets. Evidence: spike 53's findings `spike-do-font-colours-shift-lighter-on-the-first-write-findings.md` (beside the spike 53 ticket, on branch `spike/backlog-53-font-colours`). Phill's screenshots of the white box aren't committed: they show private notebook names.
+- 2026-12-03, after 59's live check (measured, watched by Phill): with 59's switch lasting only the call, three writes to the page on screen turned the whole page canvas white, not one box; Phill's own switch away and back cleared it. Phill's choices (Inbox): next page in the section (the one above if last; one page: no bounce, warning); after the lock, own timeout; every window showing the page; warning `pageNotRedrawn` naming both page IDs. The spine change records them.
+- Filed 2026-12-03, split from ticket 59 after the final review of spike 53's tickets. Evidence: spike 53's findings `spike-do-font-colours-shift-lighter-on-the-first-write-findings.md` (beside this ticket). Phill's screenshots of the white box aren't committed: they show private notebook names.
