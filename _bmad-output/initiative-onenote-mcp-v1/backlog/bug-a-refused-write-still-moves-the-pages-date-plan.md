@@ -46,6 +46,10 @@ Quick lens, one pass: 0 high, 0 medium, 3 low, 1 false.
 
 Fable review (model fable, effort low) of the spine line: 7 confirmed, 3 dropped (when the date moves: a guess; write-grant-only callers already write without a basis; an optional Deferred row). Phill, Inbox 2026-12-03: fix all seven. F1 gates keep their own advice (spine and code comment); F2 "can be StaleWrite"; F3 2 of 16 `0x80042001` refusals of one cause, one run, one page, other codes inferred; F4 "unit tests only; live check pending"; F5 guide `StaleWrite` row names the refused-write cause; F6 AD-17 pointer; F7 one sentence per claim.
 
+## Live Check
+
+Live check (2026-12-03, dev server on 50's branch, throwaway content notebook, a new page in Run): a `one:TagDef` the caller sent with type and symbol 9999 passed the server's gates and OneNote refused it, `0x80042001`, with the new advice; six refusals, page date unmoved each time, content unchanged; then re-read, fixed (a real To Do tag) and resent with the new basis: ok, no `StaleWrite`. Not reproduced: the moved date itself (0 of 6).
+
 ## Verification
 
 **Commands:**
