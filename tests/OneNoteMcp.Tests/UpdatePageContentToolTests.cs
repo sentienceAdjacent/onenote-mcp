@@ -770,10 +770,72 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Null(success.Meta.Basis);
         Assert.Equal(["noBasis", "readBackDiffers", "readBackWithheld"], success.Warnings.Select(w => w.Code));
         Assert.All(success.Warnings, w => Assert.DoesNotContain("{B0}", w.Message, StringComparison.Ordinal));
-        Assert.Contains("1 attribute(s)", success.Warnings[1].Message, StringComparison.Ordinal);
+        Assert.Contains("1 style or attribute difference(s)", success.Warnings[1].Message, StringComparison.Ordinal);
         Assert.DoesNotMatch("[0-9]", success.Warnings[2].Message.Replace(VaultPageId, string.Empty, StringComparison.Ordinal));
         Assert.Single(gateway.UpdateCalls);
         await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task AStyledWrite_WhereOneNoteOnlyAddedItsDefaultFont_HasNoReadBackDiffers()
+    {
+        // Backlog 60, measured 2026-12-03: OneNote adds its default font to every styled OE it writes.
+        static XElement Oe41(XElement root) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+        var sent = Sent(OutlineAsRead(40, o => Oe41(o).SetAttributeValue("style", "color:#538135")));
+        AfterWrite(p => Oe41(p).SetAttributeValue("style", "font-family:Aptos;font-size:11.0pt;color:#538135"));
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), cancellationToken: Ct));
+
+        Assert.Empty(Codes(root));
+    }
+
+    [Fact]
+    public async Task AStyleColourOneNoteChanged_IsReadBackDiffers_NamingThePropertyAndBothValues()
+    {
+        static XElement Oe41(XElement root) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+        var sent = Sent(OutlineAsRead(40, o => Oe41(o).SetAttributeValue("style", "color:#538135;font-weight:bold")));
+        AfterWrite(p => Oe41(p).SetAttributeValue("style", "font-family:Aptos;color:#7BB955"));
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), cancellationToken: Ct));
+
+        Assert.Equal(["readBackDiffers", "readBackDiffers"], Codes(root));
+        var messages = root.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("message").GetString()!).ToList();
+        Assert.Equal($"On page {PageId}, OneNote changed the style property color sent on {G(41)}: sent #538135, read back #7BB955.", messages[0]);
+        Assert.Equal($"On page {PageId}, OneNote didn't apply the style property font-weight sent on {G(41)}: sent bold, not read back.", messages[1]);
+    }
+
+    [Fact]
+    public async Task ProtectedWithoutAReadGrant_AStyleOneNoteChanged_IsCountsOnly_WithNoValues()
+    {
+        var sent = Sent(NewOutline("style=\"color:#538135\""), VaultPageId);
+        VaultAfterWrite(p => p.Add(new XElement(One + "Outline", new XAttribute("objectID", G(60)), new XElement(One + "OEChildren",
+            new XElement(One + "OE", new XAttribute("objectID", G(61)), new XAttribute("style", "color:#7BB955"), new XElement(One + "T", "new"))))));
+
+        var success = await UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, new PageWriteBasis(ReadDate), null, Ct);
+
+        Assert.Equal(["readBackDiffers", "readBackWithheld"], success.Warnings.Select(w => w.Code));
+        Assert.Contains("1 style or attribute difference(s) OneNote changed, added or didn't apply", success.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.All(success.Warnings, w =>
+        {
+            Assert.DoesNotContain("{B0}", w.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("538135", w.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("7BB955", w.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("color", w.Message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task ProtectedWithoutAReadGrant_TwoStylePropertiesThatDiffer_CountAsTwoDifferences()
+    {
+        var sent = Sent(NewOutline("style=\"color:#538135;font-weight:bold\""), VaultPageId);
+        VaultAfterWrite(p => p.Add(new XElement(One + "Outline", new XAttribute("objectID", G(60)), new XElement(One + "OEChildren",
+            new XElement(One + "OE", new XAttribute("objectID", G(61)), new XAttribute("style", "color:#7BB955"), new XElement(One + "T", "new"))))));
+
+        var success = await UseCase().ExecuteAsync(new ToolCallContext("c"), VaultPageId, sent, new PageWriteBasis(ReadDate), null, Ct);
+
+        Assert.Equal(["readBackDiffers", "readBackWithheld"], success.Warnings.Select(w => w.Code));
+        Assert.Contains("2 style or attribute difference(s) OneNote changed, added or didn't apply", success.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("font-weight", success.Warnings[0].Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -807,7 +869,7 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Null(success.Meta.Basis);
         Assert.Equal(["noBasis", "readBackDiffers", "readBackWithheld"], success.Warnings.Select(w => w.Code));
         Assert.All(success.Warnings, w => Assert.DoesNotContain("{B0}", w.Message, StringComparison.Ordinal));
-        Assert.Contains("1 attribute(s)", success.Warnings[1].Message, StringComparison.Ordinal);
+        Assert.Contains("1 style or attribute difference(s)", success.Warnings[1].Message, StringComparison.Ordinal);
         Assert.Single(gateway.UpdateCalls);
     }
 

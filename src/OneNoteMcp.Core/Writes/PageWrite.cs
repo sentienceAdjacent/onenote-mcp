@@ -854,7 +854,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         {
             ReadBackDiffKind.AttributeDiffers => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
-                $"On page {PageId}, OneNote didn't apply the attribute {diff.Attribute} sent on {diff.ObjectId}.",
+                AttributeDiffersMessage(diff),
                 ReadBackUserAction),
             ReadBackDiffKind.ObjectIdChanged when diff is { HoldsTable: true, NewObjectId: { } tableOeId } => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
@@ -885,6 +885,21 @@ public sealed class UpdatePageContentWrite : PageWrite
         }));
     }
 
+    /// <summary>
+    /// An <see cref="ReadBackDiffKind.AttributeDiffers"/> message: for a <c>style</c> diff, the CSS property and both values,
+    /// which come from the <c>style</c> attribute and never from page text (backlog 60, AD-9); else the attribute's name.
+    /// </summary>
+    private string AttributeDiffersMessage(ReadBackDiff diff) => diff switch
+    {
+        { Property: { } property, SentValue: { } sent, ReadValue: { } read } =>
+            $"On page {PageId}, OneNote changed the style property {property} sent on {diff.ObjectId}: sent {sent}, read back {read}.",
+        { Property: { } property, SentValue: { } sent } =>
+            $"On page {PageId}, OneNote didn't apply the style property {property} sent on {diff.ObjectId}: sent {sent}, not read back.",
+        { Property: { } property, ReadValue: { } read } =>
+            $"On page {PageId}, OneNote added the style property {property} on {diff.ObjectId}: not sent, read back {read}.",
+        _ => $"On page {PageId}, OneNote changed or didn't apply the attribute {diff.Attribute} sent on {diff.ObjectId}.",
+    };
+
     /// <summary>The read-back's findings as counts only, for a protected section with no read grant (AD-7, AD-21).</summary>
     private List<ToolWarning> CountsOnly(IReadOnlyList<ReadBackDiff> diffs)
     {
@@ -899,7 +914,7 @@ public sealed class UpdatePageContentWrite : PageWrite
             }
         }
 
-        Part(Count(ReadBackDiffKind.AttributeDiffers), "attribute(s) OneNote didn't apply");
+        Part(Count(ReadBackDiffKind.AttributeDiffers), "style or attribute difference(s) OneNote changed, added or didn't apply");
         Part(Count(ReadBackDiffKind.ObjectIdChanged), "OE(s) re-created under a new objectID");
         Part(Count(ReadBackDiffKind.Missing), "sent element(s) missing after the write");
         Part(Count(ReadBackDiffKind.OeCountDiffers), "Outline(s) whose OEs came back in another number");

@@ -68,8 +68,9 @@ public static class ToolWarnings
     public const string PartialBasis = "partialBasis";
 
     /// <summary>
-    /// After a page write, the re-read page differs from what was sent: an attribute OneNote didn't apply, an OE re-created
-    /// under a new objectID, or OE lists of another length (AD-7). Names objectIDs and attribute names only. After a
+    /// After a page write, the re-read page differs from what was sent: an attribute OneNote changed or didn't apply, an OE
+    /// re-created under a new objectID, or OE lists of another length (AD-7). Names objectIDs and attribute names, and for a
+    /// style the CSS property with its sent and read-back values (backlog 60); never page text. After a
     /// hierarchy rename or reorder (story 5.4): the node reads back with another name, or the parent's children in another
     /// order or at another page level; IDs and counts only.
     /// </summary>

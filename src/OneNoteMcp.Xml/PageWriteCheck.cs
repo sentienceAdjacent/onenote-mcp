@@ -61,7 +61,11 @@ public sealed record PageWriteValidation(PageWriteProblem? Problem, IReadOnlyLis
 /// <summary>What the <c>PageWrite</c> read-back found (AD-7).</summary>
 public enum ReadBackDiffKind
 {
-    /// <summary>An attribute sent on <see cref="ReadBackDiff.ObjectId"/> that OneNote didn't apply.</summary>
+    /// <summary>
+    /// An attribute sent on <see cref="ReadBackDiff.ObjectId"/> that OneNote changed or didn't apply. For a <c>style</c> present on
+    /// both sides, one per CSS property that differs (backlog 60): <see cref="ReadBackDiff.Property"/> names it, with
+    /// <see cref="ReadBackDiff.SentValue"/> and <see cref="ReadBackDiff.ReadValue"/> (null on the side that lacks it).
+    /// </summary>
     AttributeDiffers,
 
     /// <summary>
@@ -97,7 +101,10 @@ public enum DeleteTargetKind
     Unknown,
 }
 
-/// <summary>One read-back finding: IDs, attribute names and counts only, never content (AD-9).</summary>
+/// <summary>
+/// One read-back finding: IDs, attribute names and counts, never content (AD-9). For a <c>style</c> diff only, the CSS
+/// property and its sent and read-back values, which come from the <c>style</c> attribute, never from page text (backlog 60).
+/// </summary>
 public sealed record ReadBackDiff(
     ReadBackDiffKind Kind,
     string ObjectId,
@@ -107,7 +114,10 @@ public sealed record ReadBackDiff(
     int ImagesAfter = 0,
     int SentMedia = 0,
     int MediaAfter = 0,
-    bool HoldsTable = false);
+    bool HoldsTable = false,
+    string? Property = null,
+    string? SentValue = null,
+    string? ReadValue = null);
 
 /// <summary>
 /// The pure part of a <c>PageWrite</c> (AD-7, AD-17): step 4's checks of the sent XML against step 3's piBasic read, the
@@ -540,6 +550,10 @@ public static class PageWriteCheck
 
                 diffs.Add(new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, reportId, name));
             }
+            else if (name == "style")
+            {
+                CompareStyles(attribute.Value, backValue, reportId, diffs);
+            }
             else if (name == "quickStyleIndex"
                 ? !SameQuickStyle(attribute.Value, backValue, sentRoot, afterRoot)
                 : !SameValue(attribute.Value, backValue))
@@ -548,6 +562,50 @@ public static class PageWriteCheck
             }
         }
     }
+
+    /// <summary>
+    /// Backlog 60 (Phill, 2026-12-03, Q1–Q4): a <c>style</c> read back compares declaration by declaration, by
+    /// <see cref="CssStyle.SameValue"/> (colours by value, so <c>#FF0000</c> is <c>red</c>), the last of a property listed twice
+    /// winning. One diff per property that differs: sent and not read back, read back with another value, or read back and not
+    /// sent, except <see cref="FilledInByOneNote"/>. A style that doesn't parse compares as raw text, one diff with no property.
+    /// </summary>
+    private static void CompareStyles(string sentStyle, string backStyle, string reportId, List<ReadBackDiff> diffs)
+    {
+        if (CssStyle.Parse(sentStyle) is not { } sent || CssStyle.Parse(backStyle) is not { } back)
+        {
+            if (!SameValue(sentStyle, backStyle))
+            {
+                diffs.Add(new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, reportId, "style"));
+            }
+
+            return;
+        }
+
+        var backValues = back.ToDictionary(d => d.Key, d => d.Value, StringComparer.Ordinal);
+        foreach (var (property, sentValue) in sent)
+        {
+            var readValue = backValues.GetValueOrDefault(property);
+            if (readValue is null || !CssStyle.SameValue(sentValue, readValue))
+            {
+                diffs.Add(new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, reportId, "style", Property: property, SentValue: sentValue, ReadValue: readValue));
+            }
+        }
+
+        var sentProperties = sent.Select(d => d.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var (property, readValue) in back)
+        {
+            if (!sentProperties.Contains(property) && !FilledInByOneNote.Contains(property))
+            {
+                diffs.Add(new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, reportId, "style", Property: property, ReadValue: readValue));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The <c>style</c> properties OneNote adds to every styled OE it writes (its default font, measured 2026-12-03), so one
+    /// only in the read-back isn't reported (backlog 60, Q1).
+    /// </summary>
+    private static readonly HashSet<string> FilledInByOneNote = new(StringComparer.Ordinal) { "font-family", "font-size" };
 
     private static bool SameValue(string sent, string back)
     {
@@ -568,8 +626,8 @@ public static class PageWriteCheck
     /// Backlog 44: OneNote renumbers QuickStyleDef indexes on a write, so a <c>quickStyleIndex</c> compares by the definition it
     /// names, whatever the raw values. When the sent XML's definition at <paramref name="sentIndex"/> and the read-back's at
     /// <paramref name="backIndex"/> both exist, they are the same style when the read-back one has every attribute the sent one
-    /// carries (<c>index</c> aside), <c>name</c> included, with a <see cref="SameValue"/> value (<c>font</c>, <c>fontColor</c> and
-    /// <c>highlightColor</c> ignoring case, as <see cref="StyleIsItsQuickStyle"/> compares them). Attributes only the read-back
+    /// carries (<c>index</c> aside), <c>name</c> included, with a <see cref="SameValue"/> value (<c>font</c> ignoring case, and
+    /// <c>fontColor</c> and <c>highlightColor</c> by <see cref="CssStyle.SameColour"/>, as <see cref="StyleIsItsQuickStyle"/> compares them). Attributes only the read-back
     /// definition has are ignored: OneNote may fill them in; one it lacks has its XSD default. When either can't be found, the raw indexes compare by
     /// <see cref="SameValue"/>.
     /// </summary>
@@ -590,8 +648,8 @@ public static class PageWriteCheck
             var attributeName = attribute.Name.LocalName;
             if (((string?)backDef.Attribute(attributeName) ?? QuickStyleDefDefaults.GetValueOrDefault(attributeName)) is not { } backValue
                 || !(SameValue(attribute.Value, backValue)
-                    || (attributeName is "font" or "fontColor" or "highlightColor"
-                        && string.Equals(attribute.Value, backValue, StringComparison.OrdinalIgnoreCase))))
+                    || (attributeName is "fontColor" or "highlightColor" && CssStyle.SameColour(attribute.Value, backValue))
+                    || (attributeName == "font" && string.Equals(attribute.Value, backValue, StringComparison.OrdinalIgnoreCase))))
             {
                 return false;
             }
@@ -663,7 +721,7 @@ public static class PageWriteCheck
                     && Number(value[..^2].Trim()) is { } size
                     && Number((string?)definition.Attribute("fontSize") ?? string.Empty) is { } defined
                     && size == defined,
-                "color" => string.Equals(value, (string?)definition.Attribute("fontColor"), StringComparison.OrdinalIgnoreCase),
+                "color" => (string?)definition.Attribute("fontColor") is { } fontColor && CssStyle.SameColour(value, fontColor),
                 _ => false,
             };
             if (!matches)
