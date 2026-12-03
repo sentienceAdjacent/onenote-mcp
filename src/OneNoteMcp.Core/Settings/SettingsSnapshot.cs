@@ -178,12 +178,14 @@ public sealed class SettingsSnapshot
         ReadGrantSettings? readGrants = null,
         IReadOnlyList<NotebookGrant>? notebookEntries = null,
         bool duplicateSectionKeys = false,
-        bool duplicateNotebookKeys = false)
+        bool duplicateNotebookKeys = false,
+        bool keepColoursInDarkMode = true)
     {
         Path = path;
         Status = status;
         Reason = reason;
         AllowSilentActivation = allowSilentActivation;
+        KeepColoursInDarkMode = keepColoursInDarkMode;
         Timeouts = timeouts;
         Journal = journal;
         Results = results;
@@ -233,6 +235,12 @@ public sealed class SettingsSnapshot
     public bool ReadOnly => Status == SettingsStatus.NewerSchema;
 
     public bool AllowSilentActivation { get; }
+
+    /// <summary>
+    /// <c>keepColoursInDarkMode</c> (AD-10; backlog 59): true, the default, lets the gateway switch OneNote's page background to
+    /// light around each <c>UpdatePageContent</c> call when it is dark, so the colours a write sends are kept (AD-7).
+    /// </summary>
+    public bool KeepColoursInDarkMode { get; }
 
     public Timeouts Timeouts { get; }
 

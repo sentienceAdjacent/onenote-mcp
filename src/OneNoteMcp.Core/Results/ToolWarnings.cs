@@ -267,4 +267,18 @@ public static class ToolWarnings
     /// Names the error code only.
     /// </summary>
     public const string TitlesNotChecked = "titlesNotChecked";
+
+    /// <summary>
+    /// A page write or restore (AD-7 Colours kept on a dark page background; backlog 59): OneNote's page background is dark
+    /// and couldn't be switched to light around the write (the registry value or the crash marker couldn't be written, or
+    /// another server process's switch was live), so OneNote may have changed some colours it sent. Names no colour or value.
+    /// </summary>
+    public const string ColoursMayChange = "coloursMayChange";
+
+    /// <summary>
+    /// A page write or restore (AD-7; backlog 59): the write went through, but OneNote's page background, switched to light for
+    /// it, couldn't be put back, so it may stay light. Its userAction says how the user switches it back (View › Switch
+    /// Background). Names no colour or value.
+    /// </summary>
+    public const string PageBackgroundLeftLight = "pageBackgroundLeftLight";
 }

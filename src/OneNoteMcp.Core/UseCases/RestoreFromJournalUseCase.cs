@@ -119,6 +119,10 @@ public sealed class RestoreFromJournalUseCase : IUseCase
         private RestoredPageXml? written;
         private int refused;
 
+        // AD-7 (backlog 59): what the page-background switch did around each UpdatePageContent call that returned, merged,
+        // so each warning is reported once whichever of the two calls raised it.
+        private ColourSwitchOutcome colours;
+
         public override OperationClass Class => OperationClass.Create;
 
         public override IReadOnlyCollection<string> WrittenPageIds => createdPageId is null ? [] : [createdPageId];
@@ -346,7 +350,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 Gate(sent);
                 try
                 {
-                    await gateway.UpdatePageContentAsync(sent.Xml, date, ct).ConfigureAwait(false);
+                    colours |= await gateway.UpdatePageContentAsync(sent.Xml, date, ct).ConfigureAwait(false);
                 }
                 catch (OneNoteException ex) when (sent.KeptFiles > 0 && OneNoteMayHaveRefusedFiles(ex))
                 {
@@ -360,7 +364,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                     refused = sent.KeptFiles;
                     sent = Build(pageId, keepFiles: false);
                     Gate(sent);
-                    await gateway.UpdatePageContentAsync(sent.Xml, LastModified(basic), ct).ConfigureAwait(false);
+                    colours |= await gateway.UpdatePageContentAsync(sent.Xml, LastModified(basic), ct).ConfigureAwait(false);
                 }
             }
             catch (OneNoteException ex)
@@ -521,6 +525,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                     "meta.parentId is the section the page is in now."));
             }
 
+            warnings.AddRange(ColourSwitchWarnings.For(colours));
             return warnings;
         }
 

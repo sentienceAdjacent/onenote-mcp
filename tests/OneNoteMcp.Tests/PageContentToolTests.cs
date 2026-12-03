@@ -9,6 +9,7 @@ using OneNoteMcp.Server;
 using OneNoteMcp.Server.Tools;
 using OneNoteMcp.Xml;
 using Xunit;
+using OneNoteMcp.Core.Writes;
 
 namespace OneNoteMcp.Tests;
 
@@ -525,7 +526,7 @@ public sealed class PageContentToolTests
 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) => inner.CreateNotebookAsync(folderPath, ct);
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) => inner.DeletePageContentAsync(pageId, objectId, expectedLastModified, ct);
 
@@ -587,7 +588,7 @@ public sealed class PageContentToolTests
 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => throw new NotSupportedException();
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) => throw new NotSupportedException();
 

@@ -988,6 +988,33 @@ public sealed class RestoreFromJournalToolTests : IDisposable
             Assert.Equal($"{ImagesAdvice} {AttachmentsAdvice} {LostAdvice}", WarningUserAction(root, "binaryMissing"));
         });
 
+    [Fact]
+    public async Task TheColourSwitchsWarnings_AreReportedOnce()
+    {
+        // Backlog 59 (AD-7): what the page-background switch did around the content write, as warnings.
+        var entryId = await EntryAsync(SectionId);
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.ColoursMayChange | ColourSwitchOutcome.PageBackgroundLeftLight);
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(["coloursMayChange", "pageBackgroundLeftLight"], Codes(root));
+    }
+
+    [Fact]
+    public async Task TheRetryWithoutFiles_ReportsItsColourWarningOnce_AfterTheReRead() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            // The first write fails (its switch is only logged); the retry's outcome survives the re-read's warnings.
+            var entryId = WriteEntry(Plain() with { Xml = WithFiles(cacheFile) });
+            gateway.UpdateFailures.Enqueue(new OneNoteException(ErrorCode.InvalidXml, "UpdatePageContent failed: hrInvalidXML.", unchecked((int)0x80042001)));
+            gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.PageBackgroundLeftLight);
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.Equal(["binaryMissing", "pageBackgroundLeftLight"], Codes(root));
+            Assert.Equal(2, gateway.UpdateCalls.Count);
+        });
+
     [Theory]
     [InlineData(false, "(1 attachment, 1 media)")]
     [InlineData(true, "(1 image, 1 attachment, 1 media)")]
@@ -1590,7 +1617,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) => inner.CreateNotebookAsync(folderPath, ct);
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) => inner.DeletePageContentAsync(pageId, objectId, expectedLastModified, ct);
 

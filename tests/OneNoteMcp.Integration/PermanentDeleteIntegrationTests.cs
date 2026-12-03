@@ -619,7 +619,7 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) =>
             throw new InvalidOperationException("Probes never create a notebook here.");
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => Inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => Inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) => Inner.DeletePageContentAsync(pageId, objectId, expectedLastModified, ct);
 

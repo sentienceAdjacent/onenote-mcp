@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Com.Interop;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Settings;
@@ -63,6 +64,7 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     private readonly Func<GatewaySettings> readSettings;
     private readonly Func<object> createApplication;
     private readonly PendingWrites? pendingWrites;
+    private readonly DarkModeSwitch? darkMode;
     private readonly Lock gate = new();
     private readonly SemaphoreSlim activationLock = new(1, 1);
     private readonly Timer idleTimer;
@@ -80,8 +82,12 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     private TaskCompletionSource? writesSettled;
 
     /// <param name="pendingWrites">Where each write is recorded while it runs in OneNote (AD-18), or null for no records.</param>
-    public ComGateway(IProcessProbe probe, SettingsStore settings, PendingWrites? pendingWrites = null)
-        : this(probe, () => GatewaySettings.From(settings.Read()), CreateApplication, pendingWrites)
+    /// <param name="darkMode">
+    /// AD-7's page-background switch around each <c>UpdatePageContent</c> call (backlog 59), or null for none: only the
+    /// server passes one, so a CLI's gateway never touches OneNote's registry setting.
+    /// </param>
+    public ComGateway(IProcessProbe probe, SettingsStore settings, PendingWrites? pendingWrites = null, DarkModeSwitch? darkMode = null)
+        : this(probe, () => GatewaySettings.From(settings.Read()), CreateApplication, pendingWrites, darkMode)
     {
         ArgumentNullException.ThrowIfNull(settings);
     }
@@ -93,7 +99,7 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     }
 
     /// <summary>Test seam: <paramref name="readSettings"/> is read at every activation, like <see cref="SettingsStore"/>.</summary>
-    internal ComGateway(IProcessProbe probe, Func<GatewaySettings> readSettings, Func<object> createApplication, PendingWrites? pendingWrites = null)
+    internal ComGateway(IProcessProbe probe, Func<GatewaySettings> readSettings, Func<object> createApplication, PendingWrites? pendingWrites = null, DarkModeSwitch? darkMode = null)
     {
         ArgumentNullException.ThrowIfNull(probe);
         ArgumentNullException.ThrowIfNull(readSettings);
@@ -102,6 +108,7 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
         this.readSettings = readSettings;
         this.createApplication = createApplication;
         this.pendingWrites = pendingWrites;
+        this.darkMode = darkMode;
         idleTimer = new Timer(_ => OnIdle(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -114,6 +121,15 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
             {
                 return abandoned;
             }
+        }
+    }
+
+    /// <summary>The settings adopted at the last activation (AD-3), as a call's delegate reads them on the STA.</summary>
+    private GatewaySettings CurrentSettings()
+    {
+        lock (gate)
+        {
+            return settings;
         }
     }
 
@@ -361,10 +377,14 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     }
 }
 
-/// <summary>The settings the gateway reads at every activation (AD-3, AD-10).</summary>
-internal readonly record struct GatewaySettings(Timeouts Timeouts, bool AllowSilentActivation)
+/// <summary>
+/// The settings the gateway reads at every activation (AD-3, AD-10). <c>KeepColoursInDarkMode</c> is AD-7's
+/// <c>keepColoursInDarkMode</c> (backlog 59), on unless the file turns it off, so a changed setting applies from the next
+/// connection to OneNote.
+/// </summary>
+internal readonly record struct GatewaySettings(Timeouts Timeouts, bool AllowSilentActivation, bool KeepColoursInDarkMode = true)
 {
     public static GatewaySettings Default { get; } = new(Timeouts.Default, AllowSilentActivation: false);
 
-    public static GatewaySettings From(SettingsSnapshot snapshot) => new(snapshot.Timeouts, snapshot.AllowSilentActivation);
+    public static GatewaySettings From(SettingsSnapshot snapshot) => new(snapshot.Timeouts, snapshot.AllowSilentActivation, snapshot.KeepColoursInDarkMode);
 }

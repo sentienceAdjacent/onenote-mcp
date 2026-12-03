@@ -593,7 +593,7 @@ public sealed class UpdateHierarchyIntegrationTests(ITestOutputHelper output) : 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) =>
             throw new InvalidOperationException("The rename and reorder tools never create.");
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) =>
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) =>
             throw new InvalidOperationException("The rename and reorder tools never write page content.");
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) =>

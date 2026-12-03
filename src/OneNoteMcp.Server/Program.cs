@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using OneNoteMcp.Com;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Server;
 using OneNoteMcp.Server.Cli;
 using OneNoteMcp.Server.Hooks;
@@ -62,7 +63,8 @@ if (args.Length > 0 && args[0] == "uninstall")
         uninstallPaths,
         UninstallCommand.OtherServerProcesses,
         UninstallCommand.SettingsLock(Path.GetFullPath(uninstallPaths.SettingsPath)),
-        UninstallCommand.OpenNotebooksIfOneNoteRuns).Run(args[1..]);
+        UninstallCommand.OpenNotebooksIfOneNoteRuns,
+        UninstallCommand.DarkModeMarker(Environment.GetEnvironmentVariable)).Run(args[1..]);
 }
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -87,6 +89,22 @@ StartupLog.Started(startupLogger, ServerSetup.Version, Environment.ProcessId, se
 
 // Integrity at startup (AD-3): levels and process IDs only. Every activation checks again before COM is called.
 StartupLog.Integrity(startupLogger, host.Services.GetRequiredService<IProcessProbe>().CheckIntegrity());
+
+// AD-7 (backlog 59): a page-background marker left by a server process that ended is handled now, under the write lock
+// only if it is free at once (otherwise the next page write handles it). It never fails start-up.
+try
+{
+    if (host.Services.GetRequiredService<IOneNoteGateway>() is ComGateway comGateway)
+    {
+        await comGateway.RecoverDarkModeMarkerAsync(host.Services.GetRequiredService<WriteLock>(), CancellationToken.None);
+    }
+}
+#pragma warning disable CA1031 // The recovery is best-effort; the next UpdatePageContent call handles the marker too.
+catch (Exception ex)
+#pragma warning restore CA1031
+{
+    DarkModeLog.Line(startupLogger, $"the start-up check of the page-background marker failed ({ex.GetType().Name}).");
+}
 
 await host.RunAsync();
 return 0;

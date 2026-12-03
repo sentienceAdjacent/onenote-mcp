@@ -22,6 +22,7 @@ public sealed class SettingsStoreTests : IDisposable
     private static void AssertDefaults(SettingsSnapshot s)
     {
         Assert.False(s.AllowSilentActivation);
+        Assert.True(s.KeepColoursInDarkMode);
         Assert.Equal(Timeouts.Default, s.Timeouts);
         Assert.Equal(JournalSettings.Default(), s.Journal);
         Assert.Equal(ResultSettings.Default, s.Results);
@@ -141,6 +142,19 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.False(s.ReadOnly);
         AssertDefaults(s);
         Assert.False(File.Exists(SettingsPath)); // the store never writes the file
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion": 1}""", true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": true}""", true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": false}""", false)]
+    public void KeepColoursInDarkMode_IsOnWhenMissing_AndReadAsWritten(string json, bool expected)
+    {
+        // Backlog 59 (AD-10): a boolean, true when missing.
+        var s = ReadWith(json);
+
+        Assert.Equal(SettingsStatus.Ok, s.Status);
+        Assert.Equal(expected, s.KeepColoursInDarkMode);
     }
 
     [Fact]
@@ -325,6 +339,9 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("""{"schemaVersion": 0}""", "schemaVersion")]
     [InlineData("""{"schemaVersion": 1, "allowSilentActivation": "yes"}""", "allowSilentActivation")]
     [InlineData("""{"schemaVersion": 1, "allowSilentActivation": null}""", "allowSilentActivation")]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": "yes"}""", "keepColoursInDarkMode")]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": null}""", "keepColoursInDarkMode")]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": 0}""", "keepColoursInDarkMode")]
     [InlineData("""{"schemaVersion": 1, "timeouts": 30}""", "timeouts")]
     [InlineData("""{"schemaVersion": 1, "timeouts": {"callSeconds": 0}}""", "timeouts.callSeconds")]
     [InlineData("""{"schemaVersion": 1, "timeouts": {"callSeconds": "30"}}""", "timeouts.callSeconds")]

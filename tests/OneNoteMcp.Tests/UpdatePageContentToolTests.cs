@@ -127,6 +127,23 @@ public sealed class UpdatePageContentToolTests : IDisposable
     }
 
     [Fact]
+    public async Task TheColourSwitchsOutcome_BecomesItsWarnings_EachOnce_NamingNoColour()
+    {
+        // Backlog 59 (AD-7, AD-9): the gateway returns what the page-background switch did; the pipeline warns.
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.ColoursMayChange | ColourSwitchOutcome.PageBackgroundLeftLight);
+        AfterWrite(p => SetText(p, 41, "changed"), "2026-11-12T00:05:00.000Z");
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct));
+
+        var warnings = root.GetProperty("warnings").EnumerateArray().ToList();
+        Assert.Equal(["coloursMayChange", "pageBackgroundLeftLight"], warnings.Select(w => w.GetProperty("code").GetString()));
+        Assert.Contains("View › Switch Background", warnings[1].GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.All(warnings, w => Assert.DoesNotContain("#", w.GetProperty("message").GetString(), StringComparison.Ordinal));
+        Assert.True(root.GetProperty("meta").TryGetProperty("basis", out _)); // the write stands, with its read-back
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
     public async Task ASectionMovedToAnotherGrantedNotebookAfterStep1_IsWriteNotGranted_Retryable_NothingWritten()
     {
         // Backlog 18 (AD-7, story 3.12): step 1 granted W; before the lock the page's section moves to X, granted too.
@@ -1954,7 +1971,7 @@ public sealed class UpdatePageContentToolTests : IDisposable
 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) => inner.CreateNotebookAsync(folderPath, ct);
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => inner.UpdatePageContentAsync(pageXml, expectedLastModified, ct);
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) => inner.DeletePageContentAsync(pageId, objectId, expectedLastModified, ct);
 
