@@ -475,6 +475,13 @@ public sealed class UpdatePageContentWrite : PageWrite
     public const string DoctypeUserAction =
         "Send the page XML without a <!DOCTYPE ...> declaration, starting at the one:Page root as get_page_content returns it.";
 
+    /// <summary>
+    /// The userAction of an OE holding a table that came back under a new objectID (backlog 52): OneNote does that on every
+    /// write of the OE's Outline, even unchanged (spike 46; live check 2026-12-03), so it isn't a failure.
+    /// </summary>
+    public const string TableOeUserAction =
+        "Nothing is wrong: use the new objectID from now on (meta.basis has it too). No re-read is needed for this.";
+
     public const string ReadBackUserAction =
         "Re-read the page (get_page_content) to see what OneNote kept; a quickStyleIndex is reported only when the style it names differs from the one sent.";
 
@@ -834,6 +841,10 @@ public sealed class UpdatePageContentWrite : PageWrite
                 ToolWarnings.ReadBackDiffers,
                 $"On page {PageId}, OneNote didn't apply the attribute {diff.Attribute} sent on {diff.ObjectId}.",
                 ReadBackUserAction),
+            ReadBackDiffKind.ObjectIdChanged when diff is { HoldsTable: true, NewObjectId: { } tableOeId } => new ToolWarning(
+                ToolWarnings.ReadBackDiffers,
+                $"On page {PageId}, OE {diff.ObjectId} holds a table and came back as {tableOeId}, as expected: OneNote gives the OE that holds a table a new objectID whenever its Outline is written. This alone doesn't mean anything was lost: anything else that differs is reported separately.",
+                TableOeUserAction),
             ReadBackDiffKind.ObjectIdChanged => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
                 diff.NewObjectId is { } newId

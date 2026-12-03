@@ -565,6 +565,43 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Contains("quickStyleIndex", message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOeComingBackUnderANewId_SaysItIsExpected_OnlyWhenItHoldsATable(bool table)
+    {
+        // Backlog 52 (spike 46; live check 2026-12-03): OneNote gives the OE holding a table a new objectID on every write of its
+        // Outline; the table and its cells keep theirs. That is said to be expected, with no re-read; any other OE keeps the old text.
+        static void Tabled(XElement oe)
+        {
+            oe.Elements(One + "T").Remove();
+            oe.Add(new XElement(One + "Table",
+                new XElement(One + "Columns", new XElement(One + "Column", new XAttribute("index", "0"), new XAttribute("width", "80"))),
+                new XElement(One + "Row", new XElement(One + "Cell", new XElement(One + "OEChildren", new XElement(One + "OE", new XElement(One + "T", "a1")))))));
+        }
+
+        XElement Oe41(XElement root) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+        var sent = Sent(OutlineAsRead(40, o => { if (table) { Tabled(Oe41(o)); } }));
+        AfterWrite(p =>
+        {
+            var oe = Oe41(p);
+            if (table)
+            {
+                Tabled(oe);
+            }
+
+            oe.SetAttributeValue("objectID", G(91));
+        });
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, sent, BasisArgument(), cancellationToken: Ct));
+
+        var warning = root.GetProperty("warnings").EnumerateArray().Single(w => w.GetProperty("code").GetString() == "readBackDiffers");
+        var message = warning.GetProperty("message").GetString()!;
+        Assert.Contains($"came back as {G(91)}", message, StringComparison.Ordinal);
+        Assert.Equal(table, message.Contains("as expected", StringComparison.Ordinal));
+        Assert.Equal(table ? UpdatePageContentWrite.TableOeUserAction : UpdatePageContentWrite.ReadBackUserAction, warning.GetProperty("userAction").GetString());
+    }
+
     [Fact]
     public async Task AnImageGoneAfterTheWrite_IsOk_WithImageLost()
     {
