@@ -370,10 +370,10 @@ public sealed class PageSnapshotTests : IDisposable
             return Pages.TryGetValue((pageId, pageInfo), out var xml) ? Task.FromResult(xml) : NotFound<string>();
         }
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct)
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct)
         {
             UpdateCalls.Add(pageXml);
-            return Task.CompletedTask;
+            return Task.FromResult(ColourSwitchOutcome.None);
         }
 
         public Task WaitForAbandonedWritesAsync(CancellationToken ct) => Task.CompletedTask;

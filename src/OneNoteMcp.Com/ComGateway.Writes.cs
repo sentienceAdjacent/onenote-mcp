@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Com.Interop;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Xml;
 using CoreNewPageStyle = OneNoteMcp.Core.NewPageStyle;
 using CorePageInfo = OneNoteMcp.Core.PageInfo;
@@ -286,12 +288,12 @@ public sealed partial class ComGateway
         return SectionFileNames.NameProblem(leaf) is { } problem ? "has a last segment that " + problem : null;
     }
 
-    public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct)
+    public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct)
     {
         const string method = nameof(IApplication.UpdatePageContent);
         if (OneNoteDates.ToUtc(expectedLastModified) is not { } date)
         {
-            return Task.FromException(BadExpectedDate(method));
+            return Task.FromException<ColourSwitchOutcome>(BadExpectedDate(method));
         }
 
         return RunAsync(
@@ -299,12 +301,30 @@ public sealed partial class ComGateway
             app =>
             {
                 // force is always false: OneNote checks the date for an open page (AD-7, AD-17).
-                app.UpdatePageContent(pageXml ?? string.Empty, date, XMLSchema.xs2013, force: false);
-                return true;
+                void Call() => app.UpdatePageContent(pageXml ?? string.Empty, date, XMLSchema.xs2013, force: false);
+
+                // AD-7 Colours kept on a dark page background (backlog 59): on this STA thread, inside the pending-write
+                // record, so the value stays 1 until OneNote's call returns, even after a timeout (AD-3). Each busy retry
+                // runs this delegate again, switching and putting back on its own.
+                if (darkMode is null)
+                {
+                    Call();
+                    return ColourSwitchOutcome.None;
+                }
+
+                return darkMode.Around(CurrentSettings().KeepColoursInDarkMode, Call);
             },
             CallKind.Write,
             ct);
     }
+
+    /// <summary>
+    /// AD-7 (backlog 59), at start-up: handles a page-background marker left by a server process that has ended, under the
+    /// write lock and only if it is free at once; otherwise the next <c>UpdatePageContent</c> call handles it. Never throws
+    /// but for <paramref name="ct"/>.
+    /// </summary>
+    public Task<DarkModeRecovery> RecoverDarkModeMarkerAsync(WriteLock writeLock, CancellationToken ct) =>
+        darkMode is null ? Task.FromResult(DarkModeRecovery.NoMarker) : darkMode.RecoverUnderLockAsync(writeLock, TimeSpan.Zero, ct);
 
     public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct)
     {

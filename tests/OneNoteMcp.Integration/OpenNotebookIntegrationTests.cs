@@ -462,7 +462,7 @@ public sealed class OpenNotebookIntegrationTests(ITestOutputHelper output) : IDi
 
         public Task<string> CreateNotebookAsync(string folderPath, CancellationToken ct) => Refused<string>("OpenHierarchy(cftNotebook)");
 
-        public Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => Refused("UpdatePageContent");
+        public Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct) => Refused<ColourSwitchOutcome>("UpdatePageContent");
 
         public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct) => Refused("DeletePageContent");
 

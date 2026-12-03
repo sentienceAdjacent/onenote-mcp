@@ -1,5 +1,6 @@
 using System.Globalization;
 using OneNoteMcp.Core;
+using OneNoteMcp.Core.Writes;
 
 namespace OneNoteMcp.Tests;
 
@@ -573,7 +574,10 @@ internal sealed class FakeGateway : IOneNoteGateway
     /// <summary>When set, runs inside <c>UpdatePageContent</c> before it answers, with the call's token (story 2.11: a hook to cancel during the call).</summary>
     public Func<CancellationToken, Task>? OnUpdateCall { get; set; }
 
-    public async Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct)
+    /// <summary>What each <c>UpdatePageContent</c> call that returns reports of the page-background switch (backlog 59), in order; none after the queue runs out.</summary>
+    public Queue<ColourSwitchOutcome> UpdateOutcomes { get; } = new();
+
+    public async Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct)
     {
         UpdateCalls.Add((pageXml, expectedLastModified));
         if (OnUpdateCall is { } hook)
@@ -592,6 +596,7 @@ internal sealed class FakeGateway : IOneNoteGateway
         }
 
         OnUpdate?.Invoke(pageXml);
+        return UpdateOutcomes.TryDequeue(out var outcome) ? outcome : ColourSwitchOutcome.None;
     }
 
     public Task DeletePageContentAsync(string pageId, string objectId, string expectedLastModified, CancellationToken ct)

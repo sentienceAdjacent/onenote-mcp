@@ -789,16 +789,18 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     public override async Task<PageWriteResult> CallAsync(CancellationToken ct)
     {
+        var colours = ColourSwitchOutcome.None;
         try
         {
-            await CallNamingEntryAsync(() => Services.Gateway.UpdatePageContentAsync(SentXml, expectedLastModified ?? string.Empty, ct)).ConfigureAwait(false);
+            await CallNamingEntryAsync(async () => colours = await Services.Gateway.UpdatePageContentAsync(SentXml, expectedLastModified ?? string.Empty, ct).ConfigureAwait(false)).ConfigureAwait(false);
         }
         catch (OneNoteException ex) when (ex.Code == ErrorCode.InvalidXml)
         {
             throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, ex.OutcomeUnknown, RefusedByOneNoteUserAction, ex.Retryable);
         }
 
-        return new PageWriteResult(null, [.. Warnings]);
+        // AD-7 Colours kept on a dark page background (backlog 59): what the switch around the call did, as warnings.
+        return new PageWriteResult(null, [.. Warnings, .. ColourSwitchWarnings.For(colours)]);
     }
 
     public override async Task<PageWriteResult> AfterCallAsync(PageWriteResult result, CancellationToken ct)

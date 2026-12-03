@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OneNoteMcp.Com;
+using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Access;
 using OneNoteMcp.Core.AppState;
@@ -72,11 +73,19 @@ public static class ServerSetup
                 TimeProvider.System,
                 problem => PendingWritesLog.Problem(logger, problem));
         });
-        // The gateway re-reads timeouts and allowSilentActivation from settings.json at every activation (AD-3).
+        // AD-7 Colours kept on a dark page background (backlog 59): the switch of OneNote's page background around each
+        // UpdatePageContent call, its crash marker in %LOCALAPPDATA%\OneNoteMcp, logged with registry values only (AD-13).
+        services.AddSingleton(sp =>
+        {
+            var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("OneNoteMcp.Server.DarkMode");
+            return DarkModeSwitch.ForThisUser(Environment.GetEnvironmentVariable, line => DarkModeLog.Line(logger, line));
+        });
+        // The gateway re-reads timeouts, allowSilentActivation and keepColoursInDarkMode from settings.json at every activation (AD-3).
         services.AddSingleton<IOneNoteGateway>(sp => new ComGateway(
             sp.GetRequiredService<IProcessProbe>(),
             sp.GetRequiredService<SettingsStore>(),
-            sp.GetRequiredService<PendingWrites>()));
+            sp.GetRequiredService<PendingWrites>(),
+            sp.GetRequiredService<DarkModeSwitch>()));
         // The result store (AD-20) is in this process's memory only, and re-reads results{} from settings.json when used.
         services.AddSingleton(sp =>
         {

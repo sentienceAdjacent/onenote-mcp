@@ -1,3 +1,5 @@
+using OneNoteMcp.Core.Writes;
+
 namespace OneNoteMcp.Core;
 
 /// <summary>
@@ -216,9 +218,10 @@ public interface IOneNoteGateway
     /// <c>force: false</c>. <paramref name="expectedLastModified"/> is the page's <c>lastModifiedTime</c> exactly as
     /// OneNote wrote it; one that is empty, unparsable or the minimum date is refused with
     /// <see cref="ErrorCode.InvalidArgument"/> before COM. Never retried after a disconnect (AD-3). Only the write
-    /// pipeline calls it, after the access check and under the write lock (AD-18).
+    /// pipeline calls it, after the access check and under the write lock (AD-18). Returns what AD-7's page-background
+    /// switch did around the call (backlog 59), for the pipeline to turn into warnings; a call that fails throws instead.
     /// </summary>
-    Task UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct);
+    Task<ColourSwitchOutcome> UpdatePageContentAsync(string pageXml, string expectedLastModified, CancellationToken ct);
 
     /// <summary>
     /// A write (<c>PageWrite</c>, AD-7): deletes the object <paramref name="objectId"/> from the page

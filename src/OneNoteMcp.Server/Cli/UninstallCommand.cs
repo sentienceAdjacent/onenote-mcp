@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
@@ -21,7 +22,8 @@ namespace OneNoteMcp.Server.Cli;
 /// <param name="SystemFolders">Folders a journal path must never be: the profile, AppData, Desktop, Documents, Windows, Program Files.</param>
 /// <param name="OpenedCopiesPath">The opened-copies folder, from <see cref="OpenedCopies.DefaultFolder"/>.</param>
 /// <param name="PendingWritesPath">The pending-write records' folder, from <see cref="PendingWrites.DefaultFolder"/>.</param>
-public sealed record UninstallPaths(string SettingsPath, string LogDirectory, string DefaultJournalPath, IReadOnlyList<string> SystemFolders, string? OpenedCopiesPath = null, string? PendingWritesPath = null)
+/// <param name="DarkModeMarkerPath">AD-7's page-background marker (backlog 59), in <see cref="DarkModeMarkerFile.DefaultFolder"/>.</param>
+public sealed record UninstallPaths(string SettingsPath, string LogDirectory, string DefaultJournalPath, IReadOnlyList<string> SystemFolders, string? OpenedCopiesPath = null, string? PendingWritesPath = null, string? DarkModeMarkerPath = null)
 {
     public static UninstallPaths Resolve(Func<string, string?> getEnvironmentVariable) => new(
         SettingsStore.ResolvePath(getEnvironmentVariable),
@@ -29,7 +31,8 @@ public sealed record UninstallPaths(string SettingsPath, string LogDirectory, st
         JournalFiles.DefaultFolder(getEnvironmentVariable),
         DefaultSystemFolders(),
         OpenedCopies.DefaultFolder(getEnvironmentVariable),
-        PendingWrites.DefaultFolder(getEnvironmentVariable));
+        PendingWrites.DefaultFolder(getEnvironmentVariable),
+        Path.Combine(DarkModeMarkerFile.DefaultFolder(getEnvironmentVariable), DarkModeMarkerFile.FileName));
 
     public static IReadOnlyList<string> DefaultSystemFolders() =>
         new[]
@@ -68,14 +71,20 @@ public sealed record UninstallPaths(string SettingsPath, string LogDirectory, st
 /// <c>Local\OneNoteMcp.Settings</c>, taken after the question, never across it (AD-10), and lists them again under it, so a
 /// file a running server created while the user decided goes too. If the lock can't be taken in
 /// time it leaves those files, says so and exits 1; the other files are still removed (retro R4).</para>
+/// <para>Backlog 59 (AD-7, AD-19): AD-7's page-background marker is handled under the write lock, taken with a short wait after
+/// the question: the value of OneNote's <c>DarkModeCanvasLightsOn</c> is put back where AD-7's rule allows, then the marker is
+/// deleted. With a live owner, a busy lock or a put-back that fails, it keeps the marker, says so and exits 1.</para>
 /// </summary>
 public sealed partial class UninstallCommand
 {
     public const string Usage =
         "Usage:\n"
-        + "  OneNoteMcp uninstall --purge [--yes]   remove OneNoteMcp's settings (read grants included), logs, journal, pending-write records and opened copies\n"
+        + "  OneNoteMcp uninstall --purge [--yes]   remove OneNoteMcp's settings (read grants included), logs, journal, pending-write records, page-background marker and opened copies\n"
         + "It asks you to type 'purge' first; --yes skips that, and is required when it can't ask.\n"
         + "It doesn't remove OneNoteMcp.exe or the plugin: do that with /plugin uninstall, or delete the exe.";
+
+    /// <summary>How long purge waits for the write lock before it leaves the page-background marker (AD-19).</summary>
+    public static readonly TimeSpan DarkModeLockWait = TimeSpan.FromSeconds(5);
 
     private const string ConfirmWord = "purge";
     private const string OwnFolderName = "OneNoteMcp";
@@ -87,13 +96,18 @@ public sealed partial class UninstallCommand
     private readonly Func<IReadOnlyList<int>> otherServers;
     private readonly Action<Action> settingsLock;
     private readonly Func<IReadOnlyList<string>?> openNotebooks;
+    private readonly Func<DarkModeRecovery>? darkModeMarker;
 
     /// <param name="otherServers">The process IDs of the other running OneNoteMcp processes (<see cref="OtherServerProcesses"/>).</param>
     /// <param name="settingsLock">
     /// Runs its action while holding the settings mutex, or throws <see cref="ErrorCode.ComBusy"/> without running it
     /// (<see cref="SettingsLock"/>).
     /// </param>
-    public UninstallCommand(TextReader input, TextWriter output, bool interactive, UninstallPaths paths, Func<IReadOnlyList<int>> otherServers, Action<Action> settingsLock, Func<IReadOnlyList<string>?>? openNotebooks = null)
+    /// <param name="darkModeMarker">
+    /// Handles AD-7's page-background marker under the write lock (<see cref="DarkModeMarker"/>), or null to leave it out of the
+    /// purge.
+    /// </param>
+    public UninstallCommand(TextReader input, TextWriter output, bool interactive, UninstallPaths paths, Func<IReadOnlyList<int>> otherServers, Action<Action> settingsLock, Func<IReadOnlyList<string>?>? openNotebooks = null, Func<DarkModeRecovery>? darkModeMarker = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -107,7 +121,18 @@ public sealed partial class UninstallCommand
         this.otherServers = otherServers;
         this.settingsLock = settingsLock;
         this.openNotebooks = openNotebooks ?? (() => null);
+        this.darkModeMarker = darkModeMarker;
     }
+
+    /// <summary>
+    /// The real marker step: the current user's registry and processes, and the machine-wide write lock, waited for up to
+    /// <see cref="DarkModeLockWait"/>.
+    /// </summary>
+    public static Func<DarkModeRecovery> DarkModeMarker(Func<string, string?> getEnvironmentVariable) =>
+        () => DarkModeSwitch.ForThisUser(getEnvironmentVariable)
+            .RecoverUnderLockAsync(new WriteLock(), DarkModeLockWait, CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
 
     /// <summary>The process IDs of every other process running <c>OneNoteMcp.exe</c>, this one left out.</summary>
     public static IReadOnlyList<int> OtherServerProcesses()
@@ -237,7 +262,7 @@ public sealed partial class UninstallCommand
             {
                 settingsLock(() =>
                 {
-                    var listed = new PurgePlan([], [], [], [], [], []);
+                    var listed = new PurgePlan([], [], [], [], [], [], []);
                     AddSettingsFiles(listed, settingsPath);
                     foreach (var refusal in listed.Refusals)
                     {
@@ -258,7 +283,12 @@ public sealed partial class UninstallCommand
             }
         }
 
-        foreach (var file in plan.Files.Except(plan.SettingsFiles, StringComparer.OrdinalIgnoreCase))
+        foreach (var marker in plan.Markers)
+        {
+            failed |= !PurgeDarkModeMarker(marker);
+        }
+
+        foreach (var file in plan.Files.Except(plan.SettingsFiles, StringComparer.OrdinalIgnoreCase).Except(plan.Markers, StringComparer.OrdinalIgnoreCase))
         {
             failed |= !Delete(file);
         }
@@ -300,7 +330,53 @@ public sealed partial class UninstallCommand
     /// again under the settings mutex.
     /// </param>
     /// <param name="Copies">Opened copies (story 3.8) removed whole: marked folders in the opened-copies folder that OneNote doesn't have open.</param>
-    private sealed record PurgePlan(List<string> Files, List<string> Folders, List<string> Refusals, List<string> Notes, List<string> SettingsFiles, List<string> Copies);
+    /// <param name="Markers">
+    /// The members of <paramref name="Files"/> that are AD-7's page-background marker (backlog 59): removed by the marker step,
+    /// under the write lock, not deleted directly.
+    /// </param>
+    private sealed record PurgePlan(List<string> Files, List<string> Folders, List<string> Refusals, List<string> Notes, List<string> SettingsFiles, List<string> Copies, List<string> Markers);
+
+    /// <summary>The marker step (AD-19): true when the marker is gone afterwards.</summary>
+    private bool PurgeDarkModeMarker(string markerPath)
+    {
+        DarkModeRecovery result;
+        try
+        {
+            result = darkModeMarker!();
+        }
+#pragma warning disable CA1031 // Any failure keeps the marker and is reported, as for a file that can't be removed.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            output.WriteLine($"Kept {markerPath}: OneNote's page-background setting couldn't be checked ({ex.GetType().Name}). Run this again in a moment.");
+            return false;
+        }
+
+        switch (result)
+        {
+            case DarkModeRecovery.LeftForLiveOwner:
+                output.WriteLine($"Kept {markerPath}: a running OneNoteMcp switched OneNote's page background for a write and puts it back itself. Close Claude Code (or any other client using OneNoteMcp) first, then run this again.");
+                return false;
+            case DarkModeRecovery.LockBusy:
+                output.WriteLine($"Kept {markerPath}: another OneNoteMcp write is in progress. Run this again in a moment.");
+                return false;
+            case DarkModeRecovery.PutBackFailed:
+                output.WriteLine($"Kept {markerPath}: OneNote's page-background setting couldn't be put back. Switch the background in OneNote if it is light (View › Switch Background), then run this again.");
+                return false;
+            case DarkModeRecovery.NoMarker:
+                output.WriteLine($"{markerPath} was already gone.");
+                return true;
+            default:
+                if (File.Exists(markerPath))
+                {
+                    output.WriteLine($"Couldn't remove {markerPath}: it is still there after OneNote's page-background setting was checked.");
+                    return false;
+                }
+
+                output.WriteLine($"Removed {markerPath} (OneNote's page-background setting was put back where it was still the server's switch)");
+                return true;
+        }
+    }
 
     /// <summary>The settings file, when it exists, and the writer's temp-file leftovers beside it.</summary>
     private void AddSettingsFiles(PurgePlan plan, string settingsPath)
@@ -318,7 +394,7 @@ public sealed partial class UninstallCommand
 
     private PurgePlan Plan()
     {
-        var plan = new PurgePlan([], [], [], [], [], []);
+        var plan = new PurgePlan([], [], [], [], [], [], []);
 
         // Settings: the file itself and the writer's temp-file leftovers beside it.
         var settingsPath = Path.GetFullPath(paths.SettingsPath);
@@ -376,6 +452,15 @@ public sealed partial class UninstallCommand
             AddMatching(plan, pendingFolder, PendingWrites.IsRecord);
         }
 
+        // AD-7's page-background marker (backlog 59): listed here, removed by the marker step under the write lock.
+        var markerPath = darkModeMarker is not null && paths.DarkModeMarkerPath is { } dark ? Path.GetFullPath(dark) : null;
+        var markerFolder = markerPath is not null ? Path.GetDirectoryName(markerPath) : null;
+        if (markerPath is not null && markerFolder is not null && RootLikeReason(markerFolder, paths.SystemFolders) is null && File.Exists(markerPath))
+        {
+            plan.Files.Add(markerPath);
+            plan.Markers.Add(markerPath);
+        }
+
         // OneNoteMcp's own folders, in removal order: children before the OneNoteMcp folders that hold them.
         var candidates = new List<string>();
         if (openedFolder is not null)
@@ -386,6 +471,11 @@ public sealed partial class UninstallCommand
         if (pendingFolder is not null)
         {
             candidates.Add(pendingFolder);
+        }
+
+        if (plan.Markers.Count > 0 && markerFolder is not null)
+        {
+            candidates.Add(markerFolder);
         }
 
         if (settingsFolder is not null)

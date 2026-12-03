@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
@@ -718,5 +719,107 @@ public sealed class UninstallCommandTests : IDisposable
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp"),
             output.ToString(),
             StringComparison.OrdinalIgnoreCase);
+    }
+
+    // --- Backlog 59 (AD-7, AD-19): the page-background marker -----------------------------------------------------------
+
+    private string MarkerPath => Path.Combine(LocalFolder, DarkModeMarkerFile.FileName);
+
+    private UninstallCommand CommandWithMarker(Func<DarkModeRecovery> marker) =>
+        new(
+            new StringReader(string.Empty),
+            output,
+            interactive: false,
+            new UninstallPaths(SettingsPath, LogFolder, JournalFolder, [], OpenedFolder, PendingFolder, MarkerPath),
+            () => [],
+            RecordingLock,
+            () => openNotebooks,
+            marker);
+
+    private DarkModeSwitch MarkerSwitch(FakeDarkModeRegistry registry, FakeLiveness liveness, FakeClock clock) =>
+        new(registry, liveness, new DarkModeMarkerFile(LocalFolder), clock);
+
+    [Fact]
+    public void Purge_PutsTheValueBack_AndRemovesTheMarker_UnderTheWriteLock()
+    {
+        var clock = new FakeClock();
+        var registry = new FakeDarkModeRegistry { Canvas = 1 };
+        var liveness = new FakeLiveness(1, DateTime.UnixEpoch);
+        new DarkModeMarkerFile(LocalFolder).Write(new DarkModeMarker(200, DateTime.UnixEpoch.AddDays(1), clock.GetUtcNow().UtcDateTime, null));
+        var writeLock = new WriteLock($@"Local\OneNoteMcp.Test.{Guid.NewGuid():N}");
+
+        var code = CommandWithMarker(() => MarkerSwitch(registry, liveness, clock).RecoverUnderLockAsync(writeLock, TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult())
+            .Run(["--purge", "--yes"]);
+
+        Assert.Equal(0, code);
+        Assert.False(File.Exists(MarkerPath));
+        Assert.Null(registry.Canvas); // it was missing before the switch
+        Assert.Contains("Removed " + MarkerPath, output.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(LocalFolder), "the emptied OneNoteMcp folder goes too");
+    }
+
+    [Theory]
+    [InlineData(DarkModeRecovery.LeftForLiveOwner, "a running OneNoteMcp")]
+    [InlineData(DarkModeRecovery.LockBusy, "another OneNoteMcp write is in progress")]
+    [InlineData(DarkModeRecovery.PutBackFailed, "View › Switch Background")]
+    public void Purge_KeepsTheMarker_SaysWhy_AndExits1(DarkModeRecovery result, string why)
+    {
+        var marker = Touch(LocalFolder, DarkModeMarkerFile.FileName);
+        var other = Touch(LogFolder, "onenote-mcp-20261107.log");
+
+        var code = CommandWithMarker(() => result).Run(["--purge", "--yes"]);
+
+        Assert.Equal(1, code);
+        Assert.True(File.Exists(marker));
+        Assert.False(File.Exists(other), "the other files are still removed");
+        var text = output.ToString();
+        Assert.Contains("Kept " + marker, text, StringComparison.Ordinal);
+        Assert.Contains(why, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Purge_AMarkerGoneMeanwhile_SaysSo_WithoutClaimingAPutBack()
+    {
+        var marker = Touch(LocalFolder, DarkModeMarkerFile.FileName);
+
+        var code = CommandWithMarker(() =>
+        {
+            File.Delete(marker);
+            return DarkModeRecovery.NoMarker;
+        }).Run(["--purge", "--yes"]);
+
+        Assert.Equal(0, code);
+        var text = output.ToString();
+        Assert.Contains(marker + " was already gone.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("put back", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Purge_ListsTheMarker_BeforeTheQuestion()
+    {
+        Touch(LocalFolder, DarkModeMarkerFile.FileName);
+        var command = new UninstallCommand(
+            new StringReader("no\n"),
+            output,
+            interactive: true,
+            new UninstallPaths(SettingsPath, LogFolder, JournalFolder, [], OpenedFolder, PendingFolder, MarkerPath),
+            () => [],
+            RecordingLock,
+            () => openNotebooks,
+            () => throw new InvalidOperationException("not asked: nothing is removed after a no"));
+
+        Assert.Equal(1, command.Run(["--purge"]));
+        Assert.Contains(MarkerPath, output.ToString(), StringComparison.Ordinal);
+        Assert.True(File.Exists(MarkerPath));
+    }
+
+    [Fact]
+    public void Resolve_PutsTheMarkerInTheOverrideFolder()
+    {
+        var folder = temp.Combine("dark");
+
+        var resolved = UninstallPaths.Resolve(name => name == DarkModeMarkerFile.DirectoryOverrideVariable ? folder : null);
+
+        Assert.Equal(Path.Combine(folder, DarkModeMarkerFile.FileName), resolved.DarkModeMarkerPath);
     }
 }

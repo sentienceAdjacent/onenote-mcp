@@ -136,6 +136,7 @@ public sealed class SettingsStore
         }
 
         var allowSilentActivation = ReadAllowSilentActivation(root);
+        var keepColoursInDarkMode = ReadKeepColoursInDarkMode(root);
         var timeouts = ReadTimeouts(root);
         var journal = ReadJournal(root, defaultJournal);
         var results = ReadResults(root);
@@ -172,7 +173,7 @@ public sealed class SettingsStore
         }
 
         return new SettingsSnapshot(
-            path, SettingsStatus.Ok, reason: null, allowSilentActivation, timeouts, journal, results, search, exportRoots, grants, readGrants: readGrants, notebookEntries: notebooks);
+            path, SettingsStatus.Ok, reason: null, allowSilentActivation, timeouts, journal, results, search, exportRoots, grants, readGrants: readGrants, notebookEntries: notebooks, keepColoursInDarkMode: keepColoursInDarkMode);
     }
 
     /// <summary>
@@ -267,6 +268,22 @@ public sealed class SettingsStore
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             _ => throw new InvalidSettingException("allowSilentActivation: must be true or false"),
+        };
+    }
+
+    /// <summary><c>keepColoursInDarkMode</c> (AD-10; backlog 59): a boolean, true when missing; anything else makes the file invalid.</summary>
+    private static bool ReadKeepColoursInDarkMode(JsonElement root)
+    {
+        if (!root.TryGetProperty("keepColoursInDarkMode", out var keep))
+        {
+            return true;
+        }
+
+        return keep.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidSettingException("keepColoursInDarkMode: must be true or false"),
         };
     }
 
