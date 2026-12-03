@@ -38,18 +38,18 @@ Expected (spine AD-11, the redraw bounce; Phill's choices, Inbox, 2026-12-03):
 
 - After `update_page_content` succeeds and the gateway reports 59's switch done, the use case reads the windows after the write lock is released. For every window whose current page is the written page, it calls `Window.NavigateTo` with the next page in the section (hierarchy order, subpages counted; the one before when the written page is last), then the written page.
 - No bounce: setting off, switch not done (not needed, set failed, put-back failed, another live process's marker), write failed or `outcomeUnknown`, no window showing the page, and `restore_from_journal` (its page is always new).
-- With no other page in the section, a window showing the page gets no bounce, and the result warns `pageNotRedrawn`.
-- Any failure in the bounce gives one `pageNotRedrawn`, naming the page IDs and whether a window was left on the other page. The other windows are still tried, and the second `NavigateTo` of a window is always attempted after its first, even on cancel. Each call has the normal per-call timeout, and the whole bounce has a 30 s cap. The write's result stands.
-- The `update_page_content` description, the guide skill and `page-writes.md` say that when OneNote's page background is dark and the page is on screen, the server shows the next page and then the written page again.
+- With no other page in the section, it calls `Window.NavigateTo` with a neighbour section's ID (found through the section's parent, then one section-scope read of that parent; among the sections directly in it that aren't passed over, the nearest after the page's own, else the nearest before; recycle-bin, password-protected and locked sections passed over; section groups not entered), then the written page. With no such section, the window gets no bounce, and the result warns `pageNotRedrawn`.
+- Any failure in the bounce gives one `pageNotRedrawn`, naming the page IDs (none without a read grant), the neighbour section's ID when one was used, and whether a window was left on the other page or section. The other windows are still tried, and the second `NavigateTo` of a window is always attempted after its first, even on cancel. Each call has the normal per-call timeout, and the whole bounce has a 30 s cap. The write's result stands.
+- The `update_page_content` description, the guide skill and `page-writes.md` say that when OneNote's page background is dark and the page is on screen, the server shows the next page (for the only page of a section, a neighbouring section) and then the written page again.
 
 Verify: unit tests with a fake gateway, covering:
 - bounce only when the switch was done and a window shows the page;
 - every window showing it bounced;
 - next page, and the one before for the last page;
-- a one-page section warns;
+- a one-page section bounces through the neighbour section; with none (or only passed-over ones) it warns;
 - the setting off, and each switch outcome other than done, gives no bounce;
 - restore never bounces;
-- a failed windows read, section read, first or second `NavigateTo`, and the cap each give one warning, the write standing, and the second call attempted after a first;
+- a failed windows read, section read, parent read or section-scope read, first or second `NavigateTo`, and the cap each give one warning, the write standing, and the second call attempted after a first;
 - cancel between the two calls still attempts the second.
 
 Live, with Phill watching in dark mode:
@@ -58,8 +58,8 @@ Live, with Phill watching in dark mode:
 
 ## Still open (measured in the live check, or when a user meets them)
 
-- Timing: whether the bounce clears the page at once with no gap (the live check).
-- Scroll position after the bounce; a second window showing the page; the cursor while typing on the page; the neighbour page marked read; a cloud neighbour not yet downloaded; a write by another process during the bounce (spine Deferred).
+- Timing: settled, the bounce clears the page at once with no gap (live check, 2026-12-03).
+- Scroll position after the bounce; a second window showing the page; the cursor while typing on the page; the neighbour page, or the neighbour section's last-viewed page, marked read; the section tabs scrolling; a cloud neighbour page or section not yet downloaded; a neighbour section with no pages; a notebook whose other sections are all in section groups; a write by another process during the bounce (spine Deferred).
 
 ## Boundaries
 
@@ -77,4 +77,5 @@ Live, with Phill watching in dark mode:
 ## Notes
 
 - 2026-12-03, after 59's live check (measured, watched by Phill): with 59's switch lasting only the call, three writes to the page on screen turned the whole page canvas white, not one box; Phill's own switch away and back cleared it. Phill's choices (Inbox): next page in the section (the one above if last; one page: no bounce, warning); after the lock, own timeout; every window showing the page; warning `pageNotRedrawn` naming both page IDs. The spine change records them.
+- 2026-12-03, 62's live check (measured, watched by Phill): the bounce cleared the page at once with no gap; the only page of a section stayed white, and neither `NavigateTo` of the same page nor a click cleared it, while showing another section did, also by `NavigateTo` of the section's ID alone. Phill chose the neighbour-section bounce (Inbox); the spine records it.
 - Filed 2026-12-03, split from ticket 59 after the final review of spike 53's tickets. Evidence: spike 53's findings `spike-do-font-colours-shift-lighter-on-the-first-write-findings.md` (beside this ticket). Phill's screenshots of the white box aren't committed: they show private notebook names.

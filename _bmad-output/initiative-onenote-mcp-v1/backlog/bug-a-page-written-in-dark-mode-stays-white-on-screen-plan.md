@@ -35,7 +35,8 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 | Page on screen | switch done, one window shows the page, section has a next page | NavigateTo(next, window), NavigateTo(page, window); no warning |
 | Last page | page is last in section | NavigateTo(previous), then page |
 | Two windows | both show the page; a third shows another page | both bounced, third untouched |
-| One-page section | window shows the page | no NavigateTo; `pageNotRedrawn` |
+| One-page section | window shows the page; parent has another section not passed over | NavigateTo(neighbour section, window), NavigateTo(page, window); no warning |
+| One-page section, no neighbour | only passed-over sections or groups | no NavigateTo; `pageNotRedrawn` |
 | Not on screen | no window shows the page | only the windows read; no warning |
 | Switch not done | outcome without "done" (each other case) | no windows read |
 | Setting off | `keepColoursInDarkMode: false` | no windows read |
@@ -97,9 +98,24 @@ Live check (hitl, Phill watching, theme 4): write to the page on screen; then th
 - The cap is a constructor argument (tests use 100-200 ms); `UpdatePageContentUseCase` takes an optional `RedrawBounce` (DI leaves it null and the use case builds one on the write's gateway).
 - `pageNotRedrawn`'s message names page IDs only (no window handle, no section ID) and always ends with whether a window was (or may have been) left on the other page.
 - Rows decided by the use case (switch not done, setting off, write failed, restore) are tested in `UpdatePageContentToolTests` and `RestoreFromJournalToolTests`; the rest in `RedrawBounceTests`.
-- Not done here: the live check (hitl, Phill watching) and any spine record of the timing it finds.
+- Live check, 2026-12-03, Office theme Black (4), Phill watching, dev build of 550e756:
+  - Page on screen, last page of its section: one green line written; the bounce showed the page before it, then the page. 1.4 s for the whole call. No `pageNotRedrawn`; the window ended on the written page; registry back to 0. Phill: dark, no white left. So `DelayAfterWrite` and `Gap` stay 0.
+  - Only page of a new section: `pageNotRedrawn` (no other page to show first; no window left elsewhere); the window stayed on the page; registry back to 0. Phill: the page stayed white, as the warning says.
+  - Same page again (Phill's note that clicking the page cleared check 2's white): wrote check 3 to Only page (`pageNotRedrawn`), waited 5 s, `navigate_to` Only page itself: still white; clicking the page also didn't clear it this time. Showing a page in another section and then Only page did (Phill). So a one-page section's only cure is another section.
+  - Neighbour section (Phill chose the other-section bounce for a one-page section): wrote check 4 to Only page (`pageNotRedrawn`), waited 3 s, `navigate_to` with the Run section's ID (OneNote opened Run on its last-viewed page, the second Backlog 59 check), then at once `navigate_to` Only page. Phill: dark, no white. So a section ID is enough; the server needn't read the other section's pages.
+  - Two windows: skipped by Phill (unit tests cover the per-window loop).
+  - Every write also warned `readBackDiffers` on the style (OneNote adds font defaults; the side finding from 59, for ticket 60).
+  - Spine AD-11 Timing and the Deferred row record the result.
 
 ## Plan Change Log
+
+- 2026-12-03, after the live check (Phill, Inbox): the only page of a section bounces through a neighbour section (spine AD-11 Neighbour section, approved with Fable's 11 fixes). Matrix rows for the one-page section replaced; tasks below added.
+
+**Added tasks:**
+- [ ] `RedrawBounce.cs` -- neighbour section: `GetHierarchyParentAsync(sectionId)`, then `GetHierarchyAsync(parent, Sections)`; among direct `one:Section` children not in the recycle bin, not `encrypted`, not `locked`, the nearest after, else before; `NavigateToAsync(sectionId, "", window)` then the page; failures per AD-11, the warning naming the section ID even without a read grant; messages and userAction say "another page or section".
+- [ ] Tests -- neighbour after, before, passed-over (recycle bin, encrypted, locked, group), none, parent read fails, section read fails, first/second NavigateTo fails, no read grant names the section ID only.
+- [ ] Docs -- tool description, SKILL.md, page-writes.md: "(for the only page of a section, a neighbouring section)".
+- [ ] Implementation Notes -- replace "no section ID" in the `pageNotRedrawn` note.
 
 ## Review Triage Log
 
