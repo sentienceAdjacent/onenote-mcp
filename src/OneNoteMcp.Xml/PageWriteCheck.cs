@@ -86,6 +86,12 @@ public enum ReadBackDiffKind
 
     /// <summary>A sent Outline that came back with fewer media files (<c>one:MediaFile</c>, such as recordings) than were sent in it.</summary>
     MediaLost,
+
+    /// <summary>
+    /// A restored page that came back with another number of top-level Outlines than were sent (backlog 61,
+    /// <see cref="PageWriteCheck.CompareRestored"/>): <see cref="ReadBackDiff.SentOutlines"/> and <see cref="ReadBackDiff.OutlinesAfter"/>.
+    /// </summary>
+    OutlineCountDiffers,
 }
 
 /// <summary>What a <c>delete_page_content</c> target is on step 3's read (<see cref="PageWriteCheck.DeleteTarget"/>).</summary>
@@ -104,6 +110,11 @@ public enum DeleteTargetKind
 /// <summary>
 /// One read-back finding: IDs, attribute names and counts, never content (AD-9). For a <c>style</c> diff only, the CSS
 /// property and its sent and read-back values, which come from the <c>style</c> attribute, never from page text (backlog 60).
+/// A restore's findings (backlog 61, <see cref="PageWriteCheck.CompareRestored"/>) name a position instead of an
+/// <c>objectID</c>, since the restored page shares no ID with what was sent: <see cref="OutlineIndex"/> (1-based, top-level
+/// Outlines in document order) or <see cref="InTitle"/>, and <see cref="OeIndex"/> (1-based, the OEs of that Outline or of
+/// the title in document order, nested and table-cell OEs included); <see cref="ObjectId"/> is then empty. All three are
+/// null or false on an <c>update_page_content</c> read-back's findings.
 /// </summary>
 public sealed record ReadBackDiff(
     ReadBackDiffKind Kind,
@@ -117,7 +128,12 @@ public sealed record ReadBackDiff(
     bool HoldsTable = false,
     string? Property = null,
     string? SentValue = null,
-    string? ReadValue = null);
+    string? ReadValue = null,
+    int? OutlineIndex = null,
+    int? OeIndex = null,
+    bool InTitle = false,
+    int SentOutlines = 0,
+    int OutlinesAfter = 0);
 
 /// <summary>
 /// The pure part of a <c>PageWrite</c> (AD-7, AD-17): step 4's checks of the sent XML against step 3's piBasic read, the
@@ -411,6 +427,73 @@ public static class PageWriteCheck
         return diffs;
     }
 
+    /// <summary>
+    /// Backlog 61: a restore's read-back of its text styles. <paramref name="sentXml"/> is the XML restore finally sent (the
+    /// retry's when it ran), which <see cref="RestoredPage.Build"/> stripped of every <c>objectID</c>, so the new page
+    /// <paramref name="afterXml"/> shares no ID with it and everything pairs by position: the title's OEs, then the top-level
+    /// Outlines in document order, and within each the OEs as <see cref="CompareReadBack"/> walks them. Only an OE's
+    /// <c>style</c> and <c>quickStyleIndex</c> compare, as <see cref="CompareReadBack"/> compares them (backlog 60's
+    /// declaration-by-declaration style, colours by value, OneNote's added font ignored, the quick-style exemption, and
+    /// backlog 44's quick-style definitions). Findings name positions (<see cref="ReadBackDiff.OutlineIndex"/> or
+    /// <see cref="ReadBackDiff.InTitle"/>, and <see cref="ReadBackDiff.OeIndex"/>), with an empty
+    /// <see cref="ReadBackDiff.ObjectId"/>. An Outline (or the title) whose OEs came back in another number is one
+    /// <see cref="ReadBackDiffKind.OeCountDiffers"/> and none of its OEs is reported; another number of Outlines is one
+    /// <see cref="ReadBackDiffKind.OutlineCountDiffers"/>, and the Outlines pair up to the shorter count. Nothing else is
+    /// compared: ink, images, files, other attributes and colours inside the text keep their own checks or none. Throws
+    /// <see cref="OneNoteXmlException"/> when either XML can't be read.
+    /// </summary>
+    public static IReadOnlyList<ReadBackDiff> CompareRestored(string sentXml, string afterXml)
+    {
+        ArgumentNullException.ThrowIfNull(sentXml);
+        ArgumentNullException.ThrowIfNull(afterXml);
+        var sent = OneNoteXml.RequireRoot(OneNoteXml.Parse(sentXml), "Page");
+        var after = OneNoteXml.RequireRoot(OneNoteXml.Parse(afterXml), "Page");
+        var diffs = new List<ReadBackDiff>();
+
+        if (sent.Element(Title) is { } sentTitle)
+        {
+            var backTitle = after.Element(Title);
+            CompareRestoredLines(sentTitle, [sentTitle.Elements(OE).ToList()], [backTitle?.Elements(OE).ToList() ?? []], null, sent, after, diffs);
+        }
+
+        var sentOutlines = sent.Elements(Outline).ToList();
+        var backOutlines = after.Elements(Outline).ToList();
+        if (sentOutlines.Count != backOutlines.Count)
+        {
+            diffs.Add(new ReadBackDiff(ReadBackDiffKind.OutlineCountDiffers, string.Empty, SentOutlines: sentOutlines.Count, OutlinesAfter: backOutlines.Count));
+        }
+
+        for (var i = 0; i < Math.Min(sentOutlines.Count, backOutlines.Count); i++)
+        {
+            CompareRestoredLines(sentOutlines[i], ChildLists(sentOutlines[i]), ChildLists(backOutlines[i]), i + 1, sent, after, diffs);
+        }
+
+        return diffs;
+    }
+
+    /// <summary>The OE attributes <see cref="CompareRestored"/> compares.</summary>
+    private static readonly HashSet<string> RestoredStyleAttributes = new(StringComparer.Ordinal) { "style", "quickStyleIndex" };
+
+    /// <summary>
+    /// One title (<paramref name="outlineIndex"/> null) or Outline of a restore: its OEs' styles by position, or, when its OEs
+    /// came back in another number, one <see cref="ReadBackDiffKind.OeCountDiffers"/> instead of anything found in it.
+    /// </summary>
+    private static void CompareRestoredLines(XElement sentOwner, List<List<XElement>> sentLists, List<List<XElement>> backLists, int? outlineIndex, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
+    {
+        var positions = sentOwner.Descendants(OE).Select((oe, i) => (oe, i)).ToDictionary(p => p.oe, p => p.i + 1);
+        var found = new List<ReadBackDiff>();
+        var same = Walk(sentLists, backLists, (sentOe, backOe) =>
+        {
+            var pair = new List<ReadBackDiff>();
+            CompareAttributes(sentOe, backOe, string.Empty, sentRoot, afterRoot, pair, RestoredStyleAttributes);
+            found.AddRange(pair.Select(d => d with { OutlineIndex = outlineIndex, InTitle = outlineIndex is null, OeIndex = positions[sentOe] }));
+        });
+
+        diffs.AddRange(same
+            ? found
+            : [new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, string.Empty, OutlineIndex: outlineIndex, InTitle: outlineIndex is null)]);
+    }
+
     private static PageWriteValidation Refused(PageWriteProblem problem) => new(problem, []);
 
     private static string? ObjectId(XElement? element) => (string?)element?.Attribute("objectID") is { Length: > 0 } id ? id : null;
@@ -468,7 +551,7 @@ public static class PageWriteCheck
     private static void CompareOutline(XElement outline, XElement back, string reportId, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
     {
         CompareAttributes(outline, back, reportId, sentRoot, afterRoot, diffs);
-        if (!Walk(ChildLists(outline), ChildLists(back), sentRoot, afterRoot, diffs))
+        if (!Walk(ChildLists(outline), ChildLists(back), (sentOe, backOe) => CompareOe(sentOe, backOe, sentRoot, afterRoot, diffs)))
         {
             diffs.Add(new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, reportId));
         }
@@ -488,8 +571,24 @@ public static class PageWriteCheck
         }
     }
 
-    /// <summary>Walks paired OE lists positionally; false at the first level whose list count or OE count differs.</summary>
-    private static bool Walk(List<List<XElement>> sentLists, List<List<XElement>> backLists, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
+    /// <summary>One OE pair of a sent Outline and its read-back: a changed <c>objectID</c>, then its attributes.</summary>
+    private static void CompareOe(XElement sentOe, XElement backOe, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
+    {
+        var sentId = ObjectId(sentOe);
+        var backId = ObjectId(backOe);
+        if (sentId is not null && !string.Equals(sentId, backId, StringComparison.Ordinal))
+        {
+            diffs.Add(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, sentId, NewObjectId: backId, HoldsTable: sentOe.Element(OneNoteXml.One + "Table") is not null && backOe.Element(OneNoteXml.One + "Table") is not null));
+        }
+
+        CompareAttributes(sentOe, backOe, backId ?? sentId ?? string.Empty, sentRoot, afterRoot, diffs);
+    }
+
+    /// <summary>
+    /// Walks paired OE lists positionally, calling <paramref name="visit"/> on each pair before its children; false at the
+    /// first level whose list count or OE count differs.
+    /// </summary>
+    private static bool Walk(List<List<XElement>> sentLists, List<List<XElement>> backLists, Action<XElement, XElement> visit)
     {
         if (sentLists.Count != backLists.Count)
         {
@@ -507,17 +606,8 @@ public static class PageWriteCheck
 
             for (var j = 0; j < sentList.Count; j++)
             {
-                var sentOe = sentList[j];
-                var backOe = backList[j];
-                var sentId = ObjectId(sentOe);
-                var backId = ObjectId(backOe);
-                if (sentId is not null && !string.Equals(sentId, backId, StringComparison.Ordinal))
-                {
-                    diffs.Add(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, sentId, NewObjectId: backId, HoldsTable: sentOe.Element(OneNoteXml.One + "Table") is not null && backOe.Element(OneNoteXml.One + "Table") is not null));
-                }
-
-                CompareAttributes(sentOe, backOe, backId ?? sentId ?? string.Empty, sentRoot, afterRoot, diffs);
-                if (!Walk(ChildLists(sentOe), ChildLists(backOe), sentRoot, afterRoot, diffs))
+                visit(sentList[j], backList[j]);
+                if (!Walk(ChildLists(sentList[j]), ChildLists(backList[j]), visit))
                 {
                     return false;
                 }
@@ -527,14 +617,19 @@ public static class PageWriteCheck
         return true;
     }
 
-    private static void CompareAttributes(XElement sent, XElement back, string reportId, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs)
+    /// <summary>
+    /// Each attribute sent on <paramref name="sent"/> against <paramref name="back"/>, reported under <paramref name="reportId"/>;
+    /// with <paramref name="only"/>, only the attributes it names.
+    /// </summary>
+    private static void CompareAttributes(XElement sent, XElement back, string reportId, XElement sentRoot, XElement afterRoot, List<ReadBackDiff> diffs, IReadOnlySet<string>? only = null)
     {
         foreach (var attribute in sent.Attributes())
         {
             if (attribute.IsNamespaceDeclaration
                 || attribute.Name.Namespace != XNamespace.None
                 || attribute.Name.LocalName == "objectID"
-                || ElementHash.IsExcluded(attribute))
+                || ElementHash.IsExcluded(attribute)
+                || (only is not null && !only.Contains(attribute.Name.LocalName)))
             {
                 continue;
             }

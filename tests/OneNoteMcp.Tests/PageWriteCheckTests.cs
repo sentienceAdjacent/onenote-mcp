@@ -810,4 +810,138 @@ public sealed class PageWriteCheckTests
         Assert.False(PageWriteCheck.StillPresent(After(p => Drop(p, 40)), G(40)));
         Assert.True(PageWriteCheck.StillPresent(After(p => Drop(p, 40)), G(20)));
     }
+
+    // --- A restore's styles, by position (backlog 61) ------------------------------------------------------------------
+
+    /// <summary>The read page changed by <paramref name="edit"/>, as restore sends it: every objectID stripped.</summary>
+    private static string Restored(Action<XElement>? edit = null) => RestoredPage.Build(After(edit ?? (_ => { })), PageId, _ => false).Xml;
+
+    private static void Style(XElement root, int n, string? style) =>
+        root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(n)).SetAttributeValue("style", style);
+
+    [Fact]
+    public void Restored_ThePageAsSent_HasNoDiffs()
+    {
+        var sent = Restored(p => Style(p, 41, "color:#538135"));
+
+        Assert.Empty(PageWriteCheck.CompareRestored(sent, sent));
+    }
+
+    [Fact]
+    public void Restored_AChangedColour_IsOneDiff_NamingItsPosition()
+    {
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, string.Empty, "style", Property: "color", SentValue: "#538135", ReadValue: "#7BB955", OutlineIndex: 2, OeIndex: 1)],
+            PageWriteCheck.CompareRestored(Restored(p => Style(p, 41, "color:#538135")), Restored(p => Style(p, 41, "color:#7BB955"))));
+    }
+
+    [Theory]
+    [InlineData(22, 2)] // nested
+    [InlineData(27, 4)] // the first table cell
+    [InlineData(29, 5)] // the second
+    public void Restored_ALinesPosition_CountsEveryOeOfItsOutline_InDocumentOrder(int oe, int line)
+    {
+        var diff = Assert.Single(PageWriteCheck.CompareRestored(Restored(p => Style(p, oe, "color:#538135")), Restored(p => Style(p, oe, "color:#7BB955"))));
+
+        Assert.Equal((1, line, false), (diff.OutlineIndex, diff.OeIndex, diff.InTitle));
+    }
+
+    [Fact]
+    public void Restored_TheTitlesOe_IsCompared_AndNamedAsTheTitle()
+    {
+        var diff = Assert.Single(PageWriteCheck.CompareRestored(Restored(p => Style(p, 10, "color:#538135")), Restored(p => Style(p, 10, "color:#7BB955"))));
+
+        Assert.Equal((null, 1, true), (diff.OutlineIndex, diff.OeIndex, diff.InTitle));
+    }
+
+    [Theory]
+    [InlineData("color:#538135", "font-family:Aptos;font-size:11.0pt;color:#538135")] // OneNote's font, added
+    [InlineData("color:#FF0000", "color:red")] // by value (backlog 60)
+    [InlineData("font-family:Calibri;font-size:11pt", null)] // equal to quickStyleIndex 1, dropped
+    public void Restored_AStyleOneNoteOnlyRewroteOrDropped_IsNotReported(string sent, string? read)
+    {
+        Assert.Empty(PageWriteCheck.CompareRestored(Restored(p => Style(p, 41, sent)), Restored(p => Style(p, 41, read))));
+    }
+
+    [Fact]
+    public void Restored_AQuickStyleThatNamesAnotherDefinition_IsReported()
+    {
+        var after = Restored(p => p.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41)).SetAttributeValue("quickStyleIndex", "0"));
+
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, string.Empty, "quickStyleIndex", OutlineIndex: 2, OeIndex: 1)],
+            PageWriteCheck.CompareRestored(Restored(), after));
+    }
+
+    [Fact]
+    public void Restored_OtherAttributesImagesAndText_AreNotCompared()
+    {
+        var after = Restored(p =>
+        {
+            var oe = p.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+            oe.SetAttributeValue("alignment", "right");
+            oe.Element(One + "T")!.ReplaceNodes(new XCData("<span style='color:#7BB955'>changed</span>"));
+            p.Descendants(One + "Image").Remove();
+        });
+
+        Assert.Empty(PageWriteCheck.CompareRestored(Restored(), after));
+    }
+
+    [Fact]
+    public void Restored_AnOutlineWithAnotherOeCount_IsOneDiff_AndNoneOfItsOes()
+    {
+        var sent = Restored(p => Style(p, 41, "color:#538135"));
+        var after = Restored(p =>
+        {
+            Style(p, 41, "color:#7BB955");
+            Drop(p, 42);
+        });
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, string.Empty, OutlineIndex: 2)], PageWriteCheck.CompareRestored(sent, after));
+    }
+
+    [Fact]
+    public void Restored_ANestedOeCountThatDiffers_DropsWhatWasFoundEarlierInThatOutline()
+    {
+        var sent = Restored(p => Style(p, 21, "color:#538135"));
+        var after = Restored(p =>
+        {
+            Style(p, 21, "color:#7BB955");
+            Drop(p, 29);
+        });
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, string.Empty, OutlineIndex: 1)], PageWriteCheck.CompareRestored(sent, after));
+    }
+
+    [Fact]
+    public void Restored_AnotherOutlineCount_IsOneDiff_AndTheOutlinesPairUpToTheShorterCount()
+    {
+        var sent = Restored(p => Style(p, 21, "color:#538135"));
+        var after = Restored(p =>
+        {
+            Style(p, 21, "color:#7BB955");
+            Drop(p, 40);
+        });
+
+        Assert.Equal(
+            [
+                new ReadBackDiff(ReadBackDiffKind.OutlineCountDiffers, string.Empty, SentOutlines: 2, OutlinesAfter: 1),
+                new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, string.Empty, "style", Property: "color", SentValue: "#538135", ReadValue: "#7BB955", OutlineIndex: 1, OeIndex: 1),
+            ],
+            PageWriteCheck.CompareRestored(sent, after));
+    }
+
+    [Fact]
+    public void Restored_ATitleThatDidntComeBack_IsAnOeCountDiff()
+    {
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, string.Empty, InTitle: true)],
+            PageWriteCheck.CompareRestored(Restored(), Restored(p => p.Element(One + "Title")!.Remove())));
+    }
+
+    [Fact]
+    public void Restored_XmlThatIsntAPage_Throws()
+    {
+        Assert.Throws<OneNoteXmlException>(() => PageWriteCheck.CompareRestored(Restored(), "not xml"));
+    }
 }

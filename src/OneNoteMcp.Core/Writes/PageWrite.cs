@@ -838,70 +838,101 @@ public sealed class UpdatePageContentWrite : PageWrite
     private const string MediaLostUserAction =
         "Re-read the page first (get_page_content), or, if you can't read it, ask the user to look at it in OneNote, before adding the recording again: for a new Outline, if someone else changed the page, this count may be of another Outline and the recording may be there. Tell the user. If it is gone and this write added it, add it again from the original file. If it was on the page before this write, restore_from_journal may bring it back in a new page, but only while OneNote's temporary copy of it exists: the journal entry doesn't hold the audio.";
 
-    private IReadOnlyList<ToolWarning> ReadBackWarnings(IReadOnlyList<ReadBackDiff> diffs)
+    private IReadOnlyList<ToolWarning> ReadBackWarnings(IReadOnlyList<ReadBackDiff> diffs) => ReadBackWarnings(PageId, NamesIds, diffs);
+
+    /// <summary>
+    /// A page read-back's findings as warnings, for <c>update_page_content</c> and <c>restore_from_journal</c> (backlog 61):
+    /// each named, capped per code, when <paramref name="namesIds"/>; else counts only (AD-7, AD-21). A finding with a
+    /// position (<see cref="ReadBackDiff.OeIndex"/>, a restore's) names it instead of an <c>objectID</c>. <paramref name="userAction"/>
+    /// replaces <see cref="ReadBackUserAction"/> on <c>readBackDiffers</c> (restore's, backlog 61).
+    /// </summary>
+    internal static IReadOnlyList<ToolWarning> ReadBackWarnings(string pageId, bool namesIds, IReadOnlyList<ReadBackDiff> diffs, string? userAction = null)
     {
+        ArgumentNullException.ThrowIfNull(diffs);
         if (diffs.Count == 0)
         {
             return [];
         }
 
-        if (!NamesIds)
+        if (!namesIds)
         {
-            return CountsOnly(diffs);
+            return CountsOnly(pageId, diffs, userAction ?? ReadBackUserAction);
         }
 
         return Capped(diffs.Select(diff => diff.Kind switch
         {
             ReadBackDiffKind.AttributeDiffers => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
-                AttributeDiffersMessage(diff),
-                ReadBackUserAction),
+                AttributeDiffersMessage(pageId, diff),
+                userAction ?? ReadBackUserAction),
             ReadBackDiffKind.ObjectIdChanged when diff is { HoldsTable: true, NewObjectId: { } tableOeId } => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
-                $"On page {PageId}, OE {diff.ObjectId} holds a table and came back as {tableOeId}, as expected: OneNote gives the OE that holds a table a new objectID whenever its Outline is written. This alone doesn't mean anything was lost: anything else that differs is reported separately.",
+                $"On page {pageId}, OE {diff.ObjectId} holds a table and came back as {tableOeId}, as expected: OneNote gives the OE that holds a table a new objectID whenever its Outline is written. This alone doesn't mean anything was lost: anything else that differs is reported separately.",
                 TableOeUserAction),
             ReadBackDiffKind.ObjectIdChanged => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
                 diff.NewObjectId is { } newId
-                    ? $"On page {PageId}, OE {diff.ObjectId} came back as {newId}: OneNote deleted it and re-created it under a new objectID."
-                    : $"On page {PageId}, OE {diff.ObjectId} came back without an objectID.",
-                ReadBackUserAction),
+                    ? $"On page {pageId}, OE {diff.ObjectId} came back as {newId}: OneNote deleted it and re-created it under a new objectID."
+                    : $"On page {pageId}, OE {diff.ObjectId} came back without an objectID.",
+                userAction ?? ReadBackUserAction),
             ReadBackDiffKind.Missing => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
-                $"On page {PageId}, {diff.ObjectId} was sent but isn't on the page after the write.",
-                ReadBackUserAction),
+                $"On page {pageId}, {diff.ObjectId} was sent but isn't on the page after the write.",
+                userAction ?? ReadBackUserAction),
+            ReadBackDiffKind.OeCountDiffers when Container(diff) is { } container => new ToolWarning(
+                ToolWarnings.ReadBackDiffers,
+                $"On page {pageId}, {container} came back with a different number of OEs than were sent, so none of its OEs' styles were compared.",
+                userAction ?? ReadBackUserAction),
             ReadBackDiffKind.OeCountDiffers => new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
-                $"On page {PageId}, Outline {diff.ObjectId} came back with a different number of OEs than were sent, so its remaining OEs weren't compared.",
-                ReadBackUserAction),
+                $"On page {pageId}, Outline {diff.ObjectId} came back with a different number of OEs than were sent, so its remaining OEs weren't compared.",
+                userAction ?? ReadBackUserAction),
+            ReadBackDiffKind.OutlineCountDiffers => new ToolWarning(
+                ToolWarnings.ReadBackDiffers,
+                string.Create(CultureInfo.InvariantCulture, $"On page {pageId}, {diff.OutlinesAfter} Outline(s) came back where {diff.SentOutlines} were sent, so only the first {Math.Min(diff.SentOutlines, diff.OutlinesAfter)} were compared, by position."),
+                userAction ?? ReadBackUserAction),
             ReadBackDiffKind.MediaLost => new ToolWarning(
                 ToolWarnings.MediaLost,
-                string.Create(CultureInfo.InvariantCulture, $"On page {PageId}, Outline {diff.ObjectId} was sent with {diff.SentMedia} media file(s) (recordings) and has {diff.MediaAfter} after the write."),
+                string.Create(CultureInfo.InvariantCulture, $"On page {pageId}, Outline {diff.ObjectId} was sent with {diff.SentMedia} media file(s) (recordings) and has {diff.MediaAfter} after the write."),
                 MediaLostUserAction),
             _ => new ToolWarning(
                 ToolWarnings.ImageLost,
-                string.Create(CultureInfo.InvariantCulture, $"On page {PageId}, Outline {diff.ObjectId} was sent with {diff.SentImages} image(s) and has {diff.ImagesAfter} after the write."),
+                string.Create(CultureInfo.InvariantCulture, $"On page {pageId}, Outline {diff.ObjectId} was sent with {diff.SentImages} image(s) and has {diff.ImagesAfter} after the write."),
                 "Re-read the page (get_page_content). The recovery journal entry for this write holds the page as it was before."),
         }));
     }
+
+    /// <summary>A restore's finding's container (backlog 61): "the title" or "Outline n"; null for a finding with no position.</summary>
+    private static string? Container(ReadBackDiff diff) => diff switch
+    {
+        { InTitle: true } => "the title",
+        { OutlineIndex: { } outline } => string.Create(CultureInfo.InvariantCulture, $"Outline {outline}"),
+        _ => null,
+    };
+
+    /// <summary>What a finding is on: a restore's position ("Outline n, line m", backlog 61), else its <c>objectID</c>.</summary>
+    private static string Subject(ReadBackDiff diff) =>
+        Container(diff) is { } container && diff.OeIndex is { } line
+            ? string.Create(CultureInfo.InvariantCulture, $"{container}, line {line}")
+            : diff.ObjectId;
 
     /// <summary>
     /// An <see cref="ReadBackDiffKind.AttributeDiffers"/> message: for a <c>style</c> diff, the CSS property and both values,
     /// which come from the <c>style</c> attribute and never from page text (backlog 60, AD-9); else the attribute's name.
     /// </summary>
-    private string AttributeDiffersMessage(ReadBackDiff diff) => diff switch
+    private static string AttributeDiffersMessage(string pageId, ReadBackDiff diff) => diff switch
     {
         { Property: { } property, SentValue: { } sent, ReadValue: { } read } =>
-            $"On page {PageId}, OneNote changed the style property {property} sent on {diff.ObjectId}: sent {sent}, read back {read}.",
+            $"On page {pageId}, OneNote changed the style property {property} sent on {Subject(diff)}: sent {sent}, read back {read}.",
         { Property: { } property, SentValue: { } sent } =>
-            $"On page {PageId}, OneNote didn't apply the style property {property} sent on {diff.ObjectId}: sent {sent}, not read back.",
+            $"On page {pageId}, OneNote didn't apply the style property {property} sent on {Subject(diff)}: sent {sent}, not read back.",
         { Property: { } property, ReadValue: { } read } =>
-            $"On page {PageId}, OneNote added the style property {property} on {diff.ObjectId}: not sent, read back {read}.",
-        _ => $"On page {PageId}, OneNote changed or didn't apply the attribute {diff.Attribute} sent on {diff.ObjectId}.",
+            $"On page {pageId}, OneNote added the style property {property} on {Subject(diff)}: not sent, read back {read}.",
+        _ => $"On page {pageId}, OneNote changed or didn't apply the attribute {diff.Attribute} sent on {Subject(diff)}.",
     };
 
-    /// <summary>The read-back's findings as counts only, for a protected section with no read grant (AD-7, AD-21).</summary>
-    private List<ToolWarning> CountsOnly(IReadOnlyList<ReadBackDiff> diffs)
+    /// <summary>The read-back's findings as counts only, for a protected section with no read grant (AD-7, AD-21), or a protected restore (backlog 61).</summary>
+    private static List<ToolWarning> CountsOnly(string pageId, IReadOnlyList<ReadBackDiff> diffs, string userAction)
     {
         var result = new List<ToolWarning>();
         int Count(ReadBackDiffKind kind) => diffs.Count(d => d.Kind == kind);
@@ -917,13 +948,15 @@ public sealed class UpdatePageContentWrite : PageWrite
         Part(Count(ReadBackDiffKind.AttributeDiffers), "style or attribute difference(s) OneNote changed, added or didn't apply");
         Part(Count(ReadBackDiffKind.ObjectIdChanged), "OE(s) re-created under a new objectID");
         Part(Count(ReadBackDiffKind.Missing), "sent element(s) missing after the write");
-        Part(Count(ReadBackDiffKind.OeCountDiffers), "Outline(s) whose OEs came back in another number");
+        Part(diffs.Count(d => d is { Kind: ReadBackDiffKind.OeCountDiffers, InTitle: false }), "Outline(s) whose OEs came back in another number");
+        Part(diffs.Count(d => d is { Kind: ReadBackDiffKind.OeCountDiffers, InTitle: true }), "title whose OEs came back in another number");
+        Part(Count(ReadBackDiffKind.OutlineCountDiffers), "difference(s) in the number of Outlines");
         if (parts.Count > 0)
         {
             result.Add(new ToolWarning(
                 ToolWarnings.ReadBackDiffers,
-                $"After the write, page {PageId} differs from what was sent: {string.Join(", ", parts)}.",
-                ReadBackUserAction));
+                $"After the write, page {pageId} differs from what was sent: {string.Join(", ", parts)}.",
+                userAction));
         }
 
         var lost = diffs.Where(d => d.Kind == ReadBackDiffKind.ImageLost).ToList();
@@ -931,7 +964,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         {
             result.Add(new ToolWarning(
                 ToolWarnings.ImageLost,
-                string.Create(CultureInfo.InvariantCulture, $"After the write, {lost.Count} sent Outline(s) on page {PageId} have {lost.Sum(d => d.SentImages - d.ImagesAfter)} fewer image(s) than were sent."),
+                string.Create(CultureInfo.InvariantCulture, $"After the write, {lost.Count} sent Outline(s) on page {pageId} have {lost.Sum(d => d.SentImages - d.ImagesAfter)} fewer image(s) than were sent."),
                 "Re-read the page if you can. The recovery journal entry for this write holds the page as it was before."));
         }
 
@@ -940,7 +973,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         {
             result.Add(new ToolWarning(
                 ToolWarnings.MediaLost,
-                string.Create(CultureInfo.InvariantCulture, $"After the write, {lostMedia.Count} sent Outline(s) on page {PageId} have {lostMedia.Sum(d => d.SentMedia - d.MediaAfter)} fewer media file(s) (recordings) than were sent."),
+                string.Create(CultureInfo.InvariantCulture, $"After the write, {lostMedia.Count} sent Outline(s) on page {pageId} have {lostMedia.Sum(d => d.SentMedia - d.MediaAfter)} fewer media file(s) (recordings) than were sent."),
                 MediaLostUserAction));
         }
 
