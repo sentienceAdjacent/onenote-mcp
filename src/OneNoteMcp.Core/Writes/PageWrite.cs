@@ -423,6 +423,15 @@ public sealed class UpdatePageContentWrite : PageWrite
         + "get_page_content shows under each Outline you send (nested and table-cell OEs too, each with its objectID), or name the "
         + "OEs to delete in removeObjectIds. Re-read the page if you don't have them all.";
 
+    /// <summary>
+    /// The userAction of an <see cref="ErrorCode.InvalidXml"/> from OneNote itself at step 7 (backlog 50): OneNote can move the
+    /// page's date on a write it refuses, content unchanged (spike 46, 2 of 39 refusals), so a resend on the old basis would be
+    /// <see cref="ErrorCode.StaleWrite"/>. The server's own InvalidXml gates run before step 7 and keep their own advice.
+    /// </summary>
+    public const string RefusedByOneNoteUserAction =
+        "OneNote refused the XML. Nothing was written, but OneNote may have moved the page's lastModifiedTime even so. Re-read "
+        + "the page (get_page_content), fix the XML on what it holds now, and send it with the new meta.basis.";
+
     public const string MovedUserAction =
         "OneNote can't move an OE from one Outline to another. Send the OE without its objectID in the Outline it should go to (it "
         + "is added as a new OE), and name its objectID in removeObjectIds while sending the Outline it was in, which removes it there.";
@@ -773,7 +782,15 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     public override async Task<PageWriteResult> CallAsync(CancellationToken ct)
     {
-        await CallNamingEntryAsync(() => Services.Gateway.UpdatePageContentAsync(SentXml, expectedLastModified ?? string.Empty, ct)).ConfigureAwait(false);
+        try
+        {
+            await CallNamingEntryAsync(() => Services.Gateway.UpdatePageContentAsync(SentXml, expectedLastModified ?? string.Empty, ct)).ConfigureAwait(false);
+        }
+        catch (OneNoteException ex) when (ex.Code == ErrorCode.InvalidXml)
+        {
+            throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, ex.OutcomeUnknown, RefusedByOneNoteUserAction, ex.Retryable);
+        }
+
         return new PageWriteResult(null, [.. Warnings]);
     }
 

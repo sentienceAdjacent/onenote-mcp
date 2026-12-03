@@ -1511,6 +1511,33 @@ public sealed class UpdatePageContentToolTests : IDisposable
     }
 
     [Fact]
+    public async Task OneNoteRefusingTheXml_IsInvalidXml_TellingTheCallerToReRead()
+    {
+        // Backlog 50: OneNote can move the page's date on a write it refuses (spike 46), so a resend on the old basis would
+        // be StaleWrite; the advice is to re-read first. The journal note stays in the message.
+        gateway.UpdateFailure = new OneNoteException(ErrorCode.InvalidXml, "UpdatePageContent failed: hrInvalidXML.", unchecked((int)0x80042001));
+
+        var error = Error(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct), "InvalidXml");
+
+        Assert.Equal(UpdatePageContentWrite.RefusedByOneNoteUserAction, error.GetProperty("userAction").GetString());
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        Assert.False(error.TryGetProperty("outcomeUnknown", out var unknown) && unknown.GetBoolean());
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.Contains(entry.EntryId.ToString("D"), error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task TheServersOwnInvalidXml_KeepsTheDefaultAdvice()
+    {
+        // Backlog 50: XML refused before step 7 never reached OneNote, so the page's date can't have moved.
+        var error = Error(await Tool().UpdatePageContent(PageId, $"<one:Page {Ns} ID=\"{PageId}\"><one:Outline>", BasisArgument(), cancellationToken: Ct), "InvalidXml");
+
+        Assert.Equal(ToolErrors.UserAction(ErrorCode.InvalidXml), error.GetProperty("userAction").GetString());
+        Assert.Empty(gateway.UpdateCalls);
+    }
+
+    [Fact]
     public async Task ASnapshotThatFails_IsJournalFailed_WithNoComWrite()
     {
         File.WriteAllText(Folder, "a file where the journal folder should be");
