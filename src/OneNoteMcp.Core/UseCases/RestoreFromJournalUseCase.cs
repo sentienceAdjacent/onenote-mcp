@@ -26,8 +26,9 @@ namespace OneNoteMcp.Core.UseCases;
 /// <item value="7">Step 7: the <c>Recovered</c> section if needed, the page, the template objects deleted (Q4), the
 /// content written with the new page's own date. A write that carried kept attachments and was refused gets one more
 /// try without them, into the page only if it is still empty (Q2). A failure after the page exists names it (Q3).</item>
-/// <item>Between 7 and 8, under the lock (backlog 35): the new page is re-read, when the content written held an image,
-/// attachment or media file, and what it lacks is added to <c>binaryMissing</c>. Nothing is ever written because of it.</item>
+/// <item>Between 7 and 8, under the lock (backlog 35): the new page is re-read, whatever was written (backlog 61), and what it lacks of the
+/// images, attachments and media files written is added to <c>binaryMissing</c>; the same read's OE styles are compared with
+/// those sent, by position, as <c>readBackDiffers</c> (backlog 61). Nothing is ever written because of it.</item>
 /// </list>
 /// Messages carry IDs, counts and the entry's file name only: never a title, page content or a protected entry's
 /// <c>parentNamePath</c> (AD-9, AD-13, AD-21).
@@ -48,6 +49,33 @@ public sealed class RestoreFromJournalUseCase : IUseCase
 
     /// <summary>The wait before the new page is re-read a second time, only when the first re-read holds fewer binaries than were sent (backlog 35).</summary>
     public static readonly TimeSpan RecheckDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// <c>readBackDiffers</c>' userAction after a restore (backlog 61): the restore stands, so look rather than restore again.
+    /// </summary>
+    public const string StyleUserAction =
+        "Don't restore the entry again: the new page exists and the restore stands. Re-read the page (get_page_content) to see what OneNote kept, or ask the user to look at it in OneNote if you can't read it, and tell the user what differs.";
+
+    /// <summary>
+    /// Backlog 61: the new page's OE styles, from the last re-read that answered, against the XML finally sent (the retry's
+    /// when it ran), by position (<see cref="PageWriteCheck.CompareRestored"/>), as <c>readBackDiffers</c>; counts only for
+    /// a protected entry (AD-21, <paramref name="namesIds"/> false). Nothing is written because of it, and the restore stands:
+    /// XML the comparison can't read gives no style warning, and leaves the re-read's other findings as they are.
+    /// </summary>
+    internal static IReadOnlyList<ToolWarning> StyleWarnings(string pageId, bool namesIds, string sentXml, string afterXml)
+    {
+        IReadOnlyList<ReadBackDiff> diffs;
+        try
+        {
+            diffs = XmlReads.Readable(() => PageWriteCheck.CompareRestored(sentXml, afterXml), $"GetPageContent({pageId})");
+        }
+        catch (OneNoteException)
+        {
+            return [];
+        }
+
+        return UpdatePageContentWrite.ReadBackWarnings(pageId, namesIds, diffs, StyleUserAction);
+    }
 
     private readonly IOneNoteGateway gateway;
     private readonly WriteAccess access;
@@ -388,29 +416,27 @@ public sealed class RestoreFromJournalUseCase : IUseCase
         /// Backlog 35: compares the new page's images, attachments and media files with those in the XML finally sent, so
         /// what restore left out or OneNote refused isn't counted again. A shortfall is re-read once more after
         /// <see cref="RecheckDelay"/>, in case OneNote hadn't settled the page; the last read that answered decides. Reads
-        /// only: the write is never repeated. In a protected section it runs under the write grant (AD-7, AD-21).
+        /// only: the write is never repeated. In a protected section it runs under the write grant (AD-7, AD-21). Every
+        /// restored page is re-read, binaries sent or not, so its styles are compared too (backlog 61).
         /// </summary>
         public override async Task<Restored> AfterCallAsync(Restored result, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(result);
             var sent = written ?? throw new InvalidOperationException("Step 7 hasn't written the page.");
+            // Backlog 61 (Phill): every restored page is re-read once, for its styles; with no binary sent, nothing is lost
+            // and there is no second read.
             var binaries = RestoredPage.Binaries(sent.Xml);
-            if (binaries.Count == 0)
-            {
-                return result;
-            }
-
-            var lost = await LostAsync(result.PageId, binaries, ct).ConfigureAwait(false);
+            var (lost, after) = await LostAsync(result.PageId, binaries, ct).ConfigureAwait(false);
             if (lost.Count == 0)
             {
-                return result;
+                return result with { Warnings = [.. result.Warnings, .. StyleWarnings(result.PageId, !IsProtected, sent.Xml, after)] };
             }
 
             var confirmed = true;
             try
             {
                 await recheckDelay(RecheckDelay, ct).ConfigureAwait(false);
-                lost = await LostAsync(result.PageId, binaries, ct).ConfigureAwait(false);
+                (lost, after) = await LostAsync(result.PageId, binaries, ct).ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // The first re-read answered: whatever stops the second, its counts are reported (AD-8).
             catch (Exception)
@@ -420,7 +446,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 confirmed = false;
             }
 
-            return result with { Warnings = Warnings(sent, lost, confirmed) };
+            return result with { Warnings = [.. Warnings(sent, lost, confirmed), .. StyleWarnings(result.PageId, !IsProtected, sent.Xml, after)] };
         }
 
         /// <summary>The re-read threw (its deadline or a cancel included): the restore stands, with <c>readBackFailed</c>.</summary>
@@ -434,19 +460,21 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 OperationCanceledException => "the write's deadline or a cancel",
                 _ => exception.GetType().Name,
             };
+            var binaries = written is { } sent && RestoredPage.Binaries(sent.Xml).Count > 0;
             return result with
             {
                 Warnings = [.. result.Warnings, new ToolWarning(
                     ToolWarnings.ReadBackFailed,
-                    $"The page was restored as {result.PageId}, but it couldn't be re-read afterwards ({why}), so whether OneNote kept the images, attachments and media sent wasn't checked.",
-                    "Don't restore the entry again: the new page exists. Read the page (get_page_content), or ask the user to look at it in OneNote if you can't read it, to check that its images, attachments and recordings are there.")],
+                    $"The page was restored as {result.PageId}, but it couldn't be re-read afterwards ({why}), so whether OneNote kept the {(binaries ? "images, attachments, media and styles" : "styles")} sent wasn't checked.",
+                    $"Don't restore the entry again: the new page exists. Read the page (get_page_content), or ask the user to look at it in OneNote if you can't read it, to check that its {(binaries ? "images, attachments, recordings and styles are there" : "styles are as they were")}.")],
             };
         }
 
-        private async Task<IReadOnlyDictionary<string, int>> LostAsync(string pageId, IReadOnlyDictionary<string, int> binaries, CancellationToken ct)
+        /// <summary>One re-read of the new page: what it lacks of <paramref name="binaries"/>, and the XML read, for the style check (backlog 61).</summary>
+        private async Task<(IReadOnlyDictionary<string, int> Lost, string After)> LostAsync(string pageId, IReadOnlyDictionary<string, int> binaries, CancellationToken ct)
         {
             var after = await gateway.GetPageContentAsync(pageId, PageInfo.Basic, ct).ConfigureAwait(false);
-            return XmlReads.Readable(() => RestoredPage.Lost(binaries, after), $"GetPageContent({pageId})");
+            return (XmlReads.Readable(() => RestoredPage.Lost(binaries, after), $"GetPageContent({pageId})"), after);
         }
 
         /// <summary>Q4: deletes each top-level object a template put on the new page, then returns the page's date for the content write.</summary>

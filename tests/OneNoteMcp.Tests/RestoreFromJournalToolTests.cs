@@ -826,13 +826,93 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         });
 
     [Fact]
-    public async Task NoBinarySent_IsNotReRead()
+    public async Task NoBinarySent_IsReReadOnce_AndAStyleDiffIsReported()
+    {
+        // Backlog 61 (Phill): every restored page is re-read, for its styles; no binary sent, so no second read and no binaryMissing.
+        var entryId = WriteEntry(Plain() with { Xml = SnapshotWith(p => p.Descendants(One + "Image").Remove()) });
+        kept = xml =>
+        {
+            var page = PageOf(xml);
+            page.Elements(One + "Outline").ElementAt(1).Descendants(One + "OE").First().SetAttributeValue("alignment", "right");
+            page.Elements(One + "Outline").ElementAt(1).Descendants(One + "OE").First().SetAttributeValue("quickStyleIndex", "0");
+            return page.ToString();
+        };
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(["readBackDiffers"], Codes(root));
+        Assert.Equal($"On page {NewId}, OneNote changed or didn't apply the attribute quickStyleIndex sent on Outline 2, line 1.", Warning(root, "readBackDiffers"));
+        Assert.Equal(2, PageReads); // the template check and the one re-read
+        Assert.Empty(recheckDelays);
+    }
+
+    [Fact]
+    public async Task ATextOnlyPage_WhoseColourOneNoteChanged_WarnsOnce()
+    {
+        // The ticket's case: #538135 restored as #7BB955 on a page with no image, attachment or media file.
+        var entryId = WriteEntry(Plain() with { Xml = SnapshotWith(p =>
+        {
+            p.Descendants(One + "Image").Remove();
+            p.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41)).SetAttributeValue("style", "color:#538135");
+        }) });
+        kept = xml =>
+        {
+            var page = PageOf(xml);
+            page.Elements(One + "Outline").ElementAt(1).Descendants(One + "OE").First().SetAttributeValue("style", "color:#7BB955");
+            return page.ToString();
+        };
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(["readBackDiffers"], Codes(root));
+        Assert.Equal(
+            $"On page {NewId}, OneNote changed the style property color sent on Outline 2, line 1: sent #538135, read back #7BB955.",
+            Warning(root, "readBackDiffers"));
+        Assert.Equal(2, PageReads);
+    }
+
+    [Fact]
+    public async Task ATextOnlyPageThatCantBeReRead_IsReadBackFailed_NamingStylesOnly()
     {
         var entryId = WriteEntry(Plain() with { Xml = SnapshotWith(p => p.Descendants(One + "Image").Remove()) });
+        kept = xml =>
+        {
+            gateway.PageFailures[NewId] = new OneNoteException(ErrorCode.Timeout, "GetPageContent did not return within 30 s.");
+            return xml;
+        };
 
-        Assert.Empty(Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
 
-        Assert.Equal(1, PageReads); // the template check only
+        Assert.Equal(["readBackFailed"], Codes(root));
+        Assert.Equal(
+            $"The page was restored as {NewId}, but it couldn't be re-read afterwards (Timeout), so whether OneNote kept the styles sent wasn't checked.",
+            Warning(root, "readBackFailed"));
+        Assert.Equal(
+            "Don't restore the entry again: the new page exists. Read the page (get_page_content), or ask the user to look at it in OneNote if you can't read it, to check that its styles are as they were.",
+            WarningUserAction(root, "readBackFailed"));
+    }
+
+    [Fact]
+    public void StylesTheComparisonCantRead_GiveNoStyleWarning_InsteadOfFailingTheReRead()
+    {
+        // The re-read answered: XML the style check can't read must not turn into readBackFailed and lose binaryMissing's counts.
+        Assert.Empty(RestoreFromJournalUseCase.StyleWarnings(NewId, namesIds: true, "not xml", Snapshot));
+        Assert.Empty(RestoreFromJournalUseCase.StyleWarnings(NewId, namesIds: true, Snapshot, "<notAPage/>"));
+    }
+
+    [Fact]
+    public void InAProtectedSection_ATitleWithAnotherOeCount_IsCountedAsTheTitle_NotAnOutline()
+    {
+        var warning = Assert.Single(UpdatePageContentWrite.ReadBackWarnings(
+            NewId,
+            namesIds: false,
+            [new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, string.Empty, InTitle: true), new ReadBackDiff(ReadBackDiffKind.OeCountDiffers, string.Empty, OutlineIndex: 2)],
+            RestoreFromJournalUseCase.StyleUserAction));
+
+        Assert.Equal(
+            $"After the write, page {NewId} differs from what was sent: 1 Outline(s) whose OEs came back in another number, 1 title whose OEs came back in another number.",
+            warning.Message);
+        Assert.Equal(RestoreFromJournalUseCase.StyleUserAction, warning.UserAction);
     }
 
     [Fact]
@@ -956,7 +1036,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
             Assert.Contains("(1 image)", Warning(root, "binaryMissing"), StringComparison.Ordinal);
             var why = how switch { "read" => "Timeout", "cancel" => "the write's deadline or a cancel", _ => "InvalidXml" };
             Assert.Equal(
-                $"The page was restored as {NewId}, but it couldn't be re-read afterwards ({why}), so whether OneNote kept the images, attachments and media sent wasn't checked.",
+                $"The page was restored as {NewId}, but it couldn't be re-read afterwards ({why}), so whether OneNote kept the images, attachments, media and styles sent wasn't checked.",
                 Warning(root, "readBackFailed"));
             Assert.Equal(NewId, root.GetProperty("meta").GetProperty("pageId").GetString());
             Assert.Single(gateway.UpdateCalls);
@@ -1068,6 +1148,196 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Empty(prompt.Order);
         AssertNamesNothing(result);
         await AssertLockFreeAsync();
+    }
+
+    // --- Styles read back (backlog 61) -----------------------------------------------------------------------------------
+
+    private static XElement OeOf(XElement root, int n) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(n));
+
+    /// <summary>The synthetic snapshot (its image inline, so the new page is re-read) with OE <paramref name="n"/>'s style set.</summary>
+    private static string StyledSnapshot(int n, string style) => SnapshotWith(p => OeOf(p, n).SetAttributeValue("style", style));
+
+    /// <summary>
+    /// OneNote takes the write, but gives the OE at <paramref name="line"/> (1-based, document order) of Outline
+    /// <paramref name="outline"/> the style <paramref name="style"/> (none when null), then applies <paramref name="also"/>.
+    /// </summary>
+    private void OneNoteRestyles(int outline, int line, string? style, Action<XElement>? also = null) =>
+        kept = xml =>
+        {
+            var page = PageOf(xml);
+            page.Elements(One + "Outline").ElementAt(outline - 1).Descendants(One + "OE").ElementAt(line - 1).SetAttributeValue("style", style);
+            also?.Invoke(page);
+            return page.ToString();
+        };
+
+    private const string ColourChanged = "OneNote changed the style property color sent on Outline 2, line 1: sent #538135, read back #7BB955.";
+
+    [Fact]
+    public async Task AColourOneNoteChanged_WarnsOnce_NamingThePropertyBothValuesAndTheLinesPosition()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(41, "color:#538135") });
+        OneNoteRestyles(2, 1, "color:#7BB955");
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(["readBackDiffers"], Codes(root));
+        Assert.Equal($"On page {NewId}, {ColourChanged}", Warning(root, "readBackDiffers"));
+        Assert.Equal(RestoreFromJournalUseCase.StyleUserAction, WarningUserAction(root, "readBackDiffers"));
+        Assert.Single(gateway.UpdateCalls);
+        Assert.Equal(2, PageReads); // the template check and the one re-read: no extra read for the styles
+        Assert.Empty(recheckDelays);
+    }
+
+    [Fact]
+    public async Task ANestedOrTableCellLine_IsNamedByItsPositionInDocumentOrder()
+    {
+        // Outline 1's OEs in document order: 21, 22 (nested), 23 (the table), 27 and 29 (its cells), 30 (the image).
+        var entryId = WriteEntry(Plain() with { Xml = SnapshotWith(p => OeOf(p, 29).SetAttributeValue("style", "color:#538135")) });
+        OneNoteRestyles(1, 5, "color:#7BB955");
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(
+            $"On page {NewId}, OneNote changed the style property color sent on Outline 1, line 5: sent #538135, read back #7BB955.",
+            Assert.Single(root.GetProperty("warnings").EnumerateArray()).GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task ATitleStyleOneNoteChanged_IsNamedAsTheTitle()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(10, "color:#538135") });
+        kept = xml =>
+        {
+            var page = PageOf(xml);
+            page.Element(One + "Title")!.Element(One + "OE")!.SetAttributeValue("style", "color:#7BB955");
+            return page.ToString();
+        };
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(
+            $"On page {NewId}, OneNote changed the style property color sent on the title, line 1: sent #538135, read back #7BB955.",
+            Warning(root, "readBackDiffers"));
+    }
+
+    [Fact]
+    public async Task StylesReadBackAsSent_WithTheFontOneNoteAdds_WarnNothing()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(41, "color:#538135") });
+        OneNoteRestyles(2, 1, "font-family:Calibri;font-size:11.0pt;color:#538135");
+
+        Assert.Empty(Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+    }
+
+    [Fact]
+    public async Task AStyleEqualToItsQuickStyle_DroppedOnReadBack_WarnsNothing()
+    {
+        // OE 41 has quickStyleIndex 1: Calibri 11.
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(41, "font-family:Calibri;font-size:11pt") });
+        OneNoteRestyles(2, 1, null);
+
+        Assert.Empty(Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+    }
+
+    [Fact]
+    public async Task OtherAttributesAndColoursInTheText_AreNotCompared()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(41, "color:#538135") });
+        OneNoteRestyles(2, 1, "color:#538135", page =>
+        {
+            var oe = page.Elements(One + "Outline").ElementAt(1).Descendants(One + "OE").First();
+            oe.SetAttributeValue("alignment", "right");
+            oe.Element(One + "T")!.ReplaceNodes(new XCData("<span style='color:#7BB955'>Outline B, first</span>"));
+        });
+
+        Assert.Empty(Codes(Ok(await Tool().RestoreFromJournal(entryId, Ct))));
+    }
+
+    [Fact]
+    public async Task AnOutlineWithAnotherOeCount_IsReportedOnce_AndItsOesArentCompared()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(41, "color:#538135") });
+        OneNoteRestyles(2, 1, "color:#7BB955", page => page.Elements(One + "Outline").ElementAt(1).Descendants(One + "OE").Last().Remove());
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(["readBackDiffers"], Codes(root));
+        Assert.Equal(
+            $"On page {NewId}, Outline 2 came back with a different number of OEs than were sent, so none of its OEs' styles were compared.",
+            Warning(root, "readBackDiffers"));
+    }
+
+    [Fact]
+    public async Task AnotherOutlineCount_IsOneWarning_AndTheOutlinesPairUpToTheShorterCount()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(21, "color:#538135") });
+        OneNoteRestyles(1, 1, "color:#7BB955", page => page.Elements(One + "Outline").ElementAt(1).Remove());
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(
+            [
+                $"On page {NewId}, 1 Outline(s) came back where 2 were sent, so only the first 1 were compared, by position.",
+                $"On page {NewId}, OneNote changed the style property color sent on Outline 1, line 1: sent #538135, read back #7BB955.",
+            ],
+            root.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("message").GetString()));
+        Assert.Equal(["readBackDiffers", "readBackDiffers"], Codes(root));
+    }
+
+    [Fact]
+    public async Task AfterTheRetryWithoutFiles_TheStylesCompareWithTheRetrysXml() =>
+        await WithCacheFileAsync(async cacheFile =>
+        {
+            var styled = PageOf(WithFiles(cacheFile));
+            OeOf(styled, 41).SetAttributeValue("style", "color:#538135");
+            var entryId = WriteEntry(Plain() with { Xml = styled.ToString() });
+            gateway.UpdateFailures.Enqueue(new OneNoteException(ErrorCode.InvalidXml, "UpdatePageContent failed: hrInvalidXML.", unchecked((int)0x80042001)));
+            OneNoteRestyles(2, 1, "color:#7BB955");
+
+            var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.Equal(2, gateway.UpdateCalls.Count);
+            Assert.Equal(["binaryMissing", "readBackDiffers"], Codes(root));
+            Assert.Equal($"On page {NewId}, {ColourChanged}", Warning(root, "readBackDiffers"));
+        });
+
+    [Fact]
+    public async Task InAProtectedSection_AStyleOneNoteChanged_IsCountedOnly_WithNoValueOrPosition()
+    {
+        gateway.Pages[PageId] = StyledSnapshot(41, "color:#538135");
+        var entryId = await EntryAsync(ProtectedId);
+        OneNoteRestyles(2, 1, "color:#7BB955");
+
+        var result = await RestoreWithPrompt(new FakePrompt(), entryId);
+
+        var root = Ok(result);
+        Assert.Equal(["readBackDiffers"], Codes(root));
+        Assert.Equal(
+            $"After the write, page {NewId} differs from what was sent: 1 style or attribute difference(s) OneNote changed, added or didn't apply.",
+            Warning(root, "readBackDiffers"));
+        var text = result.StructuredContent!.Value.GetRawText();
+        foreach (var value in new[] { "538135", "7BB955", "Outline 2", "line 1", "color" })
+        {
+            Assert.DoesNotContain(value, text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        AssertNamesNothing(result);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task AReReadThatFails_IsReadBackFailedAsBefore_WithNoStyleWarning()
+    {
+        var entryId = WriteEntry(Plain() with { Xml = StyledSnapshot(41, "color:#538135") });
+        kept = xml =>
+        {
+            gateway.PageFailures[NewId] = new OneNoteException(ErrorCode.Timeout, "GetPageContent did not return within 30 s.");
+            return xml;
+        };
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(["readBackFailed"], Codes(root));
     }
 
     [Fact]
