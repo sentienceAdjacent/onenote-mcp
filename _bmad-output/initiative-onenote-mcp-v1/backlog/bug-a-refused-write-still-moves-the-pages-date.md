@@ -40,4 +40,5 @@ Verify: unit tests with the fake gateway: a COM refusal from `UpdatePageContent`
 ## Notes
 
 - Filed 2026-12-01 from spike 46; Phill approved filing it (Inbox, 2026-12-01). Evidence: the spike's findings doc `spike-does-page-content-survive-edits-of-real-onenote-pages-findings.md` (beside the spike 46 ticket, on branch `spike/backlog-46-page-content`).
+- Live check (2026-12-03, dev server on 50's branch, throwaway content notebook, a new page in Run): a `one:TagDef` the caller sent with type and symbol 9999 passed the server's gates and OneNote refused it, `0x80042001`, with the new advice; six refusals, page date unmoved each time, content unchanged; then re-read, fixed (a real To Do tag) and resent with the new basis: ok, no `StaleWrite`. The moved date wasn't reproduced (0 of 6); the fix doesn't depend on it.
 - Measured: the date move with the hash unchanged, once. Inferred: the same may follow other COM refusals of `UpdatePageContent`; not checked.
