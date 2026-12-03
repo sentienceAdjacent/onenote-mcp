@@ -64,7 +64,11 @@ public enum ReadBackDiffKind
     /// <summary>An attribute sent on <see cref="ReadBackDiff.ObjectId"/> that OneNote didn't apply.</summary>
     AttributeDiffers,
 
-    /// <summary>An OE sent as <see cref="ReadBackDiff.ObjectId"/> that came back as <see cref="ReadBackDiff.NewObjectId"/>.</summary>
+    /// <summary>
+    /// An OE sent as <see cref="ReadBackDiff.ObjectId"/> that came back as <see cref="ReadBackDiff.NewObjectId"/>;
+    /// <see cref="ReadBackDiff.HoldsTable"/> when the sent OE and the one read back both hold a <c>one:Table</c>, which OneNote re-creates on every write of
+    /// its Outline (backlog 52).
+    /// </summary>
     ObjectIdChanged,
 
     /// <summary>A sent element with an <c>objectID</c> that isn't on the page after the write.</summary>
@@ -102,7 +106,8 @@ public sealed record ReadBackDiff(
     int SentImages = 0,
     int ImagesAfter = 0,
     int SentMedia = 0,
-    int MediaAfter = 0);
+    int MediaAfter = 0,
+    bool HoldsTable = false);
 
 /// <summary>
 /// The pure part of a <c>PageWrite</c> (AD-7, AD-17): step 4's checks of the sent XML against step 3's piBasic read, the
@@ -498,7 +503,7 @@ public static class PageWriteCheck
                 var backId = ObjectId(backOe);
                 if (sentId is not null && !string.Equals(sentId, backId, StringComparison.Ordinal))
                 {
-                    diffs.Add(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, sentId, NewObjectId: backId));
+                    diffs.Add(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, sentId, NewObjectId: backId, HoldsTable: sentOe.Element(OneNoteXml.One + "Table") is not null && backOe.Element(OneNoteXml.One + "Table") is not null));
                 }
 
                 CompareAttributes(sentOe, backOe, backId ?? sentId ?? string.Empty, sentRoot, afterRoot, diffs);

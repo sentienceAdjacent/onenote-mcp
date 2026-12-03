@@ -381,6 +381,62 @@ public sealed class PageWriteCheckTests
     }
 
     [Fact]
+    public void ReadBack_AnOeHoldingATableRecreated_IsObjectIdChanged_HoldingATable()
+    {
+        // Backlog 52: the flag that lets Core say the new ID is expected.
+        static void Tabled(XElement oe)
+        {
+            oe.Elements(One + "T").Remove();
+            oe.Add(new XElement(One + "Table", new XElement(One + "Row", new XElement(One + "Cell", new XElement(One + "OEChildren", new XElement(One + "OE", new XElement(One + "T", "a1")))))));
+        }
+
+        XElement Oe41(XElement root) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+        var sent = Sent(OutlineAsRead(40, o => Tabled(Oe41(o))));
+        var after = After(p =>
+        {
+            Tabled(Oe41(p));
+            Oe41(p).SetAttributeValue("objectID", G(91));
+        });
+
+        var diff = Assert.Single(PageWriteCheck.CompareReadBack(sent, after));
+
+        Assert.Equal(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, G(41), NewObjectId: G(91), HoldsTable: true), diff);
+    }
+
+    [Fact]
+    public void ReadBack_ACapturedTablePage_WithItsTableOeRecreated_IsFlaggedAsHoldingATable()
+    {
+        // Backlog 52, on captured XML: resent as read, the table's OE comes back under a new ID; nothing else differs.
+        const string tableOe = "{AE691800-35B4-42ED-BD13-D1D755E8254B}{34}{B0}";
+        const string newOe = "{AE691800-35B4-42ED-BD13-D1D755E8254B}{99}{B0}";
+        var read = FakeGateway.ReadFixture("mcp-test/page/table-Basic.xml");
+        var page = XDocument.Parse(read).Root!;
+        var sent = $"<one:Page xmlns:one=\"{One.NamespaceName}\" ID=\"{(string)page.Attribute("ID")!}\">{page.Element(One + "Outline")}</one:Page>";
+        var after = read.Replace(tableOe, newOe, StringComparison.Ordinal);
+
+        var diff = Assert.Single(PageWriteCheck.CompareReadBack(sent, after));
+
+        Assert.Equal(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, tableOe, NewObjectId: newOe, HoldsTable: true), diff);
+    }
+
+    [Fact]
+    public void ReadBack_AnOeThatLostItsTable_IsNotFlaggedAsHoldingOne()
+    {
+        // Backlog 52: the expected-change text needs the table on both sides.
+        XElement Oe41(XElement root) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+        var sent = Sent(OutlineAsRead(40, o =>
+        {
+            Oe41(o).Elements(One + "T").Remove();
+            Oe41(o).Add(new XElement(One + "Table", new XElement(One + "Row", new XElement(One + "Cell", new XElement(One + "OEChildren", new XElement(One + "OE", new XElement(One + "T", "a1")))))));
+        }));
+        var after = After(p => Oe41(p).SetAttributeValue("objectID", G(91)));
+
+        var diffs = PageWriteCheck.CompareReadBack(sent, after);
+
+        Assert.Contains(new ReadBackDiff(ReadBackDiffKind.ObjectIdChanged, G(41), NewObjectId: G(91)), diffs);
+    }
+
+    [Fact]
     public void ReadBack_ANewOe_ComparesOnlyItsSentAttributes_Positionally()
     {
         var sent = Sent(OutlineAsRead(40, o => o.Element(One + "OEChildren")!.Add(
