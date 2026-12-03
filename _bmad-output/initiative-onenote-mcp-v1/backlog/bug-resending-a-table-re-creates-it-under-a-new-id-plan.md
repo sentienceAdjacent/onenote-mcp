@@ -59,6 +59,10 @@ Quick lens, one pass: 0 high, 1 medium, 5 low, 0 false. All patched.
 
 Fable review (model fable, effort low) of the spine change: 4 findings already fixed above; of the rest Phill chose (Inbox 2026-12-03) F2–F7, not F1 (expected warnings share the 20-per-code cap). Fixed: measured vs not measured in the spine; "built and unit-tested; live check pending"; a Deferred row; a test on the captured `table-Basic.xml`; the old ID's `UnknownObjectId` in the guide; the spine aside moved into its own sub-bullet with "no new result field or warning code".
 
+## Live Check
+
+Live check (2026-12-03, dev server on 52's branch, Run › Tables, first table box): resent unchanged, ok with one `readBackDiffers` saying the table's OE came back under a new ID as expected, and the no-re-read advice; then one cell changed ("(52 check)" added) using that new ID and the write's `meta.basis`, with no re-read: ok, the text landed, and the OE got another new ID with the same expected text.
+
 ## Verification
 
 **Commands:**
