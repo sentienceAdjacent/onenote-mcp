@@ -3,7 +3,7 @@ title: "A refused write still moves the page's date"
 type: 'bugfix'
 ticket: '50'
 created: '2026-12-02'
-status: 'built'
+status: done
 route: 'oneshot'
 route_source: 'auto'
 review: 'quick'
