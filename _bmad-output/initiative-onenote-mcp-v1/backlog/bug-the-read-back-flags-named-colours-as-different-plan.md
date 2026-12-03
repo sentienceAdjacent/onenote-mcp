@@ -3,7 +3,7 @@ title: "Compare read-back styles by declaration and colours by value"
 type: 'bugfix'
 ticket: '60'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
