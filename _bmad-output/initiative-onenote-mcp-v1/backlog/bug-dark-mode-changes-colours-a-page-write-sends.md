@@ -36,7 +36,8 @@ This ticket covers only the switch, the crash marker and the setting.
 The fix changes these spine decisions. The spine edit gets its own review before `bmad-build` starts:
 
 - **AD-7** (write pipeline): step 7 of a page write and of a restore now sets and restores an OneNote registry value around the COM call.
-- **AD-10** (settings): `settings.json` gains a key (below), and the crash marker is a new file shared by every server process.
+- **AD-10** (settings): `settings.json` gains a key (below), and the crash marker is a new file in `%LOCALAPPDATA%\OneNoteMcp`, shared by every server process.
+- **AD-9**: two new warning codes; **AD-18**: the marker and the write lock.
 - **AD-19** (uninstall): `uninstall --purge` removes the marker file.
 - **AD-3 / AD-18**: name the switch as part of the STA call, so a timed-out write keeps the value set until OneNote's call returns.
 
@@ -50,7 +51,7 @@ Expected:
 - **When.** Only when the background is dark by the rule the plan settles (see Open questions), and only when the setting is on.
 - **Restore exactly.** The value read before is put back. If it was missing, restoring means deleting it.
 - **Registry write fails.** The plan decides between proceeding with a warning (recommended: the write is no worse than today) and refusing the write. A new warning code changes the result envelope (AD-9, AD-14), so the plan names it.
-- **Crash marker.** Before the set, the server writes a marker file beside `settings.json` with: the owning process ID and its start time, the time written, and the value read before (or "missing"). It deletes the marker after the restore. At start, a server that finds a marker:
+- **Crash marker.** Before the set, the server writes a marker file in `%LOCALAPPDATA%\OneNoteMcp` (per PC, beside the pending-write records; moved from beside `settings.json` in the spine review, 2026-12-03, because a process ID means something only on the PC that wrote it) with: the owning process ID and its start time, the time written, and the value read before (or "missing"). It deletes the marker after the restore. At start, a server that finds a marker:
   - takes the write lock first (`WriteLock`, the machine-wide mutex), so it never resets the value under another process's running write (several servers may run at once, AD-10);
   - leaves the marker alone while its owner process is still alive (process ID plus start time, so a reused ID doesn't count);
   - restores the value only if the marker is younger than an age limit the plan sets, and only if the value is still 1. After a crash the value is 1; if the user later chose a light background themselves, it is 1 too and can't be told apart. The age limit keeps an old marker from flipping the user's own choice back;
