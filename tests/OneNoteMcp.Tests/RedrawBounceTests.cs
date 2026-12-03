@@ -18,6 +18,10 @@ public sealed class RedrawBounceTests
     private const string Page2 = "{5B000000-0000-4000-8000-000000000001}{1}{E1000000000000000000000000000000000000000002}";
     private const string Page3 = "{5B000000-0000-4000-8000-000000000001}{1}{E1000000000000000000000000000000000000000003}";
     private const string Ns = "xmlns:one=\"" + OneNoteXml.Namespace2013 + "\"";
+    private const string NotebookId = "{5B000000-0000-4000-8000-000000000001}{1}{B9}";
+    private const string Before = "{5B000000-0000-4000-8000-000000000001}{1}{B1}";
+    private const string After = "{5B000000-0000-4000-8000-000000000001}{1}{B2}";
+    private const string Skipped = "{5B000000-0000-4000-8000-000000000001}{1}{B3}";
 
     private readonly FakeGateway gateway = new();
 
@@ -76,16 +80,174 @@ public sealed class RedrawBounceTests
     }
 
     [Fact]
-    public async Task AOnePageSection_GetsNoNavigateTo_AndWarnsPageNotRedrawn()
+    public async Task AOnePageSection_IsShownTheNeighbourSectionAfterIt_ThenItself_WithNoWarning()
     {
         Pages((Page1, 1));
         Window(0x1001, Page1);
+        Parent(Section(Before), Section(SectionId), Section(After));
+
+        var warnings = await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct);
+
+        Assert.Empty(warnings);
+        Assert.Equal([(After, "", (int?)0x1001), (Page1, "", 0x1001)], gateway.NavigateCalls);
+        Assert.Equal([SectionId], gateway.ParentCalls);
+        Assert.Equal([(SectionId, HierarchyScope.Pages), (NotebookId, HierarchyScope.Sections)], gateway.Calls);
+    }
+
+    [Fact]
+    public async Task AOnePageSection_ThatIsItsParentsLast_IsShownTheSectionBeforeIt()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(Skipped), Section(Before), Section(SectionId));
+
+        var warnings = await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct);
+
+        Assert.Empty(warnings);
+        Assert.Equal([(Before, "", (int?)0x1001), (Page1, "", 0x1001)], gateway.NavigateCalls);
+    }
+
+    [Theory]
+    [InlineData("<one:Section ID=\"" + Skipped + "\" name=\"x\" isInRecycleBin=\"true\" />")]
+    [InlineData("<one:Section ID=\"" + Skipped + "\" name=\"x\" encrypted=\"true\" />")]
+    [InlineData("<one:Section ID=\"" + Skipped + "\" name=\"x\" encrypted=\"true\" locked=\"true\" />")]
+    [InlineData("<one:Section ID=\"" + Skipped + "\" name=\"x\" locked=\"true\" />")]
+    [InlineData("<one:SectionGroup ID=\"" + Skipped + "\" name=\"g\"><one:Section ID=\"{5B000000-0000-4000-8000-000000000001}{1}{B4}\" name=\"y\" /></one:SectionGroup>")]
+    [InlineData("<one:SectionGroup ID=\"" + Skipped + "\" name=\"r\" isRecycleBin=\"true\"><one:Section ID=\"{5B000000-0000-4000-8000-000000000001}{1}{B4}\" name=\"y\" isInRecycleBin=\"true\" /></one:SectionGroup>")]
+    public async Task APassedOverSectionAfterIt_IsSkipped_ForTheNearestBefore(string passedOver)
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(Before), Section(SectionId), passedOver);
+
+        var warnings = await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct);
+
+        Assert.Empty(warnings);
+        Assert.Equal([(Before, "", (int?)0x1001), (Page1, "", 0x1001)], gateway.NavigateCalls);
+    }
+
+    [Fact]
+    public async Task PassedOverSectionsAfterIt_AreSkipped_ForTheNearestAfter()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(
+            Section(Before),
+            Section(SectionId),
+            $"<one:Section ID=\"{Skipped}\" name=\"x\" locked=\"true\" />",
+            $"<one:SectionGroup ID=\"{{5B000000-0000-4000-8000-000000000001}}{{1}}{{B5}}\" name=\"g\" />",
+            Section(After));
+
+        await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct);
+
+        Assert.Equal(After, gateway.NavigateCalls[0].HierarchyId);
+    }
+
+    [Fact]
+    public async Task AOnePageSection_WithNoNeighbourToShow_GetsNoNavigateTo_AndWarnsPageNotRedrawn()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(
+            $"<one:Section ID=\"{Skipped}\" name=\"x\" encrypted=\"true\" />",
+            Section(SectionId),
+            $"<one:SectionGroup ID=\"{After}\" name=\"g\"><one:Section ID=\"{Before}\" name=\"y\" /></one:SectionGroup>");
 
         var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct));
 
         Assert.Empty(gateway.NavigateCalls);
         AssertNotRedrawn(warning, leftOn: null);
-        Assert.Contains("only page in its section", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("only page in its section, and no section next to its own could be shown first", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AParentReadThatFails_WarnsPageNotRedrawn_WithNoNavigateTo()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(SectionId), Section(After));
+        gateway.OnGetHierarchyParent = _ => throw new OneNoteException(ErrorCode.Internal, "GetHierarchyParent failed.");
+
+        var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct));
+
+        AssertNotRedrawn(warning, leftOn: null);
+        Assert.Contains("the sections next to it couldn't be read", warning.Message, StringComparison.Ordinal);
+        Assert.Empty(gateway.NavigateCalls);
+    }
+
+    [Fact]
+    public async Task TheParentsSectionsReadThatFails_WarnsPageNotRedrawn_WithNoNavigateTo()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(SectionId), Section(After));
+        gateway.OnGetHierarchy = (_, scope) =>
+        {
+            if (scope == HierarchyScope.Sections)
+            {
+                throw new OneNoteException(ErrorCode.Internal, "GetHierarchy failed.");
+            }
+        };
+
+        var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct));
+
+        AssertNotRedrawn(warning, leftOn: null);
+        Assert.Contains("the sections next to it couldn't be read", warning.Message, StringComparison.Ordinal);
+        Assert.Empty(gateway.NavigateCalls);
+    }
+
+    [Fact]
+    public async Task AFirstNavigateToTheNeighbourSectionThatFails_LeavesTheWindowOnThePage()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(SectionId), Section(After));
+        gateway.OnNavigateCall = _ => throw new OneNoteException(ErrorCode.ModalDialogOpen, "A dialog is open.");
+
+        var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct));
+
+        Assert.Equal([(After, "", (int?)0x1001)], gateway.NavigateCalls);
+        AssertNotRedrawn(warning, leftOn: null);
+        Assert.Contains($"couldn't be shown section {After} first, so it stayed on page {Page1}", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASecondNavigateToAfterTheNeighbourSectionThatFails_SaysTheWindowWasLeftOnThatSection()
+    {
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(SectionId), Section(After));
+        var calls = 0;
+        gateway.OnNavigateCall = _ => ++calls == 2
+            ? throw new OneNoteException(ErrorCode.Internal, "NavigateTo failed.")
+            : Task.CompletedTask;
+
+        var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct));
+
+        Assert.Equal(2, gateway.NavigateCalls.Count);
+        Assert.Equal(ToolWarnings.PageNotRedrawn, warning.Code);
+        Assert.Contains($"A OneNote window was left on section {After} instead of page {Page1}.", warning.Message, StringComparison.Ordinal);
+        Assert.Equal(RedrawBounce.LeftOnOtherPageUserAction, warning.UserAction);
+        Assert.Contains("another page or section", warning.UserAction, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithoutAReadGrant_ANeighbourSectionsWarningNamesTheSectionId_ButNoPageId()
+    {
+        // AD-21 withholds page IDs; the neighbour section's ID is named either way (section IDs only, AD-9).
+        Pages((Page1, 1));
+        Window(0x1001, Page1);
+        Parent(Section(SectionId), Section(After));
+        var calls = 0;
+        gateway.OnNavigateCall = _ => ++calls == 2
+            ? throw new OneNoteException(ErrorCode.Internal, "NavigateTo failed.")
+            : Task.CompletedTask;
+
+        var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: false, Ct));
+
+        Assert.DoesNotContain(Page1, warning.Message, StringComparison.Ordinal);
+        Assert.StartsWith("This page was written", warning.Message, StringComparison.Ordinal);
+        Assert.Contains($"A OneNote window was left on section {After} instead of this page.", warning.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -316,6 +478,16 @@ public sealed class RedrawBounceTests
             + string.Concat(pages.Select(p => $"<one:Page ID=\"{p.Id}\" name=\"p\" pageLevel=\"{p.Level}\" />"))
             + "</one:Section>";
 
+    /// <summary>The section's parent is a notebook whose direct children are <paramref name="children"/>, read at <c>Sections</c> scope.</summary>
+    private void Parent(params string[] children)
+    {
+        gateway.Parents[SectionId] = NotebookId;
+        gateway.Hierarchies[(NotebookId, HierarchyScope.Sections)] =
+            $"<one:Notebook {Ns} name=\"N\" ID=\"{NotebookId}\">" + string.Concat(children) + "</one:Notebook>";
+    }
+
+    private static string Section(string id) => $"<one:Section ID=\"{id}\" name=\"s\" />";
+
     private void Window(ulong handle, string pageId) =>
         gateway.Windows.Add(new OneNoteWindow(handle, gateway.Windows.Count == 0, false, "{N}", string.Empty, SectionId, pageId, false, -1, false));
 
@@ -325,7 +497,7 @@ public sealed class RedrawBounceTests
         Assert.StartsWith($"Page {Page1} was written", warning.Message, StringComparison.Ordinal);
         if (leftOn is null)
         {
-            Assert.EndsWith("No window was left on another page.", warning.Message, StringComparison.Ordinal);
+            Assert.EndsWith("No window was left on another page or section.", warning.Message, StringComparison.Ordinal);
             Assert.Equal(RedrawBounce.NotRedrawnUserAction, warning.UserAction);
         }
         else

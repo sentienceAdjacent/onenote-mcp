@@ -1,3 +1,5 @@
+using System.Xml.Linq;
+
 namespace OneNoteMcp.Xml;
 
 /// <summary>
@@ -119,6 +121,35 @@ public sealed record HierarchyTarget(
     {
         var root = OneNoteXml.ParseRoot(hierarchyXml);
         return [.. root.Descendants(OneNoteXml.One + "Section").Select(s => (string?)s.Attribute("path") ?? string.Empty)];
+    }
+
+    /// <summary>
+    /// AD-11's neighbour section (backlog 62): among the <c>one:Section</c> elements directly under the root of
+    /// <paramref name="parentSectionsXml"/> (a notebook or section group read at <c>sections</c> scope), the nearest one after
+    /// <paramref name="sectionId"/> that isn't passed over, else the nearest one before it; null when there is none or
+    /// <paramref name="sectionId"/> isn't listed there. Passed over: a section in the recycle bin (<c>isInRecycleBin</c> or
+    /// <c>isDeletedPages</c>), a password-protected one (<c>encrypted</c>) and a <c>locked</c> one. Section groups, the recycle
+    /// bin among them, aren't entered. Throws <see cref="OneNoteXmlException"/> when the XML isn't well-formed or has no root.
+    /// </summary>
+    public static string? NeighbourSection(string parentSectionsXml, string sectionId)
+    {
+        var root = OneNoteXml.ParseRoot(parentSectionsXml);
+        var sections = root.Elements(OneNoteXml.One + "Section").ToList();
+        var index = sections.FindIndex(s => string.Equals((string?)s.Attribute("ID"), sectionId, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var neighbour = sections.Skip(index + 1).FirstOrDefault(Shown) ?? sections.Take(index).LastOrDefault(Shown);
+        return neighbour is null ? null : (string?)neighbour.Attribute("ID");
+
+        static bool Shown(XElement section) =>
+            !string.IsNullOrEmpty((string?)section.Attribute("ID"))
+            && !HierarchyElements.InRecycleBin(section)
+            && !HierarchyElements.IsRecycleBin(section)
+            && !EncryptedSections.IsEncrypted(section)
+            && !OneNoteXml.IsTrue((string?)section.Attribute("locked"));
     }
 
     /// <summary>
