@@ -3,7 +3,7 @@ title: "Show the written page again after a dark-background write"
 type: 'bugfix'
 ticket: '62'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
