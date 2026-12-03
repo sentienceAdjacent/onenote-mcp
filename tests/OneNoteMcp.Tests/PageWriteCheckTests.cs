@@ -504,6 +504,103 @@ public sealed class PageWriteCheckTests
         Assert.Empty(PageWriteCheck.CompareReadBack(sent, Read));
     }
 
+    // --- style compares declaration by declaration, colours by value (backlog 60) ---------------------------------------
+
+    /// <summary>OE 41 sent with <paramref name="sentStyle"/> and read back with <paramref name="readStyle"/>: the read-back's diffs.</summary>
+    private static IReadOnlyList<ReadBackDiff> StyleReadBack(string sentStyle, string readStyle)
+    {
+        static XElement Oe41(XElement root) => root.Descendants().Single(e => (string?)e.Attribute("objectID") == G(41));
+        var sent = Sent(OutlineAsRead(40, o => Oe41(o).SetAttributeValue("style", sentStyle)));
+        var after = After(p => Oe41(p).SetAttributeValue("style", readStyle));
+        return PageWriteCheck.CompareReadBack(sent, after);
+    }
+
+    [Theory]
+    [InlineData("color:#FF0000", "color:red")]
+    [InlineData("color:#000000", "color:black")]
+    [InlineData("color:#ffffff", "color:white")]
+    [InlineData("color:#538135; font-weight:bold", "font-weight:bold;color:#538135")]
+    [InlineData("color:#538135", "font-family:Aptos;font-size:11.0pt;color:#538135")]
+    [InlineData("color:red;color:#538135", "color:#538135")]
+    [InlineData("font-size:11pt", "font-size:11.0pt")]
+    [InlineData("color:automatic", "color:Automatic")]
+    [InlineData("COLOR:#F00", "color:rgb(255, 0, 0)")]
+    public void ReadBack_AStyleOneNoteOnlyRewrote_IsNotReported(string sent, string read)
+    {
+        Assert.Empty(StyleReadBack(sent, read));
+    }
+
+    [Fact]
+    public void ReadBack_AChangedColour_IsOneDiff_NamingThePropertyAndBothValues()
+    {
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(41), "style", Property: "color", SentValue: "#538135", ReadValue: "#7BB955")],
+            StyleReadBack("color:#538135", "color:#7BB955"));
+    }
+
+    [Fact]
+    public void ReadBack_ADeclarationOnlyInTheReadBack_OtherThanTheFont_IsReported()
+    {
+        // Q1: OneNote's default font is ignored; any other added property is reported.
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(41), "style", Property: "font-weight", ReadValue: "bold")],
+            StyleReadBack("color:#538135", "color:#538135;font-weight:bold"));
+    }
+
+    [Fact]
+    public void ReadBack_ADeclarationOnlyInWhatWasSent_IsReported()
+    {
+        // Q2.
+        Assert.Equal(
+            [new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(41), "style", Property: "font-weight", SentValue: "bold")],
+            StyleReadBack("color:#538135;font-weight:bold", "color:#538135"));
+    }
+
+    [Fact]
+    public void ReadBack_SeveralPropertiesThatDiffer_AreOneDiffEach()
+    {
+        Assert.Equal(
+            [
+                new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(41), "style", Property: "color", SentValue: "#538135", ReadValue: "#7BB955"),
+                new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(41), "style", Property: "font-size", SentValue: "14pt", ReadValue: "11.0pt"),
+            ],
+            StyleReadBack("color:#538135;font-size:14pt", "font-family:Aptos;font-size:11.0pt;color:#7BB955"));
+    }
+
+    [Fact]
+    public void ReadBack_AStyleThatDoesntParse_ComparesAsText_WithNoProperty()
+    {
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(41), "style")], StyleReadBack("color", "color:red"));
+    }
+
+    [Fact]
+    public void ReadBack_AStyleColourDroppedAsItsQuickStyleDefsNamedColour_IsExempt()
+    {
+        // side-local-style-duplicate, with the definition's colour by name.
+        var sent = Sent(OutlineAsRead(40, o => o.Descendants(One + "OE").First().SetAttributeValue("style", "color:#FF0000")));
+        var after = After(p => p.Elements(One + "QuickStyleDef").Single(d => (string?)d.Attribute("index") == "1").SetAttributeValue("fontColor", "red"));
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_AQuickStyleDefWhoseColourCameBackByName_IsTheSameStyle()
+    {
+        var sent = StyledPage(Def(1, "p").Replace("fontColor=\"automatic\"", "fontColor=\"#FF0000\"", StringComparison.Ordinal), 1);
+        var after = StyledPage(Def(2, "p").Replace("fontColor=\"automatic\"", "fontColor=\"red\"", StringComparison.Ordinal), 2);
+
+        Assert.Empty(PageWriteCheck.CompareReadBack(sent, after));
+    }
+
+    [Fact]
+    public void ReadBack_AQuickStyleDefWhoseColourChanged_IsAttributeDiffers()
+    {
+        var sent = StyledPage(Def(1, "p").Replace("fontColor=\"automatic\"", "fontColor=\"#FF0000\"", StringComparison.Ordinal), 1);
+        var after = StyledPage(Def(2, "p").Replace("fontColor=\"automatic\"", "fontColor=\"blue\"", StringComparison.Ordinal), 2);
+
+        Assert.Equal([new ReadBackDiff(ReadBackDiffKind.AttributeDiffers, G(71), "quickStyleIndex")], PageWriteCheck.CompareReadBack(sent, after));
+    }
+
     // --- quickStyleIndex compares by the definition it names (backlog 44) ---------------------------------------------
 
     /// <summary>A QuickStyleDef: <paramref name="index"/>, <paramref name="name"/>, and the font (Aptos unless given).</summary>
