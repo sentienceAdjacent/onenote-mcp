@@ -126,3 +126,19 @@ All measured 2026-12-03, same notebook and server. For the first part Phill swit
 
 - Phill switched the Office Theme only (File › Options › General); "Use system setting" (dark, through Windows) for the first dark runs, "Colorful" for light, "Black" for the follow-up.
 - The ticket's Notes say "Not recorded: whether the write warned `readBackDiffers`", but spike 46's findings record it (the Text and Styles rows).
+
+## Compensation probe (2026-12-03, measured)
+
+Phill asked whether sending a different colour could make OneNote store the wanted one. OneNote in dark mode (theme Black, `DarkModeCanvasLightsOn` 0, read before the run), registry not touched, three `update_page_content` writes to a new page "Backlog 53 compensation probe" in Run, each read back with `get_page_content`. One run each.
+
+- **Only exact values on a fixed list are converted.** Off-by-one neighbours are stored as sent: `#538136`, `#548135`, `#538134`, `#C00001`, `#BF0000`, `#C10000`, `#375624`, `#00B051`, `#0070C1`, `#404041` were all kept. Darker or lighter neighbours too (`#4A7230`, `#44692B`, `#3E6024`, `#33521E`, `#2F4A1E`, `#27441D`, `#1E3311`, `#405E26`, `#CC0000` … `#FA0000`, `#E31A1A`, `#D42020` kept).
+- **The list is OneNote's 70-swatch colour palette, plus a few others.** Of OneMore's TechNote table (70 light-palette and 70 dark-palette values, 136 distinct), 65 changed: every changed one is a light-palette swatch, except `#EDEBE9` (→ `black`). No dark-palette value changed. Outside the table, `#808080` → `#8F8F8F`, `#404040` → `#565656` (follow-up) and `#FF3F3F` → `#FF6363` changed.
+- **The conversion isn't OneMore's drawing table.** `#538135` → `#7BB955` (table: `#6CAA46`), `#C00000` → `#9C0000` (table: `#FF6363`), `#FFC001` → `#F9AA76` (table: `#893A06`).
+- **No input came back as `#538135` or `#C00000`.** Not one of the 136 table values, the 22 first-round or the 15 second-round colours.
+- **Conclusion:** compensating can't reach a palette colour (measured for the two targets; inferred for the rest, since every converted output seen is a value outside the converted list). The colours the conversion hits are exactly the ones a user picks from OneNote's palette. A neighbour one step off is kept, but it isn't the exact colour, so it doesn't meet "exact colours come first". Backlog 59's switch stays the fix.
+
+Round 1 (sent→stored): 538135→, 4A7230→4A7230, 44692B→44692B, 3E6024→3E6024, 375623→3B5E26, 33521E→33521E, 2F4A1E→2F4A1E, 27441D→27441D, 1E3311→1E3311, 405E26→405E26, 6CAA46→6CAA46, 7BB955→7BB955, C00000→9C0000, CC0000→CC0000, D00000→D00000, E00000→E00000, F00000→F00000, FA0000→FA0000, E31A1A→E31A1A, D42020→D42020, FF3F3F→FF6363, FF6363→FF6363.
+
+Round 3 changes (sent→stored): FFFFFF→WHITE, 000000→BLACK, E7E6E6→E3E3E3, 44546A→2C3844, 5B9BD5→3C87CD, ED7D31→EF853E, E84C22→C63B15, FFC000→FFE799, 8064A2→4F3D66, 70AD47→9DCB80, 7F7F7F→707070, D0CECE→B1A9A9, D6DCE4→A2ACC3, DEEBF6→9AC6E5, FBE5D5→F3BB96, FADBD2→EF9A80, FFF2CC→FFEDB2, E5E0EC→AF9DC3, E2EFD9→C5E2BB, D8D8D8→B2B2B2, 595959→524F4C, AEABAB→9A9393, ADB9CA→7C7FAB, BDD7EE→8DC0E2, F7CBAC→F6B484, F5B7A6→EC8265, FEE599→FEEAA9, CCC1D9→9482B0, C5E0B3→C2E1AD, BFBFBF→DARKGRAY, 3F3F3F→171717, 757070→8A8585, 8496B0→617798, 9CC3E5→6FA7D8, F4B183→F1A56F, F1937A→ED6A45, FFD965→FFE8A3, B2A1C7→8667A2, A8D08D→BBD9A1, 3A3838→0D0D0D, 323F4F→101519, 2E75B5→276296, C55A11→D86213, B43512→7E250C, BF9000→FFD966, 5F497A→31253C, 538135→7BB955, 171616→201F1E, 222A35→040608, 1E4E79→14324D, 833C0B→602C06, 78230C→260803, 7F6000→FFC824, 3F3151→0B070D, 375623→3B5E26, C00000→9C0000, FFC001→F9AA76, FFFF00→FFDC75, 92D050→BBE292, 00B050→7AFFB6, 00B0F0→78FDFE, 0070C0→0071C2, 002060→00518A, 7030A0→642B91, EDEBE9→BLACK.
+
+The page is left in Run for Phill to delete.
