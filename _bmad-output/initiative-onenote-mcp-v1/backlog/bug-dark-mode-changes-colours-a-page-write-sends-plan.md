@@ -1,9 +1,9 @@
 ---
-title: 'Keep colours a page write sends when OneNote's page background is dark'
+title: "Keep colours a page write sends when OneNote's page background is dark"
 type: 'bugfix'
 ticket: '59'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
