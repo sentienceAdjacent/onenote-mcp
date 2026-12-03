@@ -3,7 +3,7 @@ title: 'Resending a table re-creates it under a new ID'
 type: 'bugfix'
 ticket: '52'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'oneshot'
 route_source: 'auto'
 review: 'quick'
