@@ -63,7 +63,7 @@ public sealed class ComGatewayDarkModeTests : IDisposable
 
         var outcome = await gateway.UpdatePageContentAsync("<one:Page/>", Date, Ct);
 
-        Assert.Equal(ColourSwitchOutcome.None, outcome);
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, outcome); // backlog 62: set and put back
         Assert.Equal(["record 1", "marker True", "canvas 1"], seen);
         Assert.Equal(["set 1", "COM", "set 0"], registry.Events);
         Assert.False(File.Exists(Marker.Path));
@@ -84,8 +84,9 @@ public sealed class ComGatewayDarkModeTests : IDisposable
         };
         using var gateway = Gateway(app);
 
-        await gateway.UpdatePageContentAsync("<one:Page/>", Date, Ct);
+        var outcome = await gateway.UpdatePageContentAsync("<one:Page/>", Date, Ct);
 
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, outcome); // the last attempt's outcome
         Assert.Equal(["set 1", "COM", "set 0", "set 1", "COM", "set 0"], registry.Events);
         Assert.Equal(0, registry.Canvas);
     }

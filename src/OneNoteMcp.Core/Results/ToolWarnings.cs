@@ -281,4 +281,14 @@ public static class ToolWarnings
     /// Background). Names no colour or value.
     /// </summary>
     public const string PageBackgroundLeftLight = "pageBackgroundLeftLight";
+
+    /// <summary>
+    /// <c>update_page_content</c> (AD-11 redraw bounce; backlog 62): the write went through with the page background switched to
+    /// light and put back, and a OneNote window showed the page, but the server couldn't show it again (the windows or the
+    /// section, or for a one-page section its parent's sections, couldn't be read, the section has no other page and no
+    /// neighbour section, a <c>NavigateTo</c> failed, or the 30 s cap ran out), so OneNote may still draw it white. Names page
+    /// IDs (none without a read grant) and, after a neighbour-section bounce, that section's ID, and says whether a window was
+    /// left on another page or section. Its userAction says to switch to another page or section and back. The write stands.
+    /// </summary>
+    public const string PageNotRedrawn = "pageNotRedrawn";
 }

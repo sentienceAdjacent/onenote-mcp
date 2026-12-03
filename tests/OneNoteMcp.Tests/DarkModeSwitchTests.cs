@@ -57,7 +57,7 @@ public sealed class DarkModeSwitchTests : IDisposable
             registry.Events.Add("COM");
         });
 
-        Assert.Equal(ColourSwitchOutcome.None, outcome);
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, outcome);
         Assert.Equal(1, during);
         Assert.True(markerDuring);
         Assert.Null(registry.Canvas);
@@ -75,7 +75,7 @@ public sealed class DarkModeSwitchTests : IDisposable
 
         var outcome = Switch().Around(true, () => registry.Events.Add("COM"));
 
-        Assert.Equal(ColourSwitchOutcome.None, outcome);
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, outcome);
         Assert.Equal(0, registry.Canvas);
         Assert.Equal(["set 1", "COM", "set 0"], registry.Events);
         Assert.False(File.Exists(Marker.Path));
@@ -235,7 +235,7 @@ public sealed class DarkModeSwitchTests : IDisposable
         registry.Events.Clear();
         var second = gateSwitch.Around(true, () => registry.Events.Add("COM"));
 
-        Assert.Equal(ColourSwitchOutcome.None, second);
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, second);
         Assert.Equal(["set 0", "set 1", "COM", "set 0"], registry.Events);
         Assert.Equal(0, registry.Canvas);
         Assert.False(File.Exists(Marker.Path));
@@ -278,7 +278,7 @@ public sealed class DarkModeSwitchTests : IDisposable
 
         var outcome = Switch().Around(true, () => registry.Canvas = 0); // the user switched the background back meanwhile
 
-        Assert.Equal(ColourSwitchOutcome.None, outcome);
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, outcome);
         Assert.Equal(0, registry.Canvas);
         Assert.Equal(["set 1"], registry.Events);
         Assert.False(File.Exists(Marker.Path));
@@ -292,7 +292,7 @@ public sealed class DarkModeSwitchTests : IDisposable
 
         var outcome = Switch().Around(true, () => clock.Advance(TimeSpan.FromMinutes(10)));
 
-        Assert.Equal(ColourSwitchOutcome.None, outcome); // AD-7 Accepted gaps: a log line only
+        Assert.Equal(ColourSwitchOutcome.SwitchDone, outcome); // AD-7 Accepted gaps: a log line only; set and put back as far as the switch knows
         Assert.Equal(1, registry.Canvas);
         Assert.False(File.Exists(Marker.Path));
         Assert.Contains(log, l => l.Contains("10 minutes old or more", StringComparison.Ordinal));

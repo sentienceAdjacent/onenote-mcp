@@ -1001,6 +1001,21 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     }
 
     [Fact]
+    public async Task ASwitchDone_NeverBounces()
+    {
+        // Backlog 62 (AD-11): a restore always creates a new page, which no window shows, so it reads no windows.
+        var entryId = await EntryAsync(SectionId);
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.SwitchDone);
+        gateway.Windows.Add(new OneNoteWindow(0x3001, true, true, string.Empty, string.Empty, SectionId, "{any page}", false, -1, false));
+
+        var root = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.DoesNotContain("pageNotRedrawn", Codes(root));
+        Assert.Equal(0, gateway.WindowsCalls);
+        Assert.Empty(gateway.NavigateCalls);
+    }
+
+    [Fact]
     public async Task TheRetryWithoutFiles_ReportsItsColourWarningOnce_AfterTheReRead() =>
         await WithCacheFileAsync(async cacheFile =>
         {

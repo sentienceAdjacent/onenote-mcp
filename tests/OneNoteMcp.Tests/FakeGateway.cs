@@ -96,10 +96,20 @@ internal sealed class FakeGateway : IOneNoteGateway
             : Serve(nameof(IOneNoteGateway.GetHierarchyAsync), startNodeId, scope.ToString());
     }
 
-    public Task<string> GetHierarchyParentAsync(string objectId, CancellationToken ct) =>
-        Failure is null && Parents.TryGetValue(objectId, out var parent)
+    /// <summary>Every <c>GetHierarchyParent</c> call's object ID, in order (backlog 62).</summary>
+    public List<string> ParentCalls { get; } = [];
+
+    /// <summary>Runs on each <c>GetHierarchyParent</c> before it answers, with its object ID (backlog 62: a hook to fail or observe).</summary>
+    public Action<string>? OnGetHierarchyParent { get; set; }
+
+    public Task<string> GetHierarchyParentAsync(string objectId, CancellationToken ct)
+    {
+        ParentCalls.Add(objectId);
+        OnGetHierarchyParent?.Invoke(objectId);
+        return Failure is null && Parents.TryGetValue(objectId, out var parent)
             ? Task.FromResult(parent)
             : Serve(nameof(IOneNoteGateway.GetHierarchyParentAsync), objectId);
+    }
 
     /// <summary>
     /// <c>GetPageContent</c> answers that win over the manifest, by page ID, whatever the <c>PageInfo</c> (story 2.9). A
