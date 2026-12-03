@@ -3,7 +3,7 @@ title: "Restore checks the styles it sent"
 type: 'bugfix'
 ticket: '61'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
