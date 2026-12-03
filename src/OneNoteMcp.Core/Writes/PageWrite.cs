@@ -787,12 +787,25 @@ public sealed class UpdatePageContentWrite : PageWrite
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// What AD-7's page-background switch did around step 7's call (backlog 59), once it returned; <see cref="ColourSwitchOutcome.None"/>
+    /// until then. The use case reads it after the pipeline for AD-11's redraw bounce (backlog 62).
+    /// </summary>
+    public ColourSwitchOutcome ColourSwitch { get; private set; }
+
+    /// <summary>The page's owning section as step 3 read it (null before then), for AD-11's redraw bounce (backlog 62).</summary>
+    public string? SectionId => OwningSection?.Id;
+
+    /// <summary>False in a protected section with no read grant at the call's start (AD-21): the redraw bounce's warning then names no page ID.</summary>
+    public bool NamesPageIds => NamesIds;
+
     public override async Task<PageWriteResult> CallAsync(CancellationToken ct)
     {
         var colours = ColourSwitchOutcome.None;
         try
         {
             await CallNamingEntryAsync(async () => colours = await Services.Gateway.UpdatePageContentAsync(SentXml, expectedLastModified ?? string.Empty, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            ColourSwitch = colours;
         }
         catch (OneNoteException ex) when (ex.Code == ErrorCode.InvalidXml)
         {

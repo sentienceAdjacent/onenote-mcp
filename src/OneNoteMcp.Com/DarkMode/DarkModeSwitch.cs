@@ -37,7 +37,8 @@ public enum DarkModeRecovery
 /// under 10 minutes old, then deletes the marker.</item>
 /// </list>
 /// A switch that fails never fails the write: it is a <see cref="ColourSwitchOutcome"/> flag, and a failed put-back after a
-/// call that threw is only logged. Log lines carry registry values and outcomes, never a colour, a page or a path (AD-13).
+/// call that threw is only logged. A switch set and put back around a call that returned is
+/// <see cref="ColourSwitchOutcome.SwitchDone"/> (backlog 62); with busy retries, the last attempt's outcome is the one returned. Log lines carry registry values and outcomes, never a colour, a page or a path (AD-13).
 /// Registry, process liveness and the clock are behind interfaces (AD-16).
 /// </summary>
 public sealed class DarkModeSwitch
@@ -138,7 +139,15 @@ public sealed class DarkModeSwitch
                     back = PutBack(ours, "after its write");
                 }
 
-                if (!back)
+                if (back)
+                {
+                    if (returned)
+                    {
+                        // Set and put back around a call that returned: AD-11's redraw bounce is due (backlog 62).
+                        outcome |= ColourSwitchOutcome.SwitchDone;
+                    }
+                }
+                else
                 {
                     if (returned)
                     {

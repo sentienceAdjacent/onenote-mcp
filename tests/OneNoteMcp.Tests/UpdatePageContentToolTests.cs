@@ -143,6 +143,93 @@ public sealed class UpdatePageContentToolTests : IDisposable
         await AssertLockFreeAsync();
     }
 
+    // --- AD-11's redraw bounce (backlog 62); the bounce's own rows are in RedrawBounceTests ------------------------------
+
+    [Fact]
+    public async Task ASwitchDone_WithThePageOnScreen_BouncesItsWindow_AfterTheLockIsReleased_WithNoWarning()
+    {
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.SwitchDone);
+        AfterWrite(p => SetText(p, 41, "changed"), "2026-11-12T00:05:00.000Z");
+        OnScreen();
+        var lockFreeAtBounce = new List<bool>();
+        gateway.OnNavigateCall = async _ =>
+        {
+            try
+            {
+                using var probe = await writeLock.AcquireAsync("free?", TimeSpan.FromMilliseconds(500), Ct);
+                lockFreeAtBounce.Add(true);
+            }
+            catch (OneNoteException)
+            {
+                lockFreeAtBounce.Add(false);
+            }
+        };
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct));
+
+        Assert.Empty(Codes(root));
+        Assert.Equal([(NextPageId, "", (int?)0x2001), (PageId, "", 0x2001)], gateway.NavigateCalls);
+        Assert.Equal([true, true], lockFreeAtBounce);
+        Assert.True(root.GetProperty("meta").TryGetProperty("basis", out _));
+        await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData(ColourSwitchOutcome.None)] // not needed, or the setting keepColoursInDarkMode is off
+    [InlineData(ColourSwitchOutcome.ColoursMayChange)] // the set failed, or another live process's marker
+    [InlineData(ColourSwitchOutcome.PageBackgroundLeftLight)] // the put-back failed
+    [InlineData(ColourSwitchOutcome.ColoursMayChange | ColourSwitchOutcome.PageBackgroundLeftLight)]
+    public async Task ASwitchNotDone_ReadsNoWindows(ColourSwitchOutcome outcome)
+    {
+        gateway.UpdateOutcomes.Enqueue(outcome);
+        AfterWrite(p => SetText(p, 41, "changed"), "2026-11-12T00:05:00.000Z");
+        OnScreen();
+
+        Ok(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct));
+
+        Assert.Equal(0, gateway.WindowsCalls);
+        Assert.Empty(gateway.NavigateCalls);
+    }
+
+    [Fact]
+    public async Task AFailedWrite_IsTheErrorAsBefore_WithNoBounce()
+    {
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.SwitchDone);
+        gateway.UpdateFailure = new OneNoteException(ErrorCode.ModalDialogOpen, "UpdatePageContent failed: a dialog is open.", unchecked((int)0x80042030));
+        OnScreen();
+
+        Error(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct), nameof(ErrorCode.ModalDialogOpen));
+
+        Assert.Equal(0, gateway.WindowsCalls);
+        Assert.Empty(gateway.NavigateCalls);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task AWindowsReadThatFails_LeavesTheWriteOk_WithPageNotRedrawn_AfterTheWritesOwnWarnings()
+    {
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.SwitchDone | ColourSwitchOutcome.ColoursMayChange);
+        AfterWrite(p => SetText(p, 41, "changed"), "2026-11-12T00:05:00.000Z");
+        gateway.WindowsFailure = new OneNoteException(ErrorCode.ComUnavailable, "Windows failed.");
+
+        var root = Ok(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct));
+
+        Assert.Equal(["coloursMayChange", "pageNotRedrawn"], Codes(root));
+        Assert.Contains(PageId, Warning(root, "pageNotRedrawn"), StringComparison.Ordinal);
+        Assert.True(root.GetProperty("meta").TryGetProperty("basis", out _));
+        await AssertLockFreeAsync();
+    }
+
+    private const string NextPageId = "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000062}";
+
+    /// <summary>Backlog 62: one window shows the page, and its section lists it with a page after it.</summary>
+    private void OnScreen()
+    {
+        gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] =
+            $"<one:Section {Ns} name=\"Open\" ID=\"{SectionId}\"><one:Page ID=\"{PageId}\" name=\"a\" pageLevel=\"1\" /><one:Page ID=\"{NextPageId}\" name=\"b\" pageLevel=\"1\" /></one:Section>";
+        gateway.Windows.Add(new OneNoteWindow(0x2001, true, true, NotebookId, string.Empty, SectionId, PageId, false, -1, false));
+    }
+
     [Fact]
     public async Task ASectionMovedToAnotherGrantedNotebookAfterStep1_IsWriteNotGranted_Retryable_NothingWritten()
     {
