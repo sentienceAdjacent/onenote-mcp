@@ -1350,6 +1350,536 @@ public sealed class CreatePageToolTests : IDisposable
             prompt);
     }
 
+    // --- Backlog 43: title -------------------------------------------------------------------------------------------
+
+    private const string NewPageLmt = "2026-12-03T10:00:00.000Z";
+    private const string Secret = "Quarterly";
+
+    [Fact]
+    public async Task ATitle_IsSet_WithOneIdLessTitleWrite_AtTheNewPagesDate_AndNoWarning()
+    {
+        Grant();
+        NewPagesAreServed();
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: Secret + " <b>plan</b> & notes"));
+
+        var created = FakeGateway.CreatedPageId(1);
+        Assert.Equal(created, root.GetProperty("meta").GetProperty("pageId").GetString());
+        Assert.Equal(["correlationId", "pageId"], root.GetProperty("meta").EnumerateObject().Select(p => p.Name));
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Single(gateway.CreateCalls);
+        var (xml, date) = Assert.Single(gateway.UpdateCalls);
+        Assert.Equal(NewPageLmt, date);
+        Assert.Empty(SchemaValidation.Problems(xml));
+
+        // AD-17/backlog 37: only one:Page ID and one ID-less one:Title, its text escaped.
+        var page = XElement.Parse(xml);
+        Assert.Equal(["ID"], page.Attributes().Where(a => !a.IsNamespaceDeclaration).Select(a => a.Name.LocalName));
+        Assert.Equal(created, (string?)page.Attribute("ID"));
+        var titleElement = Assert.Single(page.Elements());
+        Assert.Equal(OneNoteXml.One + "Title", titleElement.Name);
+        Assert.Empty(titleElement.DescendantsAndSelf().SelectMany(e => e.Attributes()));
+        Assert.Equal(Secret + " &lt;b&gt;plan&lt;/b&gt; &amp; notes", Assert.Single(titleElement.Descendants(OneNoteXml.One + "T")).Value);
+
+        // The page read for its date, and once more after the write (Q5 a).
+        Assert.Equal([(created, PageInfo.Basic), (created, PageInfo.Basic)], gateway.PageCalls);
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task ATitle_WithStyleDefault_IsAllowed()
+    {
+        Grant();
+        NewPagesAreServed();
+
+        Ok(await Tool().CreatePage(SectionId, PageStyleArgument.Default, Ct, title: "Plan"));
+
+        Assert.Equal([(SectionId, NewPageStyle.Default)], gateway.CreateCalls);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ATitle_OfExactly1000Characters_IsSet()
+    {
+        Grant();
+        NewPagesAreServed();
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: new string('a', PageTitle.MaxLength)));
+
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ATitle_InAProtectedSection_WithOnlyTheWriteGrant_IsSet_NoReadGrantCheckOrDialog()
+    {
+        Grant();
+        NewPagesAreServed();
+        var prompt = new FakePrompt();
+        var useCase = ParentUseCase();
+
+        var root = Ok(await new ToolRunner(NullLogger<ToolRunner>.Instance).RunAsync(
+            CreatePageTool.Name,
+            useCase,
+            (context, token) => useCase.ExecuteAsync(context, ProtectedId, NewPageStyle.BlankPageWithTitle, null, "Plan", token),
+            Ct,
+            prompt));
+
+        Assert.Equal(FakeGateway.CreatedPageId(1), root.GetProperty("meta").GetProperty("pageId").GetString());
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Empty(prompt.Questions);
+        Assert.Empty(prompt.Order);
+        var page = XElement.Parse(Assert.Single(gateway.UpdateCalls).PageXml);
+        Assert.Equal([OneNoteXml.One + "Title"], page.Elements().Select(e => e.Name));
+        await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")] // whitespace only counts as none (Q2 a, review)
+    public async Task NoTitle_OrAnEmptyOne_IsTheCreateAsBefore_NoPageReadOrWrite(string? title)
+    {
+        Grant();
+        NewPagesAreServed();
+
+        var root = Ok(await Tool().CreatePage(SectionId, PageStyleArgument.BlankPageNoTitle, Ct, title: title));
+
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Single(gateway.CreateCalls);
+        Assert.Empty(gateway.PageCalls);
+        Assert.Empty(gateway.UpdateCalls);
+    }
+
+    public static TheoryData<string> RefusedTitles => new()
+    {
+        Secret + "\nsecond line",
+        Secret + "\r",
+        Secret + "\tplan",
+        Secret + "\u200Bplan",
+        Secret + "\u202Eplan",
+        Secret + new string('a', PageTitle.MaxLength + 1 - Secret.Length),
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedTitles))]
+    public async Task ARefusedTitle_IsInvalidArgument_BeforeAnything_EchoingNothing_NoPageCreated(string title)
+    {
+        Grant();
+        var prompt = new FakePrompt(Typed("W"));
+        var logger = new LargeResultTests.ListLogger();
+        var useCase = UseCase();
+
+        var result = await new ToolRunner(logger).RunAsync(
+            CreatePageTool.Name,
+            useCase,
+            (context, token) => useCase.ExecuteAsync(context, SectionId, NewPageStyle.BlankPageWithTitle, null, title, token),
+            Ct,
+            prompt);
+
+        var error = Error(result, "InvalidArgument");
+        Assert.Equal(CreatePageUseCase.TitleUserAction, error.GetProperty("userAction").GetString());
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        Assert.DoesNotContain(Secret, result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
+        Assert.All(logger.Lines, line => Assert.DoesNotContain(Secret, line, StringComparison.Ordinal));
+        Assert.Empty(prompt.Order);
+        AssertNoWrite();
+        Assert.Empty(holds);
+    }
+
+    [Fact]
+    public async Task ATitle_WithBlankPageNoTitle_IsInvalidArgument_NoPageCreated()
+    {
+        Grant();
+
+        var error = Error(await Tool().CreatePage(SectionId, PageStyleArgument.BlankPageNoTitle, Ct, title: Secret), "InvalidArgument");
+
+        Assert.Contains("blankPageNoTitle", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, error.GetRawText(), StringComparison.Ordinal);
+        AssertNoWrite();
+        Assert.Empty(holds);
+    }
+
+    [Fact]
+    public async Task ATitleWriteThatFails_IsOk_WithThePageId_AndTitleNotSet_OneCreate_NoReadBack()
+    {
+        Grant();
+        NewPagesAreServed();
+        gateway.UpdateFailure = Com.HResultMap.ToException("UpdatePageContent", new System.Runtime.InteropServices.COMException("modal", unchecked((int)0x80042030)));
+        var logger = new LargeResultTests.ListLogger();
+
+        var result = await new CreatePageTool(new ToolRunner(logger), UseCase()).CreatePage(SectionId, cancellationToken: Ct, title: Secret);
+
+        var root = Ok(result);
+        var created = FakeGateway.CreatedPageId(1);
+        Assert.Equal(created, root.GetProperty("meta").GetProperty("pageId").GetString());
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+        Assert.Contains(created, warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("ModalDialogOpen", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("wasn't written", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(CreatePageUseCase.TitleNotSetUserAction, warning.GetProperty("userAction").GetString());
+        Assert.Single(gateway.CreateCalls);
+        Assert.Single(gateway.UpdateCalls); // never retried
+        Assert.Single(gateway.PageCalls); // the date read only
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        Assert.NotEmpty(logger.Lines);
+        Assert.All(logger.Lines, line => Assert.DoesNotContain(Secret, line, StringComparison.Ordinal));
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task ADateReadThatFails_IsTitleNotSet_NothingSent()
+    {
+        Grant();
+        gateway.OnCreated = (_, id) => gateway.PageFailures[id] = new OneNoteException(ErrorCode.ComBusy, "GetPageContent failed.");
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: Secret));
+
+        Assert.Equal(ToolWarnings.TitleNotSet, Assert.Single(root.GetProperty("warnings").EnumerateArray()).GetProperty("code").GetString());
+        Assert.Single(gateway.CreateCalls);
+        Assert.Empty(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ATitleWriteTimeout_IsTitleNotSet_SayingItMayHaveBeenSet_AndKeepsTheLockUntilItSettles()
+    {
+        Grant();
+        NewPagesAreServed();
+        var abandoned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gateway.OnUpdateCall = _ =>
+        {
+            gateway.AbandonedWrites = abandoned;
+            throw new OneNoteException(ErrorCode.Timeout, "UpdatePageContent did not return within 30 s; the connection to OneNote was reset.");
+        };
+
+        var logger = new LargeResultTests.ListLogger();
+
+        var root = Ok(await new CreatePageTool(new ToolRunner(logger), UseCase()).CreatePage(SectionId, cancellationToken: Ct, title: Secret));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+        Assert.Contains("may or may not", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(CreatePageUseCase.TitleMayBeSetUserAction, warning.GetProperty("userAction").GetString());
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        Assert.NotEmpty(logger.Lines);
+        Assert.All(logger.Lines, line => Assert.DoesNotContain(Secret, line, StringComparison.Ordinal));
+        Assert.Single(gateway.CreateCalls);
+        Assert.Single(gateway.UpdateCalls);
+        await AssertLockHeldAsync();
+
+        abandoned.SetResult();
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task ATitleWriteCancelled_IsTitleNotSet_SayingItMayHaveBeenSet()
+    {
+        Grant();
+        NewPagesAreServed();
+        gateway.OnUpdateCall = _ => throw new OperationCanceledException();
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: Secret));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+        Assert.Contains("may or may not", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Single(gateway.CreateCalls);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task ATemplateTitle_IsNeverOverwritten_TitleNotSet_NothingSent()
+    {
+        Grant();
+        NewPagesAreServed(templateTitle: "Template " + Secret);
+
+        var root = Ok(await Tool().CreatePage(SectionId, PageStyleArgument.Default, Ct, title: "Plan"));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+        Assert.Contains("template", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(CreatePageUseCase.TitleKeptUserAction, warning.GetProperty("userAction").GetString());
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        Assert.Empty(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ATitleWriteRefusedAsStale_IsTitleNotSet_SayingThePageChanged_WithTheKeepItAction_NeverRetried()
+    {
+        // Review: 0x80042010 means the page changed after the date read, perhaps a typed title; nothing may overwrite it.
+        Grant();
+        NewPagesAreServed();
+        gateway.UpdateFailure = Com.HResultMap.ToException("UpdatePageContent", new System.Runtime.InteropServices.COMException("stale", unchecked((int)0x80042010)));
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: Secret));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+        Assert.Contains("changed after the server read it", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(CreatePageUseCase.TitleKeptUserAction, warning.GetProperty("userAction").GetString());
+        Assert.Contains("Don't overwrite", CreatePageUseCase.TitleKeptUserAction, StringComparison.Ordinal);
+        Assert.Single(gateway.CreateCalls);
+        Assert.Single(gateway.UpdateCalls);
+        Assert.Single(gateway.PageCalls); // no read-back after a write OneNote refused
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task InAProtectedSection_ATitleAlreadyThere_AndAStaleTitleWrite_GiveTheSameNeutralMessage()
+    {
+        // Review: nothing from inside a protected page is returned, so the warning doesn't say which reason held (AD-21).
+        Grant();
+        NewPagesAreServed(templateTitle: "Template " + Secret);
+        var kept = Assert.Single(Ok(await RunProtected("Plan")).GetProperty("warnings").EnumerateArray());
+
+        gateway.Pages.Clear();
+        NewPagesAreServed();
+        gateway.UpdateFailure = Com.HResultMap.ToException("UpdatePageContent", new System.Runtime.InteropServices.COMException("stale", unchecked((int)0x80042010)));
+        var stale = Assert.Single(Ok(await RunProtected("Plan")).GetProperty("warnings").EnumerateArray());
+
+        foreach (var warning in new[] { kept, stale })
+        {
+            Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+            Assert.DoesNotContain("its title already held text", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+            Assert.Equal(CreatePageUseCase.TitleKeptUserAction, warning.GetProperty("userAction").GetString());
+            Assert.DoesNotContain(Secret, warning.GetRawText(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(
+            kept.GetProperty("message").GetString()!.Replace(FakeGateway.CreatedPageId(1), "P", StringComparison.Ordinal),
+            stale.GetProperty("message").GetString()!.Replace(FakeGateway.CreatedPageId(2), "P", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ATitleWriteTimeout_WithAParent_SkipsThePlacement_NothingSent_BothWarnings_LockKeptUntilItSettles()
+    {
+        // Review (AD-18): while the abandoned title write may still run in OneNote, no placement is read or sent.
+        Grant();
+        TreeIs("P:1 X:1");
+        CreateAppendsToTree();
+        ServeNewPagesToo();
+        var abandoned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gateway.OnUpdateCall = _ =>
+        {
+            gateway.AbandonedWrites = abandoned;
+            throw new OneNoteException(ErrorCode.Timeout, "UpdatePageContent did not return within 30 s; the connection to OneNote was reset.");
+        };
+        var hierarchyReadsAfterCreate = 0;
+        var created = false;
+        gateway.OnCreate = _ =>
+        {
+            created = true;
+            return Task.CompletedTask;
+        };
+        gateway.OnGetHierarchy = (_, _) =>
+        {
+            if (created)
+            {
+                hierarchyReadsAfterCreate++;
+            }
+        };
+
+        var root = Ok(await ParentTool().CreatePage(TreeId, cancellationToken: Ct, parentPageId: TreePage("P"), title: Secret));
+
+        var warnings = root.GetProperty("warnings").EnumerateArray().ToList();
+        Assert.Equal([ToolWarnings.TitleNotSet, ToolWarnings.SubpageNotPlaced], warnings.Select(w => w.GetProperty("code").GetString()));
+        Assert.Contains("may or may not", warnings[0].GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("title write may still be running", warnings[1].GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(CreatePageUseCase.PlacementSkippedUserAction, warnings[1].GetProperty("userAction").GetString());
+        Assert.Empty(gateway.UpdateHierarchyCalls);
+        Assert.Equal(0, hierarchyReadsAfterCreate);
+        Assert.Single(gateway.CreateCalls);
+        Assert.Single(gateway.UpdateCalls);
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        await AssertLockHeldAsync();
+
+        abandoned.SetResult();
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task ThePipelinesDeadline_ExpiringDuringTheTitleWrite_IsOk_TitleNotSet_MayOrMayNot_NothingLogged()
+    {
+        Grant();
+        NewPagesAreServed();
+        gateway.OnUpdateCall = ct => Task.Delay(Timeout.Infinite, ct);
+        var logger = new LargeResultTests.ListLogger();
+
+        var result = await new CreatePageTool(new ToolRunner(logger), UseCase(deadline: TimeSpan.FromMilliseconds(300))).CreatePage(SectionId, cancellationToken: Ct, title: Secret);
+
+        var root = Ok(result);
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.TitleNotSet, warning.GetProperty("code").GetString());
+        Assert.Contains("may or may not", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(FakeGateway.CreatedPageId(1), root.GetProperty("meta").GetProperty("pageId").GetString());
+        Assert.Single(gateway.CreateCalls);
+        Assert.Single(gateway.UpdateCalls);
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        Assert.NotEmpty(logger.Lines);
+        Assert.All(logger.Lines, line => Assert.DoesNotContain(Secret, line, StringComparison.Ordinal));
+        await AssertLockFreeAsync();
+    }
+
+    private async Task<CallToolResult> RunProtected(string title)
+    {
+        var useCase = ParentUseCase();
+        return await new ToolRunner(NullLogger<ToolRunner>.Instance).RunAsync(
+            CreatePageTool.Name,
+            useCase,
+            (context, token) => useCase.ExecuteAsync(context, ProtectedId, NewPageStyle.BlankPageWithTitle, null, title, token),
+            Ct,
+            new FakePrompt());
+    }
+
+    [Fact]
+    public async Task ATitleThatReadsBackDifferent_IsReadBackDiffers_WithoutText()
+    {
+        Grant();
+        NewPagesAreServed(apply: false);
+        var logger = new LargeResultTests.ListLogger();
+
+        var root = Ok(await new CreatePageTool(new ToolRunner(logger), UseCase()).CreatePage(SectionId, cancellationToken: Ct, title: Secret));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.ReadBackDiffers, warning.GetProperty("code").GetString());
+        Assert.DoesNotContain("has none", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.NotEmpty(logger.Lines);
+        Assert.All(logger.Lines, line => Assert.DoesNotContain(Secret, line, StringComparison.Ordinal));
+        Assert.Contains(FakeGateway.CreatedPageId(1), warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATitleReReadThatFails_IsReadBackFailed()
+    {
+        Grant();
+        NewPagesAreServed();
+        gateway.OnUpdate = _ => gateway.PageFailures[FakeGateway.CreatedPageId(1)] = new OneNoteException(ErrorCode.ComBusy, "GetPageContent failed.");
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: Secret));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.ReadBackFailed, warning.GetProperty("code").GetString());
+        Assert.Contains("title", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Single(gateway.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ATitleWrite_OnADarkPageBackground_CarriesTheColourWarning()
+    {
+        Grant();
+        NewPagesAreServed();
+        gateway.UpdateOutcomes.Enqueue(ColourSwitchOutcome.ColoursMayChange);
+
+        var root = Ok(await Tool().CreatePage(SectionId, cancellationToken: Ct, title: "Plan"));
+
+        Assert.Equal([ToolWarnings.ColoursMayChange], root.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("code").GetString()));
+    }
+
+    [Fact]
+    public async Task ATitle_WithAParent_IsSetBeforeThePlacement()
+    {
+        Grant();
+        TreeIs("P:1 X:1");
+        CreateAppendsToTree();
+        ApplyTreeLevels();
+        ServeNewPagesToo();
+        var order = new List<string>();
+        gateway.OnUpdateCall = _ =>
+        {
+            order.Add("title");
+            return Task.CompletedTask;
+        };
+        gateway.OnUpdateHierarchyCall = _ =>
+        {
+            order.Add("placement");
+            return Task.CompletedTask;
+        };
+
+        var root = Ok(await ParentTool().CreatePage(TreeId, cancellationToken: Ct, parentPageId: TreePage("P"), title: "Plan"));
+
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Equal(["title", "placement"], order);
+        Assert.Single(gateway.CreateCalls);
+    }
+
+    [Fact]
+    public async Task ATitle_WithAParent_BothFailing_IsOk_WithEachItsOwnWarning_OneCreate()
+    {
+        Grant();
+        TreeIs("P:1 X:1");
+        CreateAppendsToTree();
+        ServeNewPagesToo();
+        gateway.UpdateFailure = new OneNoteException(ErrorCode.ModalDialogOpen, "modal", unchecked((int)0x80042030));
+        gateway.UpdateHierarchyFailure = new OneNoteException(ErrorCode.ModalDialogOpen, "modal", unchecked((int)0x80042030));
+
+        var root = Ok(await ParentTool().CreatePage(TreeId, cancellationToken: Ct, parentPageId: TreePage("P"), title: Secret));
+
+        Assert.Equal(
+            [ToolWarnings.TitleNotSet, ToolWarnings.SubpageNotPlaced],
+            root.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("code").GetString()));
+        Assert.Single(gateway.CreateCalls);
+        Assert.DoesNotContain(Secret, root.GetRawText(), StringComparison.Ordinal);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task ATitleReadBackDiffering_AndAPlacementReReadFailing_KeepBothWarnings()
+    {
+        Grant();
+        TreeIs("P:1 X:1");
+        CreateAppendsToTree();
+        ServeNewPagesToo(apply: false);
+        gateway.OnUpdateHierarchy = _ => gateway.Hierarchies.Remove((TreeId, HierarchyScope.Children));
+
+        var root = Ok(await ParentTool().CreatePage(TreeId, cancellationToken: Ct, parentPageId: TreePage("P"), title: "Plan"));
+
+        Assert.Equal(
+            [ToolWarnings.ReadBackDiffers, ToolWarnings.ReadBackFailed],
+            root.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("code").GetString()));
+    }
+
+    /// <summary>Serves each new page as OneNote makes it (an empty title, or a template's), and by default applies a title write to it.</summary>
+    private void NewPagesAreServed(string? templateTitle = null, bool apply = true)
+    {
+        gateway.OnCreated = (_, id) => gateway.Pages[id] = NewPage(id, templateTitle);
+        if (apply)
+        {
+            gateway.OnUpdate = ApplyTitle;
+        }
+    }
+
+    /// <summary>As <see cref="NewPagesAreServed"/>, on top of the create hook already set (Tree's).</summary>
+    private void ServeNewPagesToo(bool apply = true)
+    {
+        var before = gateway.OnCreated;
+        gateway.OnCreated = (section, id) =>
+        {
+            before?.Invoke(section, id);
+            gateway.Pages[id] = NewPage(id, null);
+        };
+        if (apply)
+        {
+            gateway.OnUpdate = ApplyTitle;
+        }
+    }
+
+    private void ApplyTitle(string sent)
+    {
+        var page = XElement.Parse(sent);
+        var id = (string)page.Attribute("ID")!;
+        var text = page.Descendants(OneNoteXml.One + "T").Single().Value;
+        gateway.Pages[id] = NewPage(id, null).Replace("<![CDATA[]]>", "<![CDATA[" + text + "]]>", StringComparison.Ordinal);
+    }
+
+    private static string NewPage(string id, string? title) =>
+        $"<?xml version=\"1.0\"?>\n<one:Page {Ns} ID=\"{id}\" name=\"{title}\" dateTime=\"{NewPageLmt}\" lastModifiedTime=\"{NewPageLmt}\" pageLevel=\"1\" lang=\"en-US\">"
+        + "<one:Title lang=\"en-US\"><one:OE objectID=\"{C4EA7E00-0000-4000-8000-000000000001}{12}{B0}\" lastModifiedTime=\"" + NewPageLmt + "\">"
+        + $"<one:T><![CDATA[{title}]]></one:T></one:OE></one:Title></one:Page>";
+
     // --- AD-7: the notebook re-resolved under the lock (story 3.12) --------------------------------------------------
 
     [Fact]

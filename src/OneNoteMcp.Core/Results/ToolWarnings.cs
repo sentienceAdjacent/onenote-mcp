@@ -183,6 +183,14 @@ public static class ToolWarnings
     public const string SubpageNotPlaced = "subpageNotPlaced";
 
     /// <summary>
+    /// <c>create_page</c> with <c>title</c> made the page, but didn't set its title (backlog 43 Q4 a): the page's read, the
+    /// title write or the schema gate failed, or the page's title already held text when read (a template's, or one the user typed meanwhile), or OneNote refused the write as stale (the page changed after the read), and what is there is never overwritten; in a protected section those two give one message that doesn't say which held
+    /// (Q3 a); after a title write sent and failed ambiguously (a timeout, a cancel, the deadline), it says the title may or
+    /// may not have been set. Never retried. Names the page's ID and an error code only, never the title's text.
+    /// </summary>
+    public const string TitleNotSet = "titleNotSet";
+
+    /// <summary>
     /// <c>restore_from_recycle_bin</c> matched the recycled item to its soft-delete journal entry by name, not by its
     /// recycle-bin ID or section ID (AD-8; story 3.5 Q6): a reopen or a missing <c>recycleBinId</c>. Names the entry's ID and
     /// the parent the item was restored under, never a name. Its userAction says to check it is the item the user meant.
