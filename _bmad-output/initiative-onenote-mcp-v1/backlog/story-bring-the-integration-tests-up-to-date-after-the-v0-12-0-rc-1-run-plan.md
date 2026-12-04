@@ -3,7 +3,7 @@ title: 'Bring the integration tests up to date after the v0.12.0-rc.1 run'
 type: 'chore'
 ticket: '64'
 created: '2026-12-04'
-status: 'built'
+status: 'done'
 route: 'oneshot'
 route_source: 'pinned'
 review: 'quick'
@@ -46,3 +46,5 @@ Quick lens, 1 finding.
 - `dotnet build OneNoteMcp.slnx -warnaserror` -- expected: 0 warnings, 0 errors
 - `dotnet test tests/OneNoteMcp.Tests` -- expected: all pass
 - `dotnet test tests/OneNoteMcp.Integration` (no env var) -- expected: live tests skip, offline tests pass
+
+**Live rerun (2026-12-04, about 21:08 UTC, Phill present, main at 7d47b75):** P7, P4, L10, both merges and HierarchyReadTools passed (7 of 7, with one move test the filter also matched). P7's page basis read straight after the page was created held, which settles the review finding above. In the same sitting: the move test's APageOut check passed; quick filing passed on its second try (the first failed because the picker was answered before the test's 20 s wait ended); P5 under File > Options and L9 passed. P5-dialog: the export succeeded under the Options dialog, unlike spike 5.1. L9: `ModalDialogOpen` 0x80042030.
