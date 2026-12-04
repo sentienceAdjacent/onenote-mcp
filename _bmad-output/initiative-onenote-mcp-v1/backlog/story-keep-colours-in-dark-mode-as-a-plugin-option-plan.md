@@ -3,7 +3,7 @@ title: "keepColoursInDarkMode as a Claude Code plugin option"
 type: 'feature'
 ticket: '63'
 created: '2026-12-03'
-status: 'in-review'
+status: 'built'
 route: 'full'
 route_source: 'auto'
 review: 'quick'
@@ -89,3 +89,14 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 | 3 | Comments and tool descriptions say the file alone decides | low | patch | ComGateway.cs:381, ServerSetup.cs:83, the two tool descriptions. |
 | 4 | Once set, the option may not return to unset | maybe-false | patch (docs) + live check | Unmeasured: the live check sees what /plugin configure offers. Docs say to change it there once set. |
 | 5 | Live acceptance check not run | false | reject | It is the hitl step after review. |
+
+
+## Live check (Phill, 2026-12-03)
+
+Claude Code with `--plugin-dir` on the packed zip; Only page in a throwaway notebook; colour #538135; OneNote on a dark page background. Before each write, the stored option value (user settings) and the plugin server's start time were checked.
+- Off: "Off check 3" stored #7BB955 (OneNote's conversion), `readBackDiffers` warned.
+- On: "On check 4" stored #538135, no warning.
+- Pressing Save in /plugin → Configure runs `/reload-plugins` by itself; the plugin's server restarted when the value changed (a save of an unchanged value left the same process running). Once opened, the option shows only false or true, with no unset choice.
+- Earlier attempts first went through the user-scope dev server (onenote-dev), which the plugin session also loads; the check named the plugin's tools after that.
+- Repeat (Phill's choice, 2026-12-03): 10 writes of #538135 through the dev server with the option on, 1.5 s apart: all 10 stored #538135, no warning. The one-off below most likely came from the restart racing the saved value; not proven.
+- One unexplained result: "On check 2" lost its colour through a server started 1 s after Save (true), while a later line through the same process kept it. Either a restart before the new value landed, or one failure of the keep-colours switch (backlog 59). Not resolved here.

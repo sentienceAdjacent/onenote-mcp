@@ -12,7 +12,7 @@
     "keep_colours_in_dark_mode": {
       "type": "boolean",
       "title": "Keep colours on a dark page background",
-      "description": "When OneNote shows pages on a dark background, briefly switch the background to light while a page is written, so the colours sent are kept. On unless you turn it off here or in settings.json; Once set here, change it here, since it wins over settings.json. A change applies when the server next starts: reconnect it with /mcp or restart Claude Code."
+      "description": "When OneNote shows pages on a dark background, briefly switch the background to light while a page is written, so the colours sent are kept. On unless you turn it off here or in settings.json. Once set here, change it here, since it wins over settings.json. A change applies when you press Save (Claude Code reloads the plugin), or after an /mcp reconnect or a restart."
     }
   }
 }
