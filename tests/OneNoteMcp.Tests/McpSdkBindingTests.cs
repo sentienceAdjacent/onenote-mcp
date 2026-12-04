@@ -169,7 +169,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "create_page is missing the required argument \"sectionId\" (a string). create_page doesn't declare the argument \"section_id\". Its arguments are: sectionId, style, parentPageId.",
+            "create_page is missing the required argument \"sectionId\" (a string). create_page doesn't declare the argument \"section_id\". Its arguments are: sectionId, style, parentPageId, title.",
             error.GetProperty("message").GetString());
         Assert.False(error.TryGetProperty("outcomeUnknown", out _));
         Assert.Empty(gateway.CreateCalls);
@@ -319,7 +319,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "create_page doesn't declare the argument \"Style\". Its arguments are: sectionId, style, parentPageId.",
+            "create_page doesn't declare the argument \"Style\". Its arguments are: sectionId, style, parentPageId, title.",
             error.GetProperty("message").GetString());
         Assert.False(error.TryGetProperty("outcomeUnknown", out _));
         Assert.Empty(gateway.CreateCalls);
@@ -475,9 +475,9 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     [Fact]
     public void SnapshotToolProperties_CoverEveryToolWithArguments()
     {
-        // Every tool but list_grants and get_windows, which take no arguments; 86 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38).
+        // Every tool but list_grants and get_windows, which take no arguments; 87 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43).
         Assert.Equal(35, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
-        Assert.Equal(86, SnapshotToolProperties().Count);
+        Assert.Equal(87, SnapshotToolProperties().Count);
     }
 
     [Theory]
