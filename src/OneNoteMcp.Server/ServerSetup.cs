@@ -80,7 +80,7 @@ public static class ServerSetup
             var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("OneNoteMcp.Server.DarkMode");
             return DarkModeSwitch.ForThisUser(Environment.GetEnvironmentVariable, line => DarkModeLog.Line(logger, line));
         });
-        // The gateway re-reads timeouts, allowSilentActivation and keepColoursInDarkMode from settings.json at every activation (AD-3).
+        // The gateway re-reads timeouts, allowSilentActivation and keepColoursInDarkMode from settings.json at every activation (AD-3); the plugin option's environment variable overrides keepColoursInDarkMode (backlog 63).
         services.AddSingleton<IOneNoteGateway>(sp => new ComGateway(
             sp.GetRequiredService<IProcessProbe>(),
             sp.GetRequiredService<SettingsStore>(),
