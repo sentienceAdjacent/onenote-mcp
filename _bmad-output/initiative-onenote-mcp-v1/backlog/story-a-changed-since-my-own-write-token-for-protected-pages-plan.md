@@ -3,7 +3,7 @@ title: "A 'changed since my own write?' token for protected pages"
 type: 'chore'
 ticket: '39'
 created: '2026-12-03'
-status: 'built'
+status: dropped
 route: 'oneshot'
 route_source: 'pinned'
 review: ''
