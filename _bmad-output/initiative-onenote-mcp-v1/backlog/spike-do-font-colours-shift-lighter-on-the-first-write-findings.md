@@ -1,6 +1,7 @@
 ---
 title: 'Findings: do font colours shift lighter on the first write?'
-ticket: '53'
+type: 'spike-findings'
+findings_for: '53'
 date: '2026-12-03'
 status: 'final'
 machine: 'Dev server built from the backlog 52 branch (the code merged as PR 202); OneNote desktop build: see Notes.'
