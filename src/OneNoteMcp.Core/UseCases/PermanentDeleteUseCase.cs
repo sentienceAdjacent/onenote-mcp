@@ -79,7 +79,8 @@ public sealed record PermanentDeleteServices(
 /// <item>Step 1, before the lock, in this order: a <c>pageHash</c> for a target that isn't a page is
 /// <see cref="ErrorCode.InvalidArgument"/>; a notebook, then a password-protected section (<c>encrypted</c>, read live) is
 /// <see cref="ErrorCode.NotSupported"/>, before any dialog; a page in a protected section with no read grant held at the
-/// call's start and a <c>pageHash</c> is <see cref="ErrorCode.ReadNotGranted"/>, never prompted (AD-17, AD-21). Step 4's
+/// call's start is <see cref="ErrorCode.ReadNotGranted"/>, whatever its basis, never prompted, before the permanent-delete grant
+/// is looked at (AD-21; backlog 38), and again under the lock in step 3. Step 4's
 /// refusals that need no lock run here too, before any dialog, a page's locked section and subpages included (fresh
 /// review). Then the
 /// write grant (its dialog, AD-6), then the permanent-delete grant: without a stored one, the one-call confirmation
@@ -138,22 +139,13 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
     public const string NotATargetUserAction =
         "Pass the ID of a page, section or section group (not a notebook, not the recycle bin). Read the hierarchy with get_hierarchy and use a current ID.";
 
-    /// <summary>
-    /// A page in a protected section with no read grant and no stored permanent-delete grant: no confirmation can be shown
-    /// without naming what is inside the section (AD-21).
-    /// </summary>
-    public static string ProtectedNoConfirmationUserAction { get; } =
-        "This page is in a protected section you can't read, so the user can't be asked to confirm its permanent delete in a dialog. "
-        + "Ask the user whether they want it deleted for good. They can allow permanent deletes in the notebook by running "
-        + GrantCli.Run("--permanent-delete \"<notebook name>\"") + " (with the notebook's name), then you retry; or you can read the page with get_page_content first "
-        + "(which asks them for the section's read grant) and retry, when a dialog asks them to confirm. Never run the grant command yourself.";
-
     public const string BasisUserAction =
         "Pass basis as {lastModifiedTime, pageHash} from get_page_content's meta.basis for a page, or {lastModifiedTime} from the node's element in get_hierarchy for a section or section group; leave out elementHashes.";
 
+    /// <summary>A page in a protected section without its read grant (backlog 38 Q6): get the grant, then retry.</summary>
     public const string ReadFirstUserAction =
-        "In a protected section, a permanent delete may carry only basis.lastModifiedTime unless the section has a read grant. Read the page with get_page_content first "
-        + "(it asks the user for the grant), or pass only basis.lastModifiedTime.";
+        "Deleting a page in a protected section permanently needs the section's read grant, held when the call starts. Read the page with get_page_content first "
+        + "(it asks the user for the grant), then retry the delete. Never run the grant command yourself.";
 
     private readonly PermanentDeleteServices services;
     private readonly string correlationId;
@@ -234,7 +226,6 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
         var gateway = services.Gateway;
         HierarchyNode? owner = null;
         string? sectionPages = null;
-        var readGrant = true;
         int? pageCount = null;
         switch (found.Kind)
         {
@@ -254,11 +245,7 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
 
                 // D182: a page of a loose section is refused as such first, never as protected, locked or subpaged.
                 await services.WriteAccess.RefuseLooseAsync(objectId, ct).ConfigureAwait(false);
-                readGrant = services.ReadAccess.HoldsReadGrant(owner, callStart);
-                if (!readGrant)
-                {
-                    CheckWithoutReadGrant(owner.Id);
-                }
+                RefuseWithoutReadGrant(owner);
 
                 RefuseRecycledPage(found, owner);
 
@@ -277,16 +264,6 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
         if (access.PermanentDeleteGranted || confirmed)
         {
             return;
-        }
-
-        // AD-21: without the section's read grant nothing inside it may be shown, its page's title included, so there is no
-        // confirmation to raise: only the stored grant (or a read grant, then the dialog) lets this delete run.
-        if (!readGrant)
-        {
-            throw new OneNoteException(
-                ErrorCode.PermanentDeleteNotGranted,
-                $"Section {owner!.Id} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, so this delete can't be confirmed in a dialog, and notebook {access.Target.NotebookId} has no permanent-delete grant; {objectId} wasn't deleted.",
-                userAction: ProtectedNoConfirmationUserAction);
         }
 
         var name = DialogText.Shown(found.Name, out var expected);
@@ -342,10 +319,7 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
                     ?? throw NotATarget("isn't in a section");
 
                 // Never asks (AD-21); checked again under the lock, before the page is read.
-                if (!services.ReadAccess.HoldsReadGrant(section, callStart))
-                {
-                    CheckWithoutReadGrant(section.Id);
-                }
+                RefuseWithoutReadGrant(section);
 
                 RefuseRecycledPage(found, section);
                 RefuseLockedSection(section);
@@ -688,16 +662,19 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
             : null;
 
     /// <summary>
-    /// AD-17 as amended by 5.2 (Fable N1): in a protected section with no read grant at the call's start, a page delete's
-    /// basis may carry only the date; a <c>pageHash</c> is <see cref="ErrorCode.ReadNotGranted"/>, never prompted.
+    /// AD-21 (Phill, Inbox, 2026-12-01, backlog 28 decision 3; backlog 38 Q6): a page in a protected section is deleted
+    /// permanently only under the section's read grant held at the call's start (a stored grant given by then, or a
+    /// <c>once</c> window opened by then), whatever its basis and whatever permanent-delete grant is stored. Without one it is
+    /// <see cref="ErrorCode.ReadNotGranted"/>, never prompted: in step 1 before any dialog and the permanent-delete grant's
+    /// short-cut, and again under the lock. A page in a section that isn't protected passes.
     /// </summary>
-    private void CheckWithoutReadGrant(string sectionId)
+    private void RefuseWithoutReadGrant(HierarchyNode owner)
     {
-        if (basis?.PageHash is not null)
+        if (!services.ReadAccess.HoldsReadGrant(owner, callStart))
         {
             throw new OneNoteException(
                 ErrorCode.ReadNotGranted,
-                $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, so a permanent delete there may carry only basis.lastModifiedTime. Nothing was deleted.",
+                $"Section {owner.Id} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and had no read grant when this call started, so page {objectId} can't be deleted permanently. Nothing was deleted.",
                 userAction: ReadFirstUserAction);
         }
     }

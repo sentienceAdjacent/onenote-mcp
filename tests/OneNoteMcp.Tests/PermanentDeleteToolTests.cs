@@ -167,8 +167,10 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Page_InAProtectedSection_WithoutAReadGrant_DateOnlyBasis_IsDeleted_WithADpapiEntry()
+    public async Task Page_InAProtectedSection_WithAReadGrant_DateOnlyBasis_IsDeleted_WithADpapiEntry()
     {
+        GrantRead(ProtectedId, "Vault");
+
         var root = Ok(await Tool().PermanentlyDeleteHierarchyObject(VaultPageId, new PageBasisArgument("2026-11-12T00:00:00.000Z"), Ct));
 
         Assert.Equal((VaultPageId, PageHierarchyDate, true), Assert.Single(gateway.DeleteHierarchyCalls));
@@ -177,6 +179,84 @@ public sealed class PermanentDeleteToolTests : IDisposable
         var entry = JournalStore.Read(file);
         Assert.Equal(GrantKeys.SectionKey(@"C:\notebooks\W\Vault.one"), entry.SectionKey);
         Assert.DoesNotContain("Vault", root.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("2026-11-12T00:00:00.000Z")]
+    [InlineData(null)]
+    public async Task Page_InAProtectedSection_WithoutAReadGrant_DateOnlyOrNoBasis_IsReadNotGranted_AtStep1_DespiteTheStoredPermanentDeleteGrant(string? date)
+    {
+        // Backlog 38 (Q6): listed page IDs would make a blind delete possible, so the read grant comes before the stored
+        // permanent-delete grant's short-cut (the constructor stores one), and no dialog of any kind is shown.
+        var prompt = new FakePrompt(FakePrompt.Accept("Vault", ReadGrantLifetime.Once), new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+
+        var result = await RunAsync(VaultPageId, date is null ? null : new PageWriteBasis(date), prompt);
+
+        var error = Error(result, "ReadNotGranted");
+        Assert.Equal(PermanentDeleteWrite.ReadFirstUserAction, error.GetProperty("userAction").GetString());
+        Assert.Contains("get_page_content", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.Contains(ProtectedId, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Synthetic Update", result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Vault", result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
+        Assert.Empty(prompt.Order);
+        Assert.Empty(holds);
+        AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task Page_InAProtectedSection_WithAReadGrant_NoStoredPermanentDeleteGrant_AsksForTheConfirmation_AsToday()
+    {
+        GrantRead(ProtectedId, "Vault");
+        Grant(permanentDelete: false);
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+
+        Ok(await RunAsync(VaultPageId, new PageWriteBasis("2026-11-12T00:00:00.000Z"), prompt));
+
+        Assert.Equal(["permanent"], prompt.Order);
+        Assert.Equal((VaultPageId, PageHierarchyDate, true), Assert.Single(gateway.DeleteHierarchyCalls));
+    }
+
+    [Fact]
+    public async Task Page_InAProtectedSection_AOnceWindowOpenedDuringTheCall_NoBasis_IsReadNotGranted_ARetryDeletes()
+    {
+        // Backlog 38's matrix: a read grant given during the call doesn't count (held at the call's start), whatever the basis.
+        var opened = MidCallGrant.OpenWindowDuringCall(gateway, clock, readAccess, VaultSection(), "Vault");
+        var prompt = new FakePrompt();
+
+        Error(await RunAsync(VaultPageId, null, prompt), "ReadNotGranted");
+
+        Assert.True(opened());
+        Assert.Empty(prompt.Order);
+        Assert.Empty(holds);
+        AssertNothingWritten();
+
+        gateway.OnGetHierarchy = null;
+        Ok(await RunAsync(VaultPageId, null, prompt));
+        Assert.Single(gateway.DeleteHierarchyCalls);
+    }
+
+    [Fact]
+    public async Task Page_InAProtectedSection_AOnceWindowReGivenUnderTheLock_NoBasis_IsReadNotGranted_ByTheRecheck()
+    {
+        // Backlog 38 (Q6): the read grant is checked again under the lock, for every basis, not only a hash.
+        var opened = await MidCallGrant.RegiveWindowUnderTheLockAsync(gateway, clock, readAccess, VaultSection(), "Vault", writeLock);
+        var prompt = new FakePrompt();
+
+        Error(await RunAsync(VaultPageId, null, prompt), "ReadNotGranted");
+
+        Assert.True(opened());
+        Assert.Single(holds);
+        Assert.Empty(prompt.Order);
+        AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task APageInALockedProtectedSection_WithoutAReadGrant_IsReadNotGranted_BeforeSectionLocked()
+    {
+        // AD-21: a write that needs the read grant checks it before SectionLocked.
+        Error(await RunAsync(LockedPageId, null, new FakePrompt()), "ReadNotGranted");
+
+        await AssertRefusedAsync();
     }
 
     [Fact]
@@ -230,10 +310,10 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AProtectedPage_AOnceWindowOpenedDuringTheCall_NoStoredGrant_IsPermanentDeleteNotGranted_WithNoDialog()
+    public async Task AProtectedPage_AOnceWindowOpenedDuringTheCall_NoStoredGrant_IsReadNotGranted_WithNoDialog()
     {
-        // Backlog 9, the step-1 view (readGrant): a window opened after the call's start shows nothing inside the section,
-        // so there is no confirmation to raise, as with no grant.
+        // Backlog 9, the step-1 view: a window opened after the call's start counts as no grant, so the delete is refused
+        // before any confirmation could show the page's title (backlog 38).
         Grant(permanentDelete: false);
         var opened = MidCallGrant.OpenWindowDuringCall(gateway, clock, readAccess, VaultSection(), "Vault");
         var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
@@ -241,7 +321,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
         var result = await RunAsync(VaultPageId, new PageWriteBasis("2026-11-12T00:00:00.000Z"), prompt);
 
         Assert.True(opened());
-        Error(result, "PermanentDeleteNotGranted");
+        Error(result, "ReadNotGranted");
         Assert.DoesNotContain("Synthetic Update", result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
         Assert.Empty(prompt.Order);
         Assert.Empty(holds);
@@ -279,6 +359,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     [Fact]
     public async Task PageInALockedSection_IsSectionLocked_BeforeCom()
     {
+        GrantRead(LockedId, "Locked vault");
         Error(await Tool().PermanentlyDeleteHierarchyObject(LockedPageId, new PageBasisArgument("2026-11-12T00:00:00.000Z"), Ct), "SectionLocked");
 
         await AssertRefusedAsync();
@@ -697,6 +778,12 @@ public sealed class PermanentDeleteToolTests : IDisposable
     {
         // Review: no write-grant dialog and no confirmation for a delete that can't run.
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
+        if (id == LockedPageId)
+        {
+            // Backlog 38: without the locked vault's read grant the page would be ReadNotGranted first.
+            GrantRead(LockedId, "Locked vault");
+        }
+
         var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"), new GrantPromptResult(GrantPromptStatus.Accepted, "anything"));
 
         Error(await RunAsync(id, null, prompt), code);
@@ -713,6 +800,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     {
         // Fresh review: the user typed the name, and only then was the delete refused.
         Grant(permanentDelete: false);
+        GrantRead(LockedId, "Locked vault");
         var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
 
         var error = Error(await RunAsync(id, null, prompt), code);
@@ -757,15 +845,15 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AProtectedPage_WithoutAReadGrant_OrAStoredGrant_IsPermanentDeleteNotGranted_WithNoDialog_AndNoTitleAnywhere()
+    public async Task AProtectedPage_WithoutAReadGrant_OrAStoredGrant_IsReadNotGranted_WithNoDialog_AndNoTitleAnywhere()
     {
         Grant(permanentDelete: false);
         var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
 
         var result = await RunAsync(VaultPageId, new PageWriteBasis("2026-11-12T00:00:00.000Z"), prompt);
 
-        var error = Error(result, "PermanentDeleteNotGranted");
-        Assert.Contains("grant --permanent-delete \"<notebook name>\"", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        var error = Error(result, "ReadNotGranted");
+        Assert.Equal(PermanentDeleteWrite.ReadFirstUserAction, error.GetProperty("userAction").GetString());
         Assert.DoesNotContain("Synthetic Update", result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain("Synthetic Update", string.Concat(result.Content.OfType<TextContentBlock>().Select(t => t.Text)), StringComparison.Ordinal);
         Assert.Empty(prompt.Order);
@@ -1142,6 +1230,11 @@ public sealed class PermanentDeleteToolTests : IDisposable
         Self(id, $"<one:SectionGroup {Ns} {attributes} />");
         gateway.Hierarchies[(id, HierarchyScope.Pages)] = $"<?xml version=\"1.0\"?>\n<one:SectionGroup {Ns} {attributes}>{children}</one:SectionGroup>";
     }
+
+    /// <summary>Stores a read grant for the section <paramref name="name"/> (its path as <see cref="Section"/> gives it), given now.</summary>
+    private void GrantRead(string sectionId, string name) =>
+        new SettingsWriter(Store, clock).SaveReadGrant(new ProtectedSectionGrant(
+            GrantKeys.SectionKey($@"C:\notebooks\W\{name}.one"), name, GrantKeys.NotebookKey(NotebookPath), sectionId, clock.GetUtcNow(), GrantedVia.Cli, null));
 
     private void Grant(bool permanentDelete)
     {

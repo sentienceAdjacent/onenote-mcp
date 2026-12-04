@@ -42,9 +42,13 @@ public sealed class SoftDeleteUseCase : IUseCase
     public const string NotebookUserAction =
         "COM can't delete a notebook. Ask the user to close it in OneNote, then delete its folder in File Explorer or OneDrive.";
 
-    /// <summary>AD-21's <c>userAction</c> for a page in a password-protected section (Phill, 2026-11-12, 5.2 Fable N4).</summary>
+    /// <summary>
+    /// AD-21's <c>userAction</c> for a page in a password-protected section (Phill, 2026-11-12, 5.2 Fable N4), naming the read
+    /// grant a permanent delete here needs since backlog 38.
+    /// </summary>
     public const string ProtectedPageUserAction =
-        "A page in a password-protected section can only be deleted permanently: use a permanent delete, here or in OneNote.";
+        "A page in a password-protected section can only be deleted permanently: use a permanent delete, here or in OneNote. "
+        + "Here it needs the section's read grant: read the page with get_page_content first (it asks the user for the grant), then delete it permanently.";
 
     /// <summary>Q2 (Phill, 2026-11-13): what to do about a page with subpages.</summary>
     public const string SubpagesUserAction =

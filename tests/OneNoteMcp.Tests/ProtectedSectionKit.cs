@@ -488,6 +488,13 @@ internal sealed class VaultHarness : IDisposable
         return Runner.RunAsync("list_journal", useCase, (c, ct) => useCase.ExecuteAsync(c, objectId, start, end, limit, ct), Ct);
     }
 
+    /// <summary>Backlog 38: <c>list_protected_pages</c> of <paramref name="sectionId"/>.</summary>
+    public Task<CallToolResult> ListProtectedPages(string sectionId, IGrantPrompt? prompt = null)
+    {
+        var useCase = new ListProtectedPagesUseCase(Gateway, Access);
+        return Runner.RunAsync("list_protected_pages", useCase, (c, ct) => useCase.ExecuteAsync(c, sectionId, ct), Ct, prompt);
+    }
+
     /// <summary>Stores a read grant for <paramref name="path"/> as the CLI would.</summary>
     public void Grant(string path, string sectionId, DateTimeOffset? expiresAt = null) =>
         Writer.SaveReadGrant(new ProtectedSectionGrant(GrantKeys.SectionKey(path), VaultGateway.VaultName, VaultGateway.NotebookPath, sectionId, Clock.GetUtcNow(), GrantedVia.Cli, expiresAt));
