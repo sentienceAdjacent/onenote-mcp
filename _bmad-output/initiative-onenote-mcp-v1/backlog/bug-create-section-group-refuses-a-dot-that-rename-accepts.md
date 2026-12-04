@@ -42,3 +42,4 @@ Verify:
 ## Notes
 
 - Filed 2026-12-04, not scheduled before v1.0.0 (Phill, Inbox, 2026-12-04).
+- Scheduled before v1.0.0 in the backlog review (Phill, Inbox, 2026-12-04).
