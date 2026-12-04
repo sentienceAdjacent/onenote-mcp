@@ -365,7 +365,8 @@ public sealed class SoftDeleteIntegrationTests(ITestOutputHelper output) : IDisp
 
     private async Task AssertSectionSoftDeleteAsync(Run run, string section, string label)
     {
-        var result = await DeleteAsync(run, section, new DeleteBasisArgument(await NodeDateAsync(run, section)));
+        // Backlog 56: a section's date can still move a few seconds after a write, so the basis is the settled one (as P8).
+        var result = await DeleteAsync(run, section, new DeleteBasisArgument(await SettledDate.WaitAsync(() => NodeDateAsync(run, section), section, Ct)));
         var self = await SelfOrNullAsync(run, section);
         output.WriteLine(
             $"RESULT L10 {label}: {(result.IsError == true ? Code(result) + " " + Hex(result) : "ok")}; same ID resolves={self is not null}, isInRecycleBin={(string?)self?.Attribute("isInRecycleBin") ?? "absent"}, "

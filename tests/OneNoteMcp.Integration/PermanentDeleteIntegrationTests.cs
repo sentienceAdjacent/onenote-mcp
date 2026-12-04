@@ -138,7 +138,8 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
         long? sizeAtDelete = null;
         run.Gateway.BeforeDelete = _ => sizeAtDelete = Directory.GetFiles(Path.Combine(Journal, JournalFiles.BackupsFolderName)).Select(f => new FileInfo(f).Length).Single();
 
-        var root = Ok(await Tool(run).PermanentlyDeleteHierarchyObject(section, new PageBasisArgument(await HierarchyDateAsync(run, section)), Ct));
+        // Backlog 56: a section's date can still move a few seconds after its pages are added, so the basis is the settled one (as P8).
+        var root = Ok(await Tool(run).PermanentlyDeleteHierarchyObject(section, new PageBasisArgument(await SettledHierarchyDateAsync(run, section)), Ct));
 
         Assert.True(sizeAtDelete > 0, "the backup file must exist and not be empty when DeleteHierarchy is called");
         Assert.False(await ExistsAsync(run, section));
@@ -220,7 +221,7 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
     // --- P7: a protected section's page, and the section itself ------------------------------------------------------
 
     [Fact]
-    public async Task P7_ProtectedSection_APageGoesWithADateOnlyBasis_TheSectionIsRefused()
+    public async Task P7_ProtectedSection_APageNeedsAReadGrant_ThenGoesWithADateOnlyBasis_TheSectionIsRefused()
     {
         await using var run = await StartAsync();
         var tree = XDocument.Parse(await run.Gateway.GetHierarchyAsync(run.NotebookId, CoreScope.Sections, Ct));
@@ -236,10 +237,19 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
         var page = await NewPageAsync(run, vaultId);
         var dateOnly = new PageBasisArgument((await PageBasisAsync(run, page)).LastModifiedTime);
         Assert.Equal("ReadNotGranted", Code(await Tool(run).PermanentlyDeleteHierarchyObject(page, new PageBasisArgument(dateOnly.LastModifiedTime, "0"), Ct)));
+
+        // Backlog 38 / AD-21: a date-only basis needs the section's read grant too; refused without it, nothing deleted.
+        Assert.Equal("ReadNotGranted", Code(await Tool(run).PermanentlyDeleteHierarchyObject(page, dateOnly, Ct)));
+        Assert.True(await ExistsAsync(run, page));
+        Assert.Equal(backupsBefore, Backups());
+
+        // A CLI-style read grant in the temporary settings (never the user's), then the same call goes through.
+        new SettingsWriter(run.Store, TimeProvider.System).SaveReadGrant(new ProtectedSectionGrant(
+            GrantKeys.SectionKey((string)vault.Attribute("path")!), (string)vault.Attribute("name")!, run.NotebookKey, vaultId, DateTimeOffset.UtcNow, GrantedVia.Cli, DateTimeOffset.UtcNow.AddHours(1)));
         var root = Ok(await Tool(run).PermanentlyDeleteHierarchyObject(page, dateOnly, Ct));
         var entry = JournalStore.Read(JournalFiles.Find(Journal, Guid.Parse(EntryId(root)))!);
         Assert.NotNull(entry.SectionKey);
-        output.WriteLine($"RESULT P7: vault refused, no new backup; page {page} gone with a DPAPI entry");
+        output.WriteLine($"RESULT P7: vault refused, no new backup; page {page} ReadNotGranted without a read grant, then gone with a DPAPI entry");
     }
 
     // --- P8: a recycled section ---------------------------------------------------------------------------------------------
@@ -467,34 +477,9 @@ public sealed class PermanentDeleteIntegrationTests(ITestOutputHelper output) : 
     private static async Task<string> HierarchyDateAsync(Run run, string id) =>
         (string)XDocument.Parse(await run.Gateway.GetHierarchyAsync(id, CoreScope.Self, Ct)).Root!.Attribute("lastModifiedTime")!;
 
-    /// <summary>
-    /// The node's lastModifiedTime once it has held still for 4 s (read every 500 ms; the test fails after 10 s without it): OneNote can
-    /// still move it a few seconds after a write returns (backlog 56, live 2026-12-02: a 3 s jump on a recycled section).
-    /// </summary>
-    private static async Task<string> SettledHierarchyDateAsync(Run run, string id)
-    {
-        var settle = TimeSpan.FromSeconds(4);
-        var giveUp = System.Diagnostics.Stopwatch.StartNew();
-        var still = System.Diagnostics.Stopwatch.StartNew();
-        var date = await HierarchyDateAsync(run, id);
-        while (still.Elapsed < settle)
-        {
-            if (giveUp.Elapsed >= TimeSpan.FromSeconds(10))
-            {
-                Assert.Fail($"The section's date never settled: {id}'s lastModifiedTime didn't hold still for {settle.TotalSeconds} s within 10 s (last read {date}).");
-            }
-
-            await Task.Delay(500, Ct);
-            var again = await HierarchyDateAsync(run, id);
-            if (again != date)
-            {
-                date = again;
-                still.Restart();
-            }
-        }
-
-        return date;
-    }
+    /// <summary>The node's lastModifiedTime once it has held still (<see cref="SettledDate"/>; backlog 56).</summary>
+    private static Task<string> SettledHierarchyDateAsync(Run run, string id) =>
+        SettledDate.WaitAsync(() => HierarchyDateAsync(run, id), id, Ct);
 
     private static async Task<PageBasisArgument> PageBasisAsync(Run run, string pageId)
     {
