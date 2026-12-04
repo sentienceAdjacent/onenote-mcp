@@ -32,6 +32,8 @@ public sealed class PublishToolTests : IDisposable
     private const string LockedId = "{SL000000-0000-4000-8000-000000000001}{1}{B0}";
     private const string GroupId = "{GF000000-0000-4000-8000-000000000001}{1}{B0}";
     private const string NestedLockedId = "{SN000000-0000-4000-8000-000000000001}{1}{B0}";
+    private const string BinId = "{RB000000-0000-4000-8000-000000000001}{1}{B0}";
+    private const string InnerGroupId = "{GI000000-0000-4000-8000-000000000001}{1}{B0}";
     private const string PageId = "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000001}";
     private const string VaultPageId = "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000002}";
     private const string LockedPageId = "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000003}";
@@ -927,6 +929,94 @@ public sealed class PublishToolTests : IDisposable
         await AssertRefusedAsync();
     }
 
+    [Fact]
+    public async Task AnEmptyNotebook_IsNotSupported_BeforeCom_NamingOnlyItsId()
+    {
+        // Backlog 65 (run 012): packing a notebook with nothing to pack raised OneNote's modal "can't be saved as .onepkg"
+        // dialog, so the call timed out and later writes hit 0x80042030. Refused before COM (Phill, 2026-12-04, Q1, Q2).
+        NotebookSectionsXml(string.Empty);
+
+        var error = Error(await Tool().Publish(NotebookId, "w.onepkg", PublishFormatArgument.Onepkg, Ct), "NotSupported");
+
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains(NotebookId, message, StringComparison.Ordinal);
+        Assert.Contains("no section outside its recycle bin", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"W\"", error.GetRawText(), StringComparison.Ordinal);
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        Assert.Equal(PublishUseCase.NotebookNothingToPackUserAction, error.GetProperty("userAction").GetString());
+        await AssertRefusedAsync();
+    }
+
+    [Theory]
+    [InlineData("isInRecycleBin=\"true\"", true)]
+    [InlineData("isDeletedPages=\"true\"", true)]
+    [InlineData("", true)]
+    [InlineData("isInRecycleBin=\"true\"", false)]
+    public async Task ANotebookWithSectionsOnlyInItsRecycleBin_IsNotSupported_BeforeCom(string flag, bool inBinGroup)
+    {
+        // Q1: only a section outside the recycle bin counts. The bin group is skipped whatever its sections carry, and a
+        // section flagged isInRecycleBin or isDeletedPages counts as in the bin wherever it sits.
+        var section = $"<one:Section name=\"Gone\" ID=\"{SectionId}\" path=\"{NotebookPath}\\OneNote_RecycleBin\\Gone.one\" {flag} />";
+        NotebookSectionsXml(inBinGroup
+            ? $"<one:SectionGroup name=\"OneNote_RecycleBin\" ID=\"{BinId}\" path=\"{NotebookPath}\\OneNote_RecycleBin\" isRecycleBin=\"true\">{section}</one:SectionGroup>"
+            : section);
+
+        var error = Error(await Tool().Publish(NotebookId, "w.onepkg", PublishFormatArgument.Onepkg, Ct), "NotSupported");
+
+        Assert.Equal(PublishUseCase.NotebookNothingToPackUserAction, error.GetProperty("userAction").GetString());
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task ANotebookWithOneEmptyLiveSection_IsPublished()
+    {
+        // Q1: an empty live section counts as packable; a recycle bin beside it changes nothing.
+        NotebookSectionsXml(
+            $"<one:Section name=\"Open\" ID=\"{SectionId}\" path=\"{NotebookPath}\\Open.one\" />"
+            + $"<one:SectionGroup name=\"OneNote_RecycleBin\" ID=\"{BinId}\" path=\"{NotebookPath}\\OneNote_RecycleBin\" isRecycleBin=\"true\" />");
+
+        Ok(await Tool().Publish(NotebookId, "w.onepkg", PublishFormatArgument.Onepkg, Ct));
+
+        Assert.Single(gateway.PublishCalls);
+    }
+
+    [Fact]
+    public async Task ANotebookWhoseOnlyLiveSectionIsInASectionGroup_IsPublished()
+    {
+        // Q1: sections at any depth count, inside section groups too.
+        NotebookSectionsXml(
+            $"<one:SectionGroup name=\"Group\" ID=\"{GroupId}\" path=\"{NotebookPath}\\Group\">"
+            + $"<one:SectionGroup name=\"Inner\" ID=\"{InnerGroupId}\" path=\"{NotebookPath}\\Group\\Inner\">"
+            + $"<one:Section name=\"Deep\" ID=\"{SectionId}\" path=\"{NotebookPath}\\Group\\Inner\\Deep.one\" />"
+            + "</one:SectionGroup></one:SectionGroup>");
+
+        Ok(await Tool().Publish(NotebookId, "w.onepkg", PublishFormatArgument.Onepkg, Ct));
+
+        Assert.Single(gateway.PublishCalls);
+    }
+
+    [Fact]
+    public async Task ANotebookEmptiedBeforeTheLock_IsNotSupported_AndNothingIsPublished()
+    {
+        var sectionReads = 0;
+        var hooked = new HookedGateway(gateway)
+        {
+            BeforeHierarchy = (id, scope) =>
+            {
+                if (id == NotebookId && scope == HierarchyScope.Sections && ++sectionReads == 2)
+                {
+                    NotebookSectionsXml(string.Empty);
+                }
+            },
+        };
+
+        var error = Error(await Tool(hooked).Publish(NotebookId, "w.onepkg", PublishFormatArgument.Onepkg, Ct), "NotSupported");
+
+        Assert.Equal(2, sectionReads);
+        Assert.Equal(PublishUseCase.NotebookNothingToPackUserAction, error.GetProperty("userAction").GetString());
+        await AssertRefusedAsync();
+    }
+
     [Theory]
     [InlineData(PublishFormatArgument.Pdf, "w.pdf")]
     [InlineData(PublishFormatArgument.Xps, "w.xps")]
@@ -1159,6 +1249,11 @@ public sealed class PublishToolTests : IDisposable
             + $"<one:Section name=\"Locked vault\" ID=\"{NestedLockedId}\" path=\"{NotebookPath}\\Group\\Inner.one\" encrypted=\"true\"{nested}{innerAvailable} />"
             + "</one:SectionGroup></one:Notebook>";
     }
+
+    /// <summary>W's sections-scope read with <paramref name="inner"/> as everything inside the notebook (backlog 65).</summary>
+    private void NotebookSectionsXml(string inner) =>
+        gateway.Hierarchies[(NotebookId, HierarchyScope.Sections)] = "<?xml version=\"1.0\"?>\n"
+            + $"<one:Notebook {Ns} name=\"W\" nickname=\"W\" ID=\"{NotebookId}\" path=\"{NotebookPath}\">{inner}</one:Notebook>";
 
     private void Section(string id, string name, string extra) =>
         Self(id, $"<one:Section {Ns} name=\"{name}\" ID=\"{id}\" path=\"{NotebookPath}\\{name}.one\" lastModifiedTime=\"{Date}\" {extra} />");

@@ -680,3 +680,9 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-journal-keeps-copies-of-attachments-and-recordings-plan.md`
   summary: A failed restore of a protected page can leave a decrypted temporary copy in %TEMP% without any fileCopyMayRemain notice (error results carry no warnings; the deferred delete after an abandoned write reports nothing).
   evidence: Quick review of backlog 40, 2026-12-03: DeleteAfterFailure ignores copies it couldn't delete; AD-21 and the README promise the user is told about such a copy.
+
+## Backlog 65 empty notebook package (2026-12-04)
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-exporting-or-opening-a-package-of-a-notebook-with-no-exportable-section-opens-a-onenote-dialog-plan.md`
+  summary: A notebook whose recycle bin holds a locked protected section fails a notebook package with `SectionLocked`, even when every live section could be packed; whether OneNote packs the recycle bin at all, and so whether that refusal is needed, is unprobed.
+  evidence: Backlog 65 Q4 (Phill, 2026-12-04, Inbox): out of scope. `RefuseASectionThatWouldBlockThePackageAsync` reads every section with `HierarchyNode.Sections`, recycle bin included, and runs the locked check before the new nothing-to-pack check.

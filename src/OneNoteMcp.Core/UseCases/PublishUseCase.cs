@@ -27,11 +27,13 @@ namespace OneNoteMcp.Core.UseCases;
 /// is <see cref="ErrorCode.SectionLocked"/>, and one holding a section with <c>areAllPagesAvailable</c> false is
 /// <see cref="ErrorCode.NotSupported"/>: packing either raises a modal dialog in OneNote that blocks the call, and a Yes to
 /// it drops those pages (the 3.7 sitting, S1 and S3; Phill, 2026-11-17). The flag marks a page stub added from another
-/// computer that never synced, which nothing on this PC can download (the backlog 10 sitting).</item>
+/// computer that never synced, which nothing on this PC can download (the backlog 10 sitting). After those checks, a
+/// notebook with no section outside its recycle bin is <see cref="ErrorCode.NotSupported"/> too: OneNote has nothing to
+/// pack and raises its modal "can't be saved as .onepkg" dialog, which blocks the call (backlog 65; Phill, 2026-12-04, Q1, Q2).</item>
 /// <item value="3">Steps 3 and 4, under the lock: a page is walked to its section again, a section re-read (locked is
 /// <see cref="ErrorCode.SectionLocked"/>, checked first; protected since step 1 needs the read grant too), a notebook re-read (it must
-/// still be one, else <see cref="ErrorCode.ObjectNotFound"/>, and hold no locked section and no unsynced page, as in
-/// step 1), the path is resolved again and
+/// still be one, else <see cref="ErrorCode.ObjectNotFound"/>, and hold no locked section, no unsynced page, and at least
+/// one section outside its recycle bin, as in step 1), the path is resolved again and
 /// must come out the same, with nothing at it (<see cref="ErrorCode.FileExists"/>), and the target's folder is created,
 /// because <c>Publish</c> into a missing folder raises a modal and blocks.</item>
 /// <item value="7">Step 7: <c>Publish</c> in the format, then the landing wait (<see cref="PublishedFile"/>) within
@@ -72,6 +74,14 @@ public sealed class PublishUseCase : IUseCase
     /// </summary>
     public const string NotebookNotDownloadedUserAction =
         "A page in that section was added on another computer and hasn't synced, so this PC can't download it and packing would leave it out. Sync it from the computer that added it, or delete its placeholder page in OneNote, then try again; or export the other sections one by one (get_hierarchy with scope sections lists them).";
+
+    /// <summary>
+    /// What to do with a notebook with no section outside its recycle bin (backlog 65: packing it raises OneNote's modal
+    /// "can't be saved as .onepkg" dialog, which blocks the call).
+    /// </summary>
+    public const string NotebookNothingToPackUserAction =
+        "This notebook has no section outside its recycle bin, so there is nothing to pack. Add a section to it (create_section) "
+        + "and try again, or export another notebook.";
 
     /// <summary>What to do with a section as EMF (the 3.13 sitting: it holds only the first page).</summary>
     public const string SectionEmfUserAction =
@@ -304,7 +314,8 @@ public sealed class PublishUseCase : IUseCase
                             : "Re-read the hierarchy (get_hierarchy) for a current section ID.");
                 }
 
-                // A section of the notebook may have been locked, or gained an unsynced page, since step 1.
+                // A section of the notebook may have been locked, or gained an unsynced page, since step 1, or the notebook
+                // emptied (backlog 65).
                 if (notebook)
                 {
                     await RefuseASectionThatWouldBlockThePackageAsync(ct).ConfigureAwait(false);
@@ -413,7 +424,11 @@ public sealed class PublishUseCase : IUseCase
         /// package without those pages; the flag marks a page stub that never synced from the computer that added it). Each
         /// names the section's ID only. A marked section needs no read grant (H1: the package keeps it encrypted); a section
         /// protected by its path alone is plaintext in the package, so it needs its read grant held at the call's start, and
-        /// the result warns <c>exportNotEncrypted</c> (Phill, 2026-11-17, 3.15 Q3).
+        /// the result warns <c>exportNotEncrypted</c> (Phill, 2026-11-17, 3.15 Q3). Last, a notebook with no section outside
+        /// its recycle bin (at any depth, in section groups too; an empty section counts) is <see cref="ErrorCode.NotSupported"/>:
+        /// OneNote has nothing to pack and raises its modal "can't be saved as .onepkg" dialog (backlog 65; Phill, 2026-12-04, Q1, Q2).
+        /// The checks above run first and keep their order, so a notebook whose only section is a locked one in the recycle
+        /// bin stays <see cref="ErrorCode.SectionLocked"/> (Q4, deferred).
         /// </summary>
         private async Task RefuseASectionThatWouldBlockThePackageAsync(CancellationToken ct)
         {
@@ -440,6 +455,16 @@ public sealed class PublishUseCase : IUseCase
             foreach (var byPath in sections.Where(protection.ByPathOnly))
             {
                 CheckReadGrant(byPath);
+            }
+
+            // Backlog 65: NotebookSections skips the OneNote_RecycleBin group, and the flag catches a recycled section elsewhere.
+            if (!XmlReads.Readable(() => NotebookSections.Find(xml), "GetHierarchy").Any(s => !s.InRecycleBin))
+            {
+                throw new OneNoteException(
+                    ErrorCode.NotSupported,
+                    $"Notebook {objectId} has no section outside its recycle bin, so there is nothing to pack, and the notebook wasn't exported.",
+                    userAction: NotebookNothingToPackUserAction,
+                    retryable: false);
             }
         }
 
