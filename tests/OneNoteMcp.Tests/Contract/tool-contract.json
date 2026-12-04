@@ -1,5 +1,5 @@
 {
-  "contractVersion": "0.11",
+  "contractVersion": "0.12",
   "envelope": {
     "outputSchema": {
       "type": "object",
@@ -665,6 +665,45 @@
                 ]
               },
               "default": null
+            },
+            "pageDates": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "pageId": {
+                    "type": "string"
+                  },
+                  "lastModifiedTime": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "pageId",
+                  "lastModifiedTime"
+                ]
+              },
+              "default": null
+            },
+            "pageDatesCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "default": null
+            },
+            "pageDatesResultId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             }
           },
           "required": [
@@ -1307,6 +1346,31 @@
             "default": 50
           }
         },
+        "additionalProperties": false
+      },
+      "outputSchema": "envelope",
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
+      }
+    },
+    {
+      "name": "list_protected_pages",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sectionId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sectionId"
+        ],
         "additionalProperties": false
       },
       "outputSchema": "envelope",

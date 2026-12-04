@@ -10,7 +10,7 @@ public sealed record StoredEvent(string ResultId, int TotalChars, StoreChange Ch
 /// <summary>
 /// What <see cref="ResultDelivery.Deliver"/> returns: the success to send, the store event when it stored one, and the
 /// events of the lists moved out of its header into results of their own (backlog 15's <c>meta.filtered</c>, then D189's
-/// <c>meta.withheld</c>), in the
+/// <c>meta.withheld</c>; or, for a result with no body, backlog 38's <c>meta.pageDates</c>), in the
 /// order they were stored, all before <paramref name="Stored"/>. Each is logged like the main one (AD-13).
 /// </summary>
 public sealed record DeliveryOutcome(ToolSuccess Success, StoredEvent? Stored, IReadOnlyList<StoredEvent> MovedLists)
@@ -50,6 +50,19 @@ public sealed class ResultDelivery
     public DeliveryOutcome Deliver(ToolSuccess success, ResultSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(success);
+        settings ??= store.Settings;
+        var inlineMax = settings.InlineMaxChars;
+
+        // Backlog 38: list_protected_pages has no body, only meta.pageDates. A list too long for the text block moves whole to
+        // a stored JSON array, as backlog 15's meta.filtered does, and keeps its count and resultId (AD-20, no loss).
+        if (success.Body is null
+            && success.Meta.PageDates is { Count: > 0 } dates
+            && measure.TextBlock(success) > inlineMax)
+        {
+            var list = StoreList(success.Meta.CorrelationId, dates, success.Grants ?? ResultGrants.None, settings);
+            var shortened = success with { Meta = success.Meta with { PageDates = null, PageDatesCount = dates.Count, PageDatesResultId = list.ResultId } };
+            return new DeliveryOutcome(shortened, null, [list]);
+        }
 
         // Only a read body is ever stored: never a read_result response or a scalar result.
         if (success.Source is not { } source || success.Body is not { } body)
@@ -57,8 +70,6 @@ public sealed class ResultDelivery
             return new DeliveryOutcome(success, null);
         }
 
-        settings ??= store.Settings;
-        var inlineMax = settings.InlineMaxChars;
         if (measure.TextBlock(success) <= inlineMax)
         {
             return new DeliveryOutcome(success, null);

@@ -106,6 +106,7 @@ public static class ServerSetup
         services.AddSingleton<ResultDelivery>();
         services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>()));
         services.AddSingleton<GetHierarchyUseCase>();
+        services.AddSingleton<ListProtectedPagesUseCase>();
         services.AddSingleton<GetHierarchyParentUseCase>();
         services.AddSingleton<GetSpecialLocationUseCase>();
         services.AddSingleton<GetHyperlinkToObjectUseCase>();
@@ -340,6 +341,7 @@ public static class ServerSetup
             .WithTools<QuickFilingTool>(EnvelopeJson.Options)
             .WithTools<ListGrantsTool>(EnvelopeJson.Options)
             .WithTools<ListJournalTool>(EnvelopeJson.Options)
+            .WithTools<ListProtectedPagesTool>(EnvelopeJson.Options)
             .WithTools<CreatePageTool>(EnvelopeJson.Options)
             .WithTools<UpdatePageContentTool>(EnvelopeJson.Options)
             .WithTools<DeletePageContentTool>(EnvelopeJson.Options)

@@ -36,6 +36,9 @@ namespace OneNoteMcp.Core.Results;
 /// (D189), as <see cref="WithheldCount"/> and <see cref="WithheldResultId"/>: a JSON array of the section IDs.
 /// <c>get_windows</c> (story 4.6) reports OneNote's open windows in <see cref="Windows"/>, an empty list when none is open.
 /// <c>list_journal</c> (backlog 27) reports the journal entries it lists in <see cref="JournalEntries"/>, an empty list when there are none.
+/// <c>list_protected_pages</c> (backlog 38) reports a protected section's pages in <see cref="PageDates"/>, ID and date only, an
+/// empty list for a locked section; a list too long for the text block moves to a stored result as <see cref="PageDatesCount"/>
+/// and <see cref="PageDatesResultId"/> (AD-20), a JSON array of the same items.
 /// They are null, and so omitted on the wire, on every other result.
 /// </summary>
 public sealed record ToolMeta(
@@ -65,7 +68,16 @@ public sealed record ToolMeta(
     IReadOnlyList<WindowListing>? Windows = null,
     int? WithheldCount = null,
     string? WithheldResultId = null,
-    IReadOnlyList<JournalListingEntry>? JournalEntries = null);
+    IReadOnlyList<JournalListingEntry>? JournalEntries = null,
+    IReadOnlyList<PageDate>? PageDates = null,
+    int? PageDatesCount = null,
+    string? PageDatesResultId = null);
+
+/// <summary>
+/// One page of a protected section as <c>list_protected_pages</c> shows it (AD-21 Page dates; backlog 38): its ID and its
+/// hierarchy <c>lastModifiedTime</c> as OneNote wrote it, null (so omitted) when OneNote gave none. Nothing else of the page.
+/// </summary>
+public sealed record PageDate(string PageId, string? LastModifiedTime);
 
 /// <summary>
 /// One recovery-journal entry as <c>list_journal</c> shows it (AD-8; backlog 27): its plain metadata only, never content, a file

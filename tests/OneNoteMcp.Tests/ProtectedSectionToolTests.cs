@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Xml.Linq;
 using OneNoteMcp.Core;
 using OneNoteMcp.Core.Access;
@@ -1117,6 +1118,73 @@ public abstract class ProtectedSectionToolTestsBase
         Assert.Contains($"GetPageContent:{V.VaultPageId}", h.Gateway.Calls);
         Assert.DoesNotContain(ToolWarnings.FileCopyMayRemain, Grants.WarningCodes(Grants.Ok(await h.Binary(V.VaultPageId))));
     }
+
+    // --- list_protected_pages (backlog 38) ----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ListProtectedPages_WithoutAGrant_ListsEachPagesIdAndDateOnly_SortedById_NeverAsking()
+    {
+        using var h = Harness();
+        var prompt = new FakePrompt(FakePrompt.Accept(V.VaultName, ReadGrantLifetime.Once));
+
+        var root = Grants.Ok(await h.ListProtectedPages(V.VaultId, prompt));
+
+        Assert.Equal([(V.VaultPageId, "2026-11-07T00:00:00.000Z"), (V.VaultPage2Id, "2026-11-07T00:00:00.000Z")], PageDates(root));
+        Assert.All(root.GetProperty("meta").GetProperty("pageDates").EnumerateArray(), p => Assert.Equal(["pageId", "lastModifiedTime"], p.EnumerateObject().Select(o => o.Name)));
+        Assert.Empty(Grants.WarningCodes(root));
+        Assert.Empty(prompt.Order);
+        Assert.Empty(h.Gateway.ContentCalls);
+        Assert.Equal([$"GetHierarchy:{V.VaultId}:{HierarchyScope.Pages}"], h.Gateway.Calls.Where(c => c.StartsWith("GetHierarchy:", StringComparison.Ordinal) && c.Contains(V.VaultId, StringComparison.Ordinal)));
+        Grants.AssertNothingLeaks(await h.ListProtectedPages(V.VaultId));
+        var raw = root.GetRawText();
+        Assert.DoesNotContain("pageLevel", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"tag\"", raw, StringComparison.Ordinal);
+        AssertNothingSaved(h);
+    }
+
+    [Fact]
+    public async Task ListProtectedPages_WithAGrant_ListsTheSame()
+    {
+        using var h = Harness();
+        var without = PageDates(Grants.Ok(await h.ListProtectedPages(V.VaultId)));
+        h.Grant(V.VaultPath, V.VaultId);
+
+        Assert.Equal(without, PageDates(Grants.Ok(await h.ListProtectedPages(V.VaultId))));
+    }
+
+    [Fact]
+    public async Task ListProtectedPages_OfALockedVault_IsAnEmptyList_WithSectionLocked_AndNoId()
+    {
+        using var h = Harness(locked: true);
+
+        var root = Grants.Ok(await h.ListProtectedPages(V.VaultId));
+
+        Assert.Empty(PageDates(root));
+        Assert.Equal([ToolWarnings.SectionLocked], Grants.WarningCodes(root));
+        Assert.DoesNotContain(V.VaultPageId, root.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(V.OpenSectionId, ListProtectedPagesUseCase.NotProtectedUserAction)]
+    [InlineData(V.VaultPageId, ListProtectedPagesUseCase.NotASectionUserAction)]
+    [InlineData(V.NotebookId, ListProtectedPagesUseCase.NotASectionUserAction)]
+    [InlineData(V.GroupId, ListProtectedPagesUseCase.NotASectionUserAction)]
+    [InlineData("", ListProtectedPagesUseCase.NotASectionUserAction)]
+    public async Task ListProtectedPages_OfAnythingButAProtectedSection_IsInvalidArgument(string id, string userAction)
+    {
+        using var h = Harness();
+
+        var result = await h.ListProtectedPages(id);
+
+        var error = Envelope.Error(result);
+        Assert.Equal("InvalidArgument", error.GetProperty("code").GetString());
+        Assert.Equal(userAction, error.GetProperty("userAction").GetString());
+        Grants.AssertNothingLeaks(result);
+    }
+
+    private static List<(string Id, string? Date)> PageDates(JsonElement root) =>
+        [.. root.GetProperty("meta").GetProperty("pageDates").EnumerateArray()
+            .Select(p => (p.GetProperty("pageId").GetString()!, p.TryGetProperty("lastModifiedTime", out var d) ? d.GetString() : null))];
 
     private static SettingsSnapshot ReadAccess_NoSettings() => new SettingsStore(Path.Combine(Path.GetTempPath(), "onenote-mcp-tests", "absent", "settings.json")).Read();
 
