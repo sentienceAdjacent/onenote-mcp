@@ -8,7 +8,7 @@ namespace OneNoteMcp.Core.Journal;
 /// <summary>
 /// One recovery-journal entry (AD-8), in AD-10's format: <c>{schemaVersion, entryId, correlationId, operation,
 /// operationClass, snapshotKind, objectId, notebookId, notebookPath, notebookName, parentId, parentNamePath, sectionKey?,
-/// protected?, recycleBinId?, title, takenAtUtc, binaryComplete, missingBinary[], xml | backupFile}</c>.
+/// protected?, recycleBinId?, title, takenAtUtc, binaryComplete, missingBinary[], xml | backupFile, keptFiles[]?}</c>.
 /// <para>Optional members are left out when null, and a reader ignores members it doesn't know, so a later story can add
 /// a member to <c>schemaVersion</c> 1 without breaking older readers (epic 5.5's recycle-bin page ID).</para>
 /// <para>An entry from a password-protected section carries <see cref="SectionKey"/>; on disk its <see cref="Title"/> and
@@ -108,6 +108,14 @@ public sealed record JournalEntry
     /// own file name with <c>.one</c> in place of <c>.json.gz</c> (AD-8, story 5.6). Never set by a page or hierarchy snapshot.
     /// </summary>
     public string? BackupFile { get; init; }
+
+    /// <summary>
+    /// A page delete's entry only (backlog 40): the attachments and recordings whose bytes the journal kept, each in
+    /// <c>files\{entry name without .json.gz}.{index}.bin</c> (<see cref="JournalFiles.CopyName"/>), DPAPI-encrypted for a
+    /// protected entry. Absent on every other entry, older ones included, which restore as before. Written after
+    /// <see cref="Xml"/> and <see cref="BackupFile"/>, so a reader that stops at <c>xml</c> never reaches it (AD-10).
+    /// </summary>
+    public IReadOnlyList<KeptFile>? KeptFiles { get; init; }
 
     /// <summary>
     /// The entry's JSON: camelCase members, nulls left out, unknown members ignored on read, dates as UTC ISO-8601. The

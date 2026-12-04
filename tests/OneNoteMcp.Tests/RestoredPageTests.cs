@@ -52,6 +52,28 @@ public sealed class RestoredPageTests : IDisposable
         Assert.Throws<OneNoteXmlException>(() => RestoredPage.Build($"<one:Section xmlns:one=\"{OneNoteXml.Namespace2013}\" />", NewPageId, _ => true));
 
     [Fact]
+    public void Build_PerElement_SendsAKeptCopysPathInPlaceOfPathCache_ByIndex_AndDropsWhatGetsNull()
+    {
+        // Backlog 40: index 0 has a kept copy, 1 falls back to its own pathCache (Q7), 2 gets nothing, 3 has no pathCache but a copy.
+        var xml = WithFiles(("InsertedFile", "C:\\a\\a.docx", "old-a"), ("MediaFile", "C:\\a\\m.wma", "old-m"), ("InsertedFile", "C:\\a\\b.docx", "old-b"), ("InsertedFile", "C:\\a\\c.docx", null));
+        var asked = new List<(int, string?)>();
+
+        var built = RestoredPage.Build(xml, NewPageId, (index, pathCache) =>
+        {
+            asked.Add((index, pathCache));
+            return index switch { 0 => "new-a", 1 => pathCache, 3 => "new-c", _ => null };
+        });
+
+        Assert.Equal([(0, "old-a"), (1, "old-m"), (2, "old-b"), (3, (string?)null)], asked);
+        var files = XDocument.Parse(built.Xml).Root!.Descendants().Where(e => e.Name == One + "InsertedFile" || e.Name == One + "MediaFile").ToList();
+        Assert.Equal(["new-a", "old-m", "new-c"], files.Select(f => (string?)f.Attribute("pathCache")));
+        Assert.All(files, f => Assert.Null(f.Attribute("pathSource")));
+        Assert.Equal(3, built.KeptFiles);
+        Assert.Equal(1, built.Dropped[RestoredPage.AttachmentKind]);
+        Assert.Empty(SchemaValidation.Problems(built.Xml));
+    }
+
+    [Fact]
     public void Build_InsertedFiles_LosePathSource_AndAreKeptOnlyWhenThePredicateAcceptsPathCache()
     {
         var xml = WithFiles(("InsertedFile", "C:\\a\\keep.docx", "keep"), ("InsertedFile", "C:\\a\\drop.docx", "drop"), ("MediaFile", "C:\\a\\m.mp3", "dropmedia"), ("InsertedFile", "C:\\a\\none.docx", null));

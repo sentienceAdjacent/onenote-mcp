@@ -56,9 +56,22 @@ public static class RestoredPage
     /// </summary>
     public static RestoredPageXml Build(string snapshotXml, string newPageId, Func<string, bool> keepPathCache, bool keepFiles = true)
     {
+        ArgumentNullException.ThrowIfNull(keepPathCache);
+        return Build(snapshotXml, newPageId, (_, pathCache) => !string.IsNullOrEmpty(pathCache) && keepPathCache(pathCache) ? pathCache : null, keepFiles);
+    }
+
+    /// <summary>
+    /// <see cref="Build(string, string, Func{string, bool}, bool)"/> with the choice made per element (backlog 40):
+    /// <paramref name="pathCacheFor"/> gets each <c>one:InsertedFile</c> and <c>one:MediaFile</c>'s index among the page's
+    /// such elements in document order (<see cref="ImageCount.Files"/>) and its <c>pathCache</c> (null when it has none), and
+    /// returns the <c>pathCache</c> to send in its place (a kept copy's new temporary file, or the old one when the temp
+    /// rule keeps it), or null to drop and count the element.
+    /// </summary>
+    public static RestoredPageXml Build(string snapshotXml, string newPageId, Func<int, string?, string?> pathCacheFor, bool keepFiles = true)
+    {
         ArgumentNullException.ThrowIfNull(snapshotXml);
         ArgumentNullException.ThrowIfNull(newPageId);
-        ArgumentNullException.ThrowIfNull(keepPathCache);
+        ArgumentNullException.ThrowIfNull(pathCacheFor);
         if (OneNoteXml.HasDoctype(snapshotXml))
         {
             throw new OneNoteXmlException("The snapshot XML has a DOCTYPE.");
@@ -69,8 +82,10 @@ public static class RestoredPage
         var dropped = new Dictionary<string, int>(StringComparer.Ordinal);
         var kept = 0;
 
+        var index = -1;
         foreach (var file in root.Descendants().Where(e => e.Name == OneNoteXml.One + "InsertedFile" || e.Name == OneNoteXml.One + "MediaFile").ToList())
         {
+            index++; // counted for every element, as the snapshot numbered its copies
             if (file.Parent is null)
             {
                 continue; // inside a file already dropped
@@ -78,8 +93,9 @@ public static class RestoredPage
 
             file.Attribute("pathSource")?.Remove();
             var pathCache = (string?)file.Attribute("pathCache");
-            if (keepFiles && !string.IsNullOrEmpty(pathCache) && keepPathCache(pathCache))
+            if (keepFiles && pathCacheFor(index, string.IsNullOrEmpty(pathCache) ? null : pathCache) is { Length: > 0 } send)
             {
+                file.SetAttributeValue("pathCache", send);
                 kept++;
                 continue;
             }

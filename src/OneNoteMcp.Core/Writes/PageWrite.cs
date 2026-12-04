@@ -198,11 +198,24 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
         ? string.Create(CultureInfo.InvariantCulture, $"The page as it was before this write is in journal entry {entryId:D} (restore_from_journal).")
         : null;
 
+    /// <summary>
+    /// Backlog 40 (Q1): whether step 6's snapshot also keeps a copy of the page's attachments and recordings. False by
+    /// default (<c>update_page_content</c> never copies); a page's soft delete and a <c>delete_page_content</c> of an
+    /// Outline holding one say true.
+    /// </summary>
+    protected virtual bool CopiesFiles => false;
+
     public override async Task SnapshotAsync(CancellationToken ct)
     {
-        var written = await Services.Snapshot.TakeAsync(new PageSnapshotRequest(CorrelationId, Operation, Class, PageId, BasicXml, Services.ReadAccess.Protection()), ct).ConfigureAwait(false);
+        var written = await Services.Snapshot.TakeAsync(new PageSnapshotRequest(CorrelationId, Operation, Class, PageId, BasicXml, Services.ReadAccess.Protection(), CopiesFiles), ct).ConfigureAwait(false);
         JournalEntryId = written.EntryId;
         JournalFile = written;
+
+        // Q8: what the entry didn't keep, as one warning in step order (counts only, AD-13).
+        if (Services.Snapshot.Copies.Warning(written.FilesNotKept, $"of page {PageId}") is { } notKept)
+        {
+            warnings.Add(notKept);
+        }
     }
 
     /// <summary>
@@ -1147,6 +1160,10 @@ public sealed class DeletePageContentWrite : PageWrite
         expectedLastModified = CheckBasis(basis, [objectId]);
         return Task.CompletedTask;
     }
+
+    /// <summary>Q1 (b), backlog 40: when the Outline deleted holds an attachment or recording, the whole page's files are kept.</summary>
+    protected override bool CopiesFiles =>
+        XmlReads.Readable(() => PageWriteCheck.HoldsFiles(BasicXml, objectId), $"GetPageContent({PageId})");
 
     public override async Task<PageWriteResult> CallAsync(CancellationToken ct)
     {

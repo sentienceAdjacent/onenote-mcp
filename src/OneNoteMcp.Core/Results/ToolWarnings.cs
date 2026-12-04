@@ -87,11 +87,20 @@ public static class ToolWarnings
 
     /// <summary>
     /// <c>restore_from_journal</c> restored the page without some of its binaries: images the snapshot lacked, and each
-    /// attachment, media file or other object it couldn't send (no temporary copy left, a path outside the temp folder,
-    /// or refused by OneNote) (AD-8; 2.11 plan Q2), or each image, attachment or media file that was sent but wasn't on the
-    /// new page when it was re-read (backlog 35). Counts by kind only, never IDs or content.
+    /// attachment, media file or other object it couldn't send (no copy kept by the journal and no temporary copy left, a
+    /// path outside the temp folder, or refused by OneNote) (AD-8; 2.11 plan Q2; backlog 40), or each image, attachment or
+    /// media file that was sent but wasn't on the new page when it was re-read (backlog 35). Counts by kind only, never IDs
+    /// or content.
     /// </summary>
     public const string BinaryMissing = "binaryMissing";
+
+    /// <summary>
+    /// Backlog 40 (Q8): a page delete's journal entry didn't keep a copy of some of the page's attachments or recordings:
+    /// over a size limit (50 MB per file, 200 MB per entry), the journal's copies full (500 MB in all, or less than 1 GB
+    /// free on its drive), or OneNote's copy couldn't be read or checked. Built at the snapshot but carried only by a delete's success result (a failed call's error has no warnings), and worded so it holds either way. Counts by kind and reason only,
+    /// never a path, a file name or content (AD-13).
+    /// </summary>
+    public const string FilesNotKept = "filesNotKept";
 
     /// <summary>
     /// <c>restore_from_journal</c> couldn't use the entry's <c>parentId</c>, so it restored the page into the section at

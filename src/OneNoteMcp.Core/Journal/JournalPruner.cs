@@ -18,6 +18,9 @@ public sealed record JournalPruneResult(
     int Failed)
 {
     public string? SkippedReason { get; init; }
+
+    /// <summary>Copies of attachments and recordings removed (backlog 40): with their entry, or left without one past the retention age.</summary>
+    public int RemovedCopies { get; init; }
 }
 
 /// <summary>
@@ -33,8 +36,13 @@ public sealed record JournalPruneResult(
 /// size counts toward the cap with its entry's, and it goes when its entry goes. A backup with no entry (left by a delete
 /// that failed after <c>Publish</c>, or a crash before the entry was written) goes once its name's timestamp is past the
 /// retention age, and counts in <see cref="JournalPruneResult.RemovedByAge"/>.
-/// Only journal-named files at the folder's top level, and backup-named files at the top level of its <c>backups</c>
-/// folder, are ever touched (<see cref="JournalFiles"/>). Other processes write
+/// A copy of an attachment or recording in the <c>files</c> folder (backlog 40) also belongs to the entry of the same name and
+/// goes when it goes, but its size never counts toward the cap (Q3: copies have their own 500 MB, enforced when they are
+/// made, so they never push out an entry). A copy with no entry goes once past the retention age, and a copy's temporary
+/// file a day after its name's timestamp; both count in <see cref="JournalPruneResult.RemovedCopies"/> or
+/// <see cref="JournalPruneResult.RemovedTemp"/>.
+/// Only journal-named files at the folder's top level, and backup-named or copy-named files at the top level of its
+/// <c>backups</c> or <c>files</c> folder, are ever touched (<see cref="JournalFiles"/>). Other processes write
 /// and prune the same folder, so a file that vanishes meanwhile is skipped, and a file that can't be removed is counted
 /// in <see cref="JournalPruneResult.Failed"/> and left. It never throws for a file or the folder; a missing folder is an
 /// empty journal.
@@ -92,6 +100,33 @@ public sealed class JournalPruner
             }
         }
 
+        // Copies, by the name of the entry each belongs to (backlog 40); their temporary files with the entries' own.
+        var copies = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var copyTimes = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in List(Path.Combine(journal.Path, JournalFiles.FilesFolderName)))
+        {
+            var name = Path.GetFileName(path);
+            if (!JournalFiles.TryParseTimestamp(name, out var takenAtUtc))
+            {
+                continue;
+            }
+
+            if (JournalFiles.IsCopyTemp(name))
+            {
+                temps.Add((path, takenAtUtc));
+            }
+            else if (JournalFiles.EntryNameOfCopy(name) is { } entryName)
+            {
+                if (!copies.TryGetValue(entryName, out var list))
+                {
+                    copies[entryName] = list = [];
+                    copyTimes[entryName] = takenAtUtc;
+                }
+
+                list.Add(path);
+            }
+        }
+
         foreach (var path in List(journal.Path))
         {
             var name = Path.GetFileName(path);
@@ -122,8 +157,35 @@ public sealed class JournalPruner
             ? a.TakenAtUtc.CompareTo(b.TakenAtUtc)
             : string.CompareOrdinal(a.Name, b.Name));
 
-        int removedByAge = 0, removedBySize = 0, removedTemp = 0, failed = 0;
+        int removedByAge = 0, removedBySize = 0, removedTemp = 0, failed = 0, removedCopies = 0;
         long removedBytes = 0;
+
+        // An entry's copies go with it (backlog 40); returns how many couldn't be removed (orphans for a later prune).
+        int RemoveCopies(string entryName)
+        {
+            if (!copies.Remove(entryName, out var paths))
+            {
+                return 0;
+            }
+
+            var stuck = 0;
+            foreach (var path in paths)
+            {
+                switch (Remove(path))
+                {
+                    case true:
+                        removedCopies++;
+                        break;
+                    case null:
+                        stuck++;
+                        break;
+                }
+            }
+
+            return stuck;
+        }
+
+        var entryNames = entries.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // 1. Retention, by the name's timestamp.
         // A retention longer than the calendar reaches back keeps everything rather than overflowing.
@@ -140,6 +202,7 @@ public sealed class JournalPruner
             else if (Remove(entry.Path) is { } removed)
             {
                 failed += RemoveBackup(entry.Backup);
+                failed += RemoveCopies(entry.Name);
                 if (removed)
                 {
                     removedByAge++;
@@ -168,7 +231,13 @@ public sealed class JournalPruner
             }
         }
 
-        // 2. The size cap, oldest first, never the newest entry.
+        // Copies whose entry is gone (a failed entry write, a crash), once past the retention age (backlog 40).
+        foreach (var orphan in copies.Keys.Where(name => !entryNames.Contains(name) && copyTimes[name] < cutoff).ToList())
+        {
+            failed += RemoveCopies(orphan);
+        }
+
+        // 2. The size cap, oldest first, never the newest entry. Copies don't count (Q3).
         var cap = journal.MaxSizeMB * BytesPerMB;
         var total = kept.Sum(e => e.Bytes);
         var index = 0;
@@ -179,6 +248,7 @@ public sealed class JournalPruner
             {
                 case true:
                     failed += RemoveBackup(entry.Backup);
+                    failed += RemoveCopies(entry.Name);
                     removedBySize++;
                     removedBytes += entry.Bytes;
                     total -= entry.Bytes;
@@ -187,6 +257,7 @@ public sealed class JournalPruner
                 case false:
                     // Vanished: another process pruned it.
                     failed += RemoveBackup(entry.Backup);
+                    failed += RemoveCopies(entry.Name);
                     total -= entry.Bytes;
                     kept.RemoveAt(index);
                     break;
@@ -211,7 +282,7 @@ public sealed class JournalPruner
             }
         }
 
-        return new JournalPruneResult(kept.Count, kept.Sum(e => e.Bytes), removedByAge, removedBySize, removedBytes, removedTemp, failed);
+        return new JournalPruneResult(kept.Count, kept.Sum(e => e.Bytes), removedByAge, removedBySize, removedBytes, removedTemp, failed) { RemovedCopies = removedCopies };
     }
 
     /// <summary>Removes an entry's backup, if it has one, with its entry; returns 1 when it couldn't be removed (it is then an orphan for a later prune).</summary>

@@ -426,9 +426,11 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
         switch (target?.Kind)
         {
             case HierarchyKind.Page:
+                // Backlog 40 (Q1): the page's attachments and recordings are kept with its entry.
                 var page = await services.PageSnapshot.TakeAsync(
-                    new PageSnapshotRequest(correlationId, OperationName, OperationClass.PermanentDelete, objectId, basicXml ?? string.Empty, services.ReadAccess.Protection()), ct).ConfigureAwait(false);
+                    new PageSnapshotRequest(correlationId, OperationName, OperationClass.PermanentDelete, objectId, basicXml ?? string.Empty, services.ReadAccess.Protection(), CopyFiles: true), ct).ConfigureAwait(false);
                 JournalEntryId = page.EntryId;
+                AddFilesNotKept(page.FilesNotKept, $"of page {objectId}");
                 break;
 
             case HierarchyKind.SectionGroup:
@@ -439,16 +441,20 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
 
             case HierarchyKind.Section:
                 // Q3 b: every page first, in section order, before Publish; any failure and nothing is deleted.
+                // Backlog 40 (Q2): each page's entry keeps its files too, within the same limits.
                 var entries = new List<Guid>(pageIds.Count);
+                var notKept = new List<MissingBinary>();
                 foreach (var pageId in pageIds)
                 {
                     var basic = await services.Gateway.GetPageContentAsync(pageId, PageInfo.Basic, ct).ConfigureAwait(false);
                     var written = await services.PageSnapshot.TakeAsync(
-                        new PageSnapshotRequest(correlationId, OperationName, OperationClass.PermanentDelete, pageId, basic, services.ReadAccess.Protection()), ct).ConfigureAwait(false);
+                        new PageSnapshotRequest(correlationId, OperationName, OperationClass.PermanentDelete, pageId, basic, services.ReadAccess.Protection(), CopyFiles: true), ct).ConfigureAwait(false);
                     entries.Add(written.EntryId);
+                    notKept.AddRange(written.FilesNotKept);
                 }
 
                 PageEntryIds = entries;
+                AddFilesNotKept(notKept, $"on the pages of section {objectId}");
                 var entry = await services.HierarchySnapshot.EntryAsync(
                     new HierarchySnapshotRequest(correlationId, OperationName, OperationClass.PermanentDelete, objectId, containerXml ?? string.Empty, services.ReadAccess.Protection()),
                     JournalEntry.OnenoteBackupKind,
@@ -468,6 +474,15 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
 
         // Just before step 7, under the lock: the grants again, since a revoke may have landed during a long backup.
         RecheckGrants();
+    }
+
+    /// <summary>Q8 (backlog 40): one <c>filesNotKept</c> warning for what the page entries didn't keep, counts only.</summary>
+    private void AddFilesNotKept(IReadOnlyList<MissingBinary> notKept, string whose)
+    {
+        if (services.PageSnapshot.Copies.Warning(notKept, whose) is { } warning)
+        {
+            warnings.Add(warning);
+        }
     }
 
     /// <summary>

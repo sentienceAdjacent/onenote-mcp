@@ -350,6 +350,115 @@ public sealed class JournalTests : IDisposable
         Assert.Equal(1, result.Kept);
     }
 
+    // --- Copies of attachments and recordings (backlog 40) -------------------------------------------------------------
+
+    [Fact]
+    public void CopyName_IsTheEntrysNameWithItsIndex_AndMapsBack()
+    {
+        var entry = JournalFiles.EntryName(Now, 77, Guid.NewGuid());
+        var copy = JournalFiles.CopyName(entry, 12);
+
+        Assert.Equal(entry[..^".json.gz".Length] + ".12.bin", copy);
+        Assert.True(JournalFiles.IsCopy(copy));
+        Assert.False(JournalFiles.IsEntry(copy));
+        Assert.False(JournalFiles.IsBackup(copy));
+        Assert.False(JournalFiles.IsCopy(entry));
+        Assert.False(JournalFiles.IsCopy("0000082B.bin"));
+        Assert.False(JournalFiles.IsCopy(entry[..^".json.gz".Length] + ".01.bin"));
+        Assert.Equal(entry, JournalFiles.EntryNameOfCopy(copy));
+        Assert.True(JournalFiles.IsCopyTemp(JournalFiles.CopyTempName(copy)));
+        Assert.False(JournalFiles.IsCopy(JournalFiles.CopyTempName(copy)));
+        Assert.True(JournalFiles.TryParseTimestamp(copy, out var at));
+        Assert.Equal(Now, at);
+        Assert.True(JournalFiles.TryParseTimestamp(JournalFiles.CopyTempName(copy), out at));
+        Assert.Equal(Now, at);
+    }
+
+    [Fact]
+    public void Prune_CopiesGoWithTheirEntry_PastRetention_AndAreNotCounted_AsKeptBytes()
+    {
+        var old = Seed(Now.AddDays(-31), 10);
+        var oldCopies = new[] { SeedCopy(old, 0, 100), SeedCopy(old, 1, 100) };
+        var recent = Seed(Now.AddDays(-29), 10);
+        var recentCopy = SeedCopy(recent, 0, 100);
+
+        var result = Pruner(retentionDays: 30).Prune();
+
+        Assert.False(File.Exists(old));
+        Assert.All(oldCopies, c => Assert.False(File.Exists(c)));
+        Assert.True(File.Exists(recent));
+        Assert.True(File.Exists(recentCopy));
+        Assert.Equal((1, 10L, 1, 10L, 2), (result.RemovedByAge, result.RemovedBytes, result.Kept, result.KeptBytes, result.RemovedCopies));
+    }
+
+    [Fact]
+    public void Prune_CopiesDontCountTowardTheSizeCap_SoNoEntryIsRemovedForThem()
+    {
+        const int KB600 = 600 * 1024;
+        var oldest = Seed(Now.AddHours(-2), 10);
+        var oldestCopy = SeedCopy(oldest, 0, KB600);
+        var newest = Seed(Now.AddHours(-1), 10);
+        SeedCopy(newest, 0, KB600);
+
+        var result = Pruner(maxSizeMB: 1).Prune();
+
+        Assert.True(File.Exists(oldest));
+        Assert.True(File.Exists(oldestCopy));
+        Assert.Equal((0, 2), (result.RemovedBySize, result.Kept));
+    }
+
+    [Fact]
+    public void Prune_AnEntryRemovedForTheSizeCap_TakesItsCopies()
+    {
+        const int KB600 = 600 * 1024;
+        var oldest = Seed(Now.AddHours(-2), KB600);
+        var oldestCopy = SeedCopy(oldest, 3, 10);
+        Seed(Now.AddHours(-1), KB600);
+
+        var result = Pruner(maxSizeMB: 1).Prune();
+
+        Assert.False(File.Exists(oldest));
+        Assert.False(File.Exists(oldestCopy));
+        Assert.Equal((1, 1), (result.RemovedBySize, result.RemovedCopies));
+    }
+
+    [Fact]
+    public void Prune_ACopyWithNoEntry_GoesOncePastRetention_ATempCopyAfterADay_StrangersStay()
+    {
+        var orphanOld = SeedCopy(Path.Combine(Folder, JournalFiles.EntryName(Now.AddDays(-31), 77, Guid.NewGuid())), 0, 50);
+        var orphanYoung = SeedCopy(Path.Combine(Folder, JournalFiles.EntryName(Now.AddMinutes(-5), 77, Guid.NewGuid())), 0, 50);
+        var tempOld = SeedCopy(Path.Combine(Folder, JournalFiles.EntryName(Now.AddDays(-2), 77, Guid.NewGuid())), 0, 50, temporary: true);
+        var tempYoung = SeedCopy(Path.Combine(Folder, JournalFiles.EntryName(Now.AddHours(-1), 77, Guid.NewGuid())), 0, 50, temporary: true);
+        var stranger = Path.Combine(Folder, JournalFiles.FilesFolderName, "0000082B.bin");
+        File.WriteAllText(stranger, "not ours");
+
+        var result = Pruner(retentionDays: 30).Prune();
+
+        Assert.False(File.Exists(orphanOld));
+        Assert.True(File.Exists(orphanYoung));
+        Assert.False(File.Exists(tempOld));
+        Assert.True(File.Exists(tempYoung));
+        Assert.True(File.Exists(stranger));
+        Assert.Equal((1, 1, 0), (result.RemovedCopies, result.RemovedTemp, result.RemovedByAge));
+    }
+
+    [Fact]
+    public void KeptFiles_IsWrittenAfterXml_AndOlderReadersIgnoreIt()
+    {
+        var entry = new JournalEntry
+        {
+            EntryId = Guid.NewGuid(),
+            TakenAtUtc = Now,
+            Xml = "<x/>",
+            KeptFiles = [new KeptFile(0, "{O}{1}{B0}", "attachment", 5, "ab")],
+        };
+        var path = new JournalStore(Store.Read).Write(entry).Path;
+
+        var names = Raw(path).Select(p => p.Key).ToList();
+        Assert.True(names.IndexOf("keptFiles") > names.IndexOf("xml"));
+        Assert.Equal(entry.KeptFiles, JournalStore.Read(path).KeptFiles);
+    }
+
     // --- Backups (story 5.6, AD-8) -----------------------------------------------------------------------------------
 
     [Fact]
@@ -757,6 +866,18 @@ public sealed class JournalTests : IDisposable
 
     private void WriteJournalSettings(int retentionDays = 30, int maxSizeMB = 2048) =>
         File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new { schemaVersion = 1, journal = new { path = Folder, retentionDays, maxSizeMB } }));
+
+    /// <summary>Copy <paramref name="index"/> of <paramref name="bytes"/> bytes for the entry at <paramref name="entryPath"/> (which needn't exist), in <c>files</c>.</summary>
+    private string SeedCopy(string entryPath, int index, int bytes, bool temporary = false)
+    {
+        var folder = Path.Combine(Folder, JournalFiles.FilesFolderName);
+        Directory.CreateDirectory(folder);
+        var name = JournalFiles.CopyName(Path.GetFileName(entryPath), index);
+        var path = Path.Combine(folder, temporary ? JournalFiles.CopyTempName(name) : name);
+        using var file = new FileStream(path, FileMode.CreateNew);
+        file.SetLength(bytes);
+        return path;
+    }
 
     /// <summary>A backup of <paramref name="bytes"/> bytes for the entry at <paramref name="entryPath"/> (which needn't exist), in <c>backups</c>.</summary>
     private string SeedBackup(string entryPath, int bytes)
