@@ -111,17 +111,15 @@ public sealed class HierarchyToolsIntegrationTests : IDisposable
     }
 
     /// <summary>
-    /// MCP Test's only lockable section is story 17's <c>Ballast Vault</c>, which the owner password-protects by hand: the
-    /// warnings are exactly one <c>sectionLocked</c> per locked section in the XML, each naming its ID, and every
-    /// locked section is the Vault. Passes with the Vault locked, unlocked or absent.
+    /// MCP Test can hold several password-protected sections (story 17's <c>Ballast Vault</c>, and others earlier probes
+    /// left, such as 5.4's): the warnings are exactly one <c>sectionLocked</c> per locked section in the XML, each naming
+    /// its ID, whichever sections they are. Passes with any of them locked, unlocked or absent.
     /// </summary>
     private static void AssertLockedWarnings(string xml, JsonElement warnings, string call)
     {
         var locked = XDocument.Parse(xml).Descendants(OneNoteXml.One + "Section")
             .Where(s => (string?)s.Attribute("locked") is "true" or "1")
             .ToList();
-        Assert.All(locked, s => Assert.Equal(BallastContent.VaultSectionName, (string?)s.Attribute("name")));
-
         // Story 1.20: a pages-scope read also carries a readNotGranted warning for its withheld protected sections (AD-21; one for all, backlog 15).
         Assert.All(warnings.EnumerateArray(), w => Assert.Contains(w.GetProperty("code").GetString(), new[] { "sectionLocked", "readNotGranted" }));
         var list = warnings.EnumerateArray().Where(w => w.GetProperty("code").GetString() == "sectionLocked").ToList();

@@ -204,12 +204,13 @@ public sealed class MergeSectionsIntegrationTests(ITestOutputHelper output) : ID
         await TestNotebook.UpdateHierarchyAsync(run.Com, level, created.ToHashSet(StringComparer.Ordinal), throwaways, "UpdateHierarchy(3.6 subpage level)", Ct);
         Assert.Equal(2, HierarchyTarget.Read(await run.Gateway.GetHierarchyAsync(source, CoreScope.Children, Ct)).Children.Single(c => c.Id == subpage).PageLevel);
 
-        // AD-17: a node's date can move about a second after a hierarchy write; let it settle before reading the basis.
-        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        // AD-17, backlog 56: a node's date can move a few seconds after a hierarchy write; the basis is the settled one.
+        var basis = new PageBasisArgument(await SettledDate.WaitAsync(async () => (await NodeBasisAsync(run, source)).LastModifiedTime ?? throw new InvalidOperationException($"{source} has no lastModifiedTime."), source, Ct));
         var calls = run.Gateway.MergeSectionsCalls;
         var entriesBefore = EntryCount(run);
-        var result = await Tool(run).MergeSections(source, destination, await NodeBasisAsync(run, source), Ct);
-        Assert.Equal(calls + 1, run.Gateway.MergeSectionsCalls);
+        var result = await Tool(run).MergeSections(source, destination, basis, Ct);
+        output.WriteLine($"RESULT {name} call: {(result.IsError == true ? Code(result) : "ok")}");
+        Assert.True(calls + 1 == run.Gateway.MergeSectionsCalls, $"{name}: MergeSections wasn't sent; the tool returned {Code(result) ?? "ok"}");
         var root = result.StructuredContent!.Value;
 
         if (result.IsError == true)
