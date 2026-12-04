@@ -1,6 +1,6 @@
 ---
 title: 'Do font colours shift lighter on the first write?'
-type: 'spike'
+type: 'chore'
 ticket: '53'
 created: '2026-12-03'
 status: 'done'
