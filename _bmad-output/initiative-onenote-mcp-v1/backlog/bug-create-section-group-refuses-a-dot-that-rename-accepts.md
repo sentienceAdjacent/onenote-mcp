@@ -11,6 +11,9 @@ hitl: true
 risk: low
 severity: P3
 estimate: ""
+tracker_id: 233
+remote: https://github.com/sentienceAdjacent/onenote-mcp/issues/233
+tracker_status: backlog
 ---
 
 # create_section_group refuses a dot that rename accepts

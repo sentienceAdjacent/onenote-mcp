@@ -11,6 +11,9 @@ hitl: true
 risk: medium
 severity: P2
 estimate: ""
+tracker_id: 234
+remote: https://github.com/sentienceAdjacent/onenote-mcp/issues/234
+tracker_status: backlog
 ---
 
 # A local link that is really a junction to a network share skips the link dialog
