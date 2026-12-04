@@ -6,7 +6,7 @@ Thanks for your interest. Issues and pull requests are welcome. Every change goe
 
 - For anything bigger than a small fix, open an issue first so we can agree on the approach.
 - Build and test with `dotnet build OneNoteMcp.slnx -warnaserror` and `dotnet test tests/OneNoteMcp.Tests`. CI runs the same.
-- Tests that need a real OneNote are opt-in (`ONENOTE_MCP_INTEGRATION=1`). Run them only against a throwaway notebook, never your own notes.
+- Tests that need a real OneNote are opt-in (`ONENOTE_MCP_INTEGRATION=1`). Run them only against a throwaway notebook, never your own notes. Before a full run, follow the [integration pre-run checklist](tests/OneNoteMcp.Integration/README.md).
 - Never commit note content, notebook names, or anything else from your own OneNote.
 
 ## Contributor agreement
