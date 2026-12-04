@@ -3,7 +3,7 @@ title: "List a protected section's page IDs and dates without a read grant"
 type: 'feature'
 ticket: '38'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
