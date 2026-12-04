@@ -3,7 +3,7 @@ title: "keepColoursInDarkMode as a Claude Code plugin option"
 type: 'feature'
 ticket: '63'
 created: '2026-12-03'
-status: 'built'
+status: done
 route: 'full'
 route_source: 'auto'
 review: 'quick'
