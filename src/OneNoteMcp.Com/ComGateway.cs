@@ -379,7 +379,8 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
 
 /// <summary>
 /// The settings the gateway reads at every activation (AD-3, AD-10). <c>KeepColoursInDarkMode</c> is AD-7's
-/// <c>keepColoursInDarkMode</c> (backlog 59), on unless the file turns it off, so a changed setting applies from the next
+/// <c>keepColoursInDarkMode</c> (backlog 59), on unless the file or the plugin option's environment variable turns it off (the variable wins when set,
+/// backlog 63), so a changed setting applies from the next
 /// connection to OneNote.
 /// </summary>
 internal readonly record struct GatewaySettings(Timeouts Timeouts, bool AllowSilentActivation, bool KeepColoursInDarkMode = true)

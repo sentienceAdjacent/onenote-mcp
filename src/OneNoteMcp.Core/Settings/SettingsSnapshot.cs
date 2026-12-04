@@ -238,9 +238,17 @@ public sealed class SettingsSnapshot
 
     /// <summary>
     /// <c>keepColoursInDarkMode</c> (AD-10; backlog 59): true, the default, lets the gateway switch OneNote's page background to
-    /// light around each <c>UpdatePageContent</c> call when it is dark, so the colours a write sends are kept (AD-7).
+    /// light around each <c>UpdatePageContent</c> call when it is dark, so the colours a write sends are kept (AD-7). The
+    /// plugin option's environment variable, when set, wins over the file (<see cref="SettingsStore.KeepColoursVariable"/>,
+    /// backlog 63).
     /// </summary>
-    public bool KeepColoursInDarkMode { get; }
+    public bool KeepColoursInDarkMode { get; internal set; }
+
+    /// <summary>
+    /// Why an environment variable the store reads was ignored (backlog 63), or null. It names the variable and never
+    /// quotes its value; the server logs it once, at startup.
+    /// </summary>
+    public string? EnvironmentWarning { get; internal set; }
 
     public Timeouts Timeouts { get; }
 

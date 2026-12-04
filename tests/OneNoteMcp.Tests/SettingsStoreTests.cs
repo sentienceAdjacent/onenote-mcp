@@ -157,6 +157,91 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(expected, s.KeepColoursInDarkMode);
     }
 
+    private SettingsSnapshot ReadWithEnvironment(string? json, string? keepColours)
+    {
+        if (json is not null)
+        {
+            File.WriteAllText(SettingsPath, json);
+        }
+
+        return new SettingsStore(SettingsPath, getEnvironmentVariable: name => name == SettingsStore.KeepColoursVariable ? keepColours : null).Read();
+    }
+
+    [Theory]
+    // Backlog 63's matrix: neither set, file only, option only, both (the option wins, Q1), and case and spaces.
+    [InlineData(null, null, true)]
+    [InlineData(null, "", true)]
+    [InlineData(null, "   ", true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": false}""", "", false)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": false}""", null, false)]
+    [InlineData(null, "false", false)]
+    [InlineData("""{"schemaVersion": 1}""", "false", false)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": false}""", "true", true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": true}""", "false", false)]
+    [InlineData(null, " TRUE ", true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": false}""", " TRUE ", true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": true}""", "False", false)]
+    public void KeepColoursVariable_WinsWhenSet_ElseTheFileDecides(string? json, string? keepColours, bool expected)
+    {
+        var s = ReadWithEnvironment(json, keepColours);
+
+        Assert.Equal(expected, s.KeepColoursInDarkMode);
+        Assert.Null(s.EnvironmentWarning);
+        Assert.Equal(json is null ? SettingsStatus.Absent : SettingsStatus.Ok, s.Status);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": false}""", false)]
+    [InlineData("""{"schemaVersion": 1, "keepColoursInDarkMode": true}""", true)]
+    public void KeepColoursVariable_Invalid_IsIgnored_WithAWarningThatDoesNotQuoteIt(string? json, bool expected)
+    {
+        foreach (var invalid in new[] { "yes", "1", "enabled", "secret-value" })
+        {
+            var s = ReadWithEnvironment(json, invalid);
+
+            Assert.Equal(expected, s.KeepColoursInDarkMode);
+            Assert.NotNull(s.EnvironmentWarning);
+            Assert.Contains(SettingsStore.KeepColoursVariable, s.EnvironmentWarning, StringComparison.Ordinal);
+            Assert.DoesNotContain(invalid, s.EnvironmentWarning, StringComparison.Ordinal);
+            Assert.Equal(json is null ? SettingsStatus.Absent : SettingsStatus.Ok, s.Status);
+        }
+    }
+
+    [Fact]
+    public void KeepColoursVariable_WinsOverAnInvalidFile_WithoutMakingItValid()
+    {
+        var s = ReadWithEnvironment("""{"schemaVersion": 1, "keepColoursInDarkMode": "yes"}""", "false");
+
+        Assert.Equal(SettingsStatus.Invalid, s.Status);
+        Assert.False(s.KeepColoursInDarkMode);
+    }
+
+    [Fact]
+    public void KeepColoursVariable_IsReadAtEveryRead()
+    {
+        string? value = "false";
+        var store = new SettingsStore(SettingsPath, getEnvironmentVariable: name => name == SettingsStore.KeepColoursVariable ? value : null);
+
+        Assert.False(store.Read().KeepColoursInDarkMode);
+        value = null;
+        Assert.True(store.Read().KeepColoursInDarkMode);
+    }
+
+    [Fact]
+    public void FromEnvironment_ReadsTheKeepColoursVariable()
+    {
+        var path = SettingsPath;
+        var store = SettingsStore.FromEnvironment(name => name switch
+        {
+            SettingsStore.PathOverrideVariable => path,
+            SettingsStore.KeepColoursVariable => "false",
+            _ => null,
+        });
+
+        Assert.False(store.Read().KeepColoursInDarkMode);
+    }
+
     [Fact]
     public void Read_ValidFileWithSomeFields_UsesThemAndDefaultsTheRest()
     {

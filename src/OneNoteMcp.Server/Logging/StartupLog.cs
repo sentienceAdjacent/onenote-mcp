@@ -16,6 +16,11 @@ public static partial class StartupLog
         ArgumentNullException.ThrowIfNull(fileLog);
 
         ServerStarted(logger, version, processId, settings.Status.ToString(), settings.Path, settings.Reason ?? "-", fileLog.FilePath ?? "-");
+        if (settings.EnvironmentWarning is { } warning)
+        {
+            EnvironmentIgnored(logger, warning);
+        }
+
         if (fileLog.FailureReason is { } failure)
         {
             FileLogDisabled(logger, fileLog.Directory, failure);
@@ -45,6 +50,9 @@ public static partial class StartupLog
 
     [LoggerMessage(Level = LogLevel.Information, Message = "server started version={Version} pid={ProcessId} settingsStatus={SettingsStatus} settingsPath={SettingsPath} settingsReason={SettingsReason} logFile={LogFile}")]
     private static partial void ServerStarted(ILogger logger, string version, int processId, string settingsStatus, string settingsPath, string settingsReason, string logFile);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "setting from the environment ignored reason={Reason}")]
+    private static partial void EnvironmentIgnored(ILogger logger, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "file log disabled, logging to stderr only logDir={LogDir} reason={Reason}")]
     private static partial void FileLogDisabled(ILogger logger, string logDir, string reason);
