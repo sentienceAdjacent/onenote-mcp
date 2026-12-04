@@ -69,9 +69,14 @@ public sealed class OpenPackageIntegrationTests(ITestOutputHelper output) : IDis
 
         var throwaway = await TestNotebook.AdoptThrowawayNotebookAsync(com, Round2.LocalThrowawayName, Ct);
         Assert.SkipWhen(throwaway is null, $"Open the throwaway notebook \"{Round2.LocalThrowawayName}\" in OneNote first.");
+        var throwaways = new Dictionary<string, IReadOnlySet<string>> { [throwaway!] = new HashSet<string>([Round2.LocalThrowawayName]) };
+
+        // Backlog 65 (Q3 a): this Publish goes straight through the gateway, so a throwaway with nothing to pack would raise
+        // OneNote's modal dialog here (run 012: "The package didn't land"); give it a section first when it has none.
+        await TestNotebook.EnsureLiveSectionAsync(com, throwaway!, throwaways, Ct);
         var package = Path.Combine(Root, "packages", "throwaway.onepkg");
         Directory.CreateDirectory(Path.GetDirectoryName(package)!);
-        await TestNotebook.PublishAsync(com, throwaway!, package, PublishFormat.pfOneNotePackage, Root, new Dictionary<string, IReadOnlySet<string>> { [throwaway!] = new HashSet<string>([Round2.LocalThrowawayName]) }, Ct);
+        await TestNotebook.PublishAsync(com, throwaway!, package, PublishFormat.pfOneNotePackage, Root, throwaways, Ct);
         await WaitForFileAsync(package);
 
         var pipeline = new WritePipeline(new WriteLock(), com, PageTextCache.WithDefaults(), store.Read, pendingWrites: LivePendingWrites.Of(com));

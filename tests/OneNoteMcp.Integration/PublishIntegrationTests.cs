@@ -217,7 +217,8 @@ public sealed class PublishIntegrationTests(ITestOutputHelper output) : IDisposa
 
     /// <summary>
     /// Story 3.7: entry 4's second test notebook (skipped when it isn't open) exports as a package with no refusal; it holds
-    /// no protected section. The package goes with the temporary folder: entry 8 makes its own (plan Q3).
+    /// no protected section. The package goes with the temporary folder: entry 8 makes its own (plan Q3). Backlog 65: it is
+    /// given an empty section first when it holds none outside its recycle bin.
     /// </summary>
     [Fact]
     public async Task TheThrowawayNotebook_ExportsAsAPackage_WithNoRefusal()
@@ -226,6 +227,9 @@ public sealed class PublishIntegrationTests(ITestOutputHelper output) : IDisposa
         var throwaway = await TestNotebook.AdoptThrowawayNotebookAsync(run.Gateway.Inner, Round2.LocalThrowawayName, Ct);
         Assert.SkipWhen(throwaway is null, $"Open the throwaway notebook \"{Round2.LocalThrowawayName}\" in OneNote first.");
         run.Gateway.Throwaways[throwaway!] = new HashSet<string>([Round2.LocalThrowawayName]);
+
+        // Backlog 65 (Q3 a): a throwaway with no live section would now be refused (run 012: it raised OneNote's dialog).
+        await TestNotebook.EnsureLiveSectionAsync(run.Gateway.Inner, throwaway!, run.Gateway.Throwaways, Ct);
         var sections = XDocument.Parse(await run.Gateway.GetHierarchyAsync(throwaway!, CoreScope.Sections, Ct)).Descendants(One + "Section");
         Assert.DoesNotContain(sections, s => (string?)s.Attribute("encrypted") is "true" or "1");
 

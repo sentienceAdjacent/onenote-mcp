@@ -351,6 +351,55 @@ internal sealed class TestNotebook
         return TestNotebookGuard.FindThrowawayByExactName(await gateway.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, ct), ThrowawayRoot, exactName);
     }
 
+    /// <summary>The section <see cref="EnsureLiveSectionAsync"/> creates in a throwaway that has none (backlog 65).</summary>
+    public const string PackageSeedSectionName = "Package seed";
+
+    /// <summary>
+    /// Backlog 65 (Phill, 2026-12-04, Q3 a): before a test packages throwaway <paramref name="notebookId"/>, makes sure it
+    /// holds a section outside its recycle bin, creating <see cref="PackageSeedSectionName"/> with one blank page through the
+    /// guarded <see cref="WriteAsync{T}"/> when it has none (a page, because OneNote refused to Publish an empty section,
+    /// 0x80042006, and OpenPackageIntegrationTests reads a page of the opened copy). Packing a notebook with nothing to pack raises OneNote's modal
+    /// "can't be saved as .onepkg" dialog (run 012), and <c>publish</c> now refuses it before COM.
+    /// </summary>
+    public static async Task EnsureLiveSectionAsync(
+        ComGateway gateway,
+        string notebookId,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> throwawayNotebookIds,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        var sections = NotebookSections.Find(await gateway.GetHierarchyAsync(notebookId, CoreScope.Sections, ct));
+        if (sections.Any(s => !s.InRecycleBin))
+        {
+            return;
+        }
+
+        var sectionId = await WriteAsync(
+            gateway,
+            notebookId,
+            app =>
+            {
+                app.OpenHierarchy(PackageSeedSectionName + ".one", notebookId, out var id, CreateFileType.cftSection);
+                return id;
+            },
+            "OpenHierarchy(Package seed section)",
+            ct,
+            throwawayNotebookIds);
+
+        // One page too: OneNote refused to Publish an empty section (0x80042006), and open_package's test reads a page of the copy.
+        await WriteAsync(
+            gateway,
+            sectionId,
+            app =>
+            {
+                app.CreateNewPage(sectionId, out var id, NewPageStyle.npsBlankPageWithTitle);
+                return id;
+            },
+            "CreateNewPage(Package seed page)",
+            ct,
+            throwawayNotebookIds);
+    }
+
     /// <summary>
     /// Story 5.1: opens a backup that <see cref="PublishAsync"/> wrote, with <c>OpenHierarchy</c> and
     /// <c>cftNone</c> (an existing path only, never a create). Refuses a path outside <paramref name="publishRoot"/>.
