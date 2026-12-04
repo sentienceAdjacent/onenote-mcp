@@ -87,6 +87,23 @@ public sealed class PluginPackagingTests
     }
 
     [Fact]
+    public void KeepColoursOption_IsABooleanWithNoDefault_PassedToTheServerInItsVariable()
+    {
+        // Backlog 63: no default and not required, so an unset option reaches the server as "" and changes nothing.
+        var option = ReadJson(PluginManifest).GetProperty("userConfig").GetProperty("keep_colours_in_dark_mode");
+        Assert.Equal("boolean", option.GetProperty("type").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(option.GetProperty("title").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(option.GetProperty("description").GetString()));
+        Assert.False(option.TryGetProperty("default", out _), "keep_colours_in_dark_mode must have no default.");
+        Assert.False(option.TryGetProperty("required", out _), "keep_colours_in_dark_mode must not be required.");
+
+        var env = ReadJson(McpConfig).GetProperty("mcpServers").GetProperty("desktop").GetProperty("env");
+        var entry = Assert.Single(env.EnumerateObject());
+        Assert.Equal(Core.Settings.SettingsStore.KeepColoursVariable, entry.Name);
+        Assert.Equal("${user_config.keep_colours_in_dark_mode}", entry.Value.GetString());
+    }
+
+    [Fact]
     public void Hooks_GuardSettingsJson_WithThePluginsOwnExe()
     {
         // AD-6: the plugin blocks the model from editing settings.json. The pack script copies plugin/ as-is, so the staged

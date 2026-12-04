@@ -593,6 +593,26 @@ public sealed class ComGatewayLifecycleTests
     }
 
     [Fact]
+    public void StartupLog_Started_WarnsOnce_WhenAnEnvironmentSettingWasIgnored()
+    {
+        // Backlog 63: an invalid ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE never stops the server; the startup log says so once.
+        using var temp = new TempDirectory();
+        var path = temp.Combine("settings.json");
+        var fileLog = new Server.Logging.FileLogStart(null, temp.Path, null, null);
+        var invalid = new SettingsStore(path, getEnvironmentVariable: n => n == SettingsStore.KeepColoursVariable ? "yes" : null).Read();
+        var valid = new SettingsStore(path, getEnvironmentVariable: n => n == SettingsStore.KeepColoursVariable ? "false" : null).Read();
+
+        var logger = new CapturingLogger();
+        Server.Logging.StartupLog.Started(logger, "1.0.0", 1, invalid, fileLog);
+        var warning = Assert.Single(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning);
+        Assert.Contains(SettingsStore.KeepColoursVariable, warning.Message, StringComparison.Ordinal);
+
+        var quiet = new CapturingLogger();
+        Server.Logging.StartupLog.Started(quiet, "1.0.0", 1, valid, fileLog);
+        Assert.DoesNotContain(quiet.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning);
+    }
+
+    [Fact]
     public void ProcessProbe_ReadsThisProcessIntegrityLevel()
     {
         var report = new ProcessProbe().CheckIntegrity();

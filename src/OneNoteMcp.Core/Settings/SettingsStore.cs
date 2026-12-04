@@ -11,8 +11,17 @@ namespace OneNoteMcp.Core.Settings;
 /// </summary>
 public sealed class SettingsStore
 {
-    /// <summary>Test-only override of the settings file path (Conventions: env vars only for test overrides of paths).</summary>
+    /// <summary>Test-only override of the settings file path (Conventions: env vars only for test overrides of paths; <see cref="KeepColoursVariable"/> is the one exception, AD-10).</summary>
     public const string PathOverrideVariable = "ONENOTE_MCP_SETTINGS_PATH";
+
+    /// <summary>
+    /// The Claude Code plugin's option for <c>keepColoursInDarkMode</c> (AD-10; backlog 63): <c>true</c> or <c>false</c>,
+    /// ignoring case and surrounding spaces, wins over the file. Unset or empty leaves the file in charge; any other value
+    /// is ignored and reported in <see cref="SettingsSnapshot.EnvironmentWarning"/>. Read at every <see cref="Read"/>.
+    /// </summary>
+    public const string KeepColoursVariable = "ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE";
+
+    private readonly Func<string, string?> getEnvironmentVariable;
 
     /// <summary>The store for this process: the settings path and the default journal folder from its environment.</summary>
     public SettingsStore()
@@ -29,10 +38,14 @@ public sealed class SettingsStore
     /// Where <c>open_package</c> unpacks copies (story 3.8 Q3); null resolves it from this process's environment
     /// (<see cref="Writes.OpenedCopies.DefaultFolder"/>). Not a <c>settings.json</c> setting.
     /// </param>
-    public SettingsStore(string path, string? defaultJournalPath = null, string? openedCopiesPath = null)
+    /// <param name="getEnvironmentVariable">
+    /// Where <see cref="KeepColoursVariable"/> is read at every <see cref="Read"/>; null is this process's environment.
+    /// </param>
+    public SettingsStore(string path, string? defaultJournalPath = null, string? openedCopiesPath = null, Func<string, string?>? getEnvironmentVariable = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         Path = path;
+        this.getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         OpenedCopiesFolder = openedCopiesPath ?? Writes.OpenedCopies.DefaultFolder(Environment.GetEnvironmentVariable);
         DefaultJournal = JournalSettings.Default(defaultJournalPath ?? Journal.JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable));
     }
@@ -42,7 +55,7 @@ public sealed class SettingsStore
     /// constructor does with this process's environment, for tests of the overrides.
     /// </summary>
     public static SettingsStore FromEnvironment(Func<string, string?> getEnvironmentVariable) =>
-        new(ResolvePath(getEnvironmentVariable), Journal.JournalFiles.DefaultFolder(getEnvironmentVariable), Writes.OpenedCopies.DefaultFolder(getEnvironmentVariable));
+        new(ResolvePath(getEnvironmentVariable), Journal.JournalFiles.DefaultFolder(getEnvironmentVariable), Writes.OpenedCopies.DefaultFolder(getEnvironmentVariable), getEnvironmentVariable);
 
     public string Path { get; }
 
@@ -67,7 +80,31 @@ public sealed class SettingsStore
     {
         var snapshot = ReadFile();
         snapshot.OpenedCopies = OpenedCopiesFolder;
+        ApplyEnvironment(snapshot);
         return snapshot;
+    }
+
+    /// <summary>
+    /// <see cref="KeepColoursVariable"/> over the file (Phill, 2026-12-03, backlog 63 Q1): a set option wins whatever the
+    /// file says or whether it could be read; unset or empty changes nothing; anything else changes nothing and sets
+    /// <see cref="SettingsSnapshot.EnvironmentWarning"/>, which names the variable and never quotes its value.
+    /// </summary>
+    private void ApplyEnvironment(SettingsSnapshot snapshot)
+    {
+        var value = getEnvironmentVariable(KeepColoursVariable)?.Trim();
+        if (string.IsNullOrEmpty(value))
+        {
+            return;
+        }
+
+        if (bool.TryParse(value, out var keep))
+        {
+            snapshot.KeepColoursInDarkMode = keep;
+        }
+        else
+        {
+            snapshot.EnvironmentWarning = $"{KeepColoursVariable}: must be true or false, so it was ignored";
+        }
     }
 
     private SettingsSnapshot ReadFile()
