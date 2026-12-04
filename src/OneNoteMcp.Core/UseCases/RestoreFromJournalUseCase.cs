@@ -47,6 +47,9 @@ public sealed class RestoreFromJournalUseCase : IUseCase
     public const string UnknownEntryUserAction =
         "Check the entry ID. Journal entries are kept for 30 days (journal.retentionDays), then pruned; an older entry can't be restored.";
 
+    /// <summary>The wait before a temporary copy that couldn't be deleted is tried once more (backlog 40).</summary>
+    public static readonly TimeSpan TemporaryCopyRetryDelay = TimeSpan.FromMilliseconds(250);
+
     /// <summary>The wait before the new page is re-read a second time, only when the first re-read holds fewer binaries than were sent (backlog 35).</summary>
     public static readonly TimeSpan RecheckDelay = TimeSpan.FromSeconds(2);
 
@@ -84,6 +87,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
     private readonly Func<string, bool> keepPathCache;
     private readonly Func<OneDriveFolders> oneDrive;
     private readonly Func<TimeSpan, CancellationToken, Task> recheckDelay;
+    private readonly AttachmentCopies copies;
+    private readonly Func<string> tempFolder;
 
     /// <param name="gateway">The gateway.</param>
     /// <param name="access">The write-grant check (AD-6).</param>
@@ -92,7 +97,9 @@ public sealed class RestoreFromJournalUseCase : IUseCase
     /// <param name="keepPathCache">Which attachment <c>pathCache</c>s may be sent (Q2); <see cref="RestoreAttachments.Keeps(string)"/> when null.</param>
     /// <param name="oneDrive">The OneDrive folders on this machine, for the protected-by-path rule (backlog 13); none known when null.</param>
     /// <param name="recheckDelay">The wait before the second re-read (<see cref="RecheckDelay"/>); <see cref="Task.Delay(TimeSpan, CancellationToken)"/> when null.</param>
-    public RestoreFromJournalUseCase(IOneNoteGateway gateway, WriteAccess access, WritePipeline pipeline, Func<SettingsSnapshot> settings, Func<string, bool>? keepPathCache = null, Func<OneDriveFolders>? oneDrive = null, Func<TimeSpan, CancellationToken, Task>? recheckDelay = null)
+    /// <param name="copies">Reads an entry's kept copies back (backlog 40); the default limits when null.</param>
+    /// <param name="tempFolder">Where a kept copy's temporary file is made (backlog 40); <see cref="Path.GetTempPath"/> when null.</param>
+    public RestoreFromJournalUseCase(IOneNoteGateway gateway, WriteAccess access, WritePipeline pipeline, Func<SettingsSnapshot> settings, Func<string, bool>? keepPathCache = null, Func<OneDriveFolders>? oneDrive = null, Func<TimeSpan, CancellationToken, Task>? recheckDelay = null, AttachmentCopies? copies = null, Func<string>? tempFolder = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(access);
@@ -105,6 +112,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
         this.keepPathCache = keepPathCache ?? RestoreAttachments.Keeps;
         this.oneDrive = oneDrive ?? (() => OneDriveFolders.None);
         this.recheckDelay = recheckDelay ?? Task.Delay;
+        this.copies = copies ?? new AttachmentCopies();
+        this.tempFolder = tempFolder ?? Path.GetTempPath;
     }
 
     public OperationClass Class => OperationClass.Create;
@@ -125,21 +134,111 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                 retryable: false);
         }
 
-        var restore = new Restore(gateway, access, settings, keepPathCache, oneDrive, recheckDelay, id);
-        var result = await pipeline.RunAsync(context, restore, ct).ConfigureAwait(false);
-        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ParentId: result.SectionId, PageId: result.PageId), result.Warnings);
+        var restore = new Restore(gateway, access, settings, keepPathCache, oneDrive, recheckDelay, copies, tempFolder, id);
+        Restored result;
+        try
+        {
+            result = await pipeline.RunAsync(context, restore, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            var stuck = await DeleteAfterFailureAsync(gateway, restore).ConfigureAwait(false);
+            if (ex is OneNoteException one && stuck > 0 && restore.IsProtectedEntry)
+            {
+                // Phill, Inbox, 2026-12-04 (backlog 40, B): a protected entry's decrypted copy left behind is said in the
+                // error's message, counts only; the code, userAction and flags stay as they were.
+                throw new OneNoteException(
+                    one.Code,
+                    $"{one.Message} {CopyLeftNote(stuck.Value)}",
+                    one.ComHResult,
+                    one,
+                    one.OutcomeUnknown,
+                    one.UserAction,
+                    one.Retryable);
+            }
+
+            throw;
+        }
+
+        // Backlog 40 (Phill, Inbox, 2026-12-04, A): the temporary copies go only after the re-read, which the pipeline has
+        // run by now; any that can't are tried once more. A protected entry's copy still there is plaintext:
+        // fileCopyMayRemain, counts only (AD-21).
+        var left = await restore.DeleteTemporaryCopiesWithRetryAsync().ConfigureAwait(false);
+        var warnings = left > 0 && restore.IsProtectedEntry
+            ? [.. result.Warnings, CopyLeftWarning(result.PageId, left)]
+            : result.Warnings;
+        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ParentId: result.SectionId, PageId: result.PageId), warnings);
     }
+
+    /// <summary>
+    /// Backlog 40 review: after a failed restore, its temporary copies go at once, unless a write the pipeline abandoned
+    /// (its deadline, a cancel) may still be running in OneNote and reading them; then they go once
+    /// <see cref="IOneNoteGateway.WaitForAbandonedWritesAsync"/> settles, without holding up the caller.
+    /// </summary>
+    /// <returns>How many copies couldn't be deleted after a retry; null when the deletion waits for an abandoned write.</returns>
+    private static async Task<int?> DeleteAfterFailureAsync(IOneNoteGateway gateway, Restore restore)
+    {
+        Task pending;
+        try
+        {
+            pending = gateway.WaitForAbandonedWritesAsync(CancellationToken.None);
+        }
+#pragma warning disable CA1031 // Whatever stops the wait, the copies still go.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            pending = Task.CompletedTask;
+        }
+
+        if (pending.IsCompleted)
+        {
+            return await restore.DeleteTemporaryCopiesWithRetryAsync().ConfigureAwait(false);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await pending.ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // However the abandoned write ends, the copies go.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
+
+            await restore.DeleteTemporaryCopiesWithRetryAsync().ConfigureAwait(false);
+        });
+        return null;
+    }
+
+    /// <summary>Decision B's sentence for a failed protected restore: a count only, never a path or a file name.</summary>
+    private static string CopyLeftNote(int count) =>
+        string.Create(CultureInfo.InvariantCulture, $"Also, {count} unencrypted temporary cop{(count == 1 ? "y" : "ies")} of the page's attached files or recordings, made by this server for the restore, couldn't be deleted and may stay on this PC, outside the section's encryption; tell the user, who can delete {(count == 1 ? "it" : "them")} ({{GUID}}.bin files in their temp folder).");
+
+    /// <summary>
+    /// Backlog 40 review: a protected entry's decrypted temporary copy that couldn't be deleted, as backlog 42's
+    /// <c>fileCopyMayRemain</c>: the new page's ID and a count only, never a path or a file name (AD-13, AD-21).
+    /// </summary>
+    private static ToolWarning CopyLeftWarning(string pageId, int count) => new(
+        ToolWarnings.FileCopyMayRemain,
+        string.Create(CultureInfo.InvariantCulture, $"Page {pageId} was restored into a protected section, but {count} unencrypted temporary cop{(count == 1 ? "y" : "ies")} of its attached files or recordings, made by this server for the restore, couldn't be deleted. {(count == 1 ? "It" : "They")} may stay on this PC, outside the section's encryption."),
+        "Tell the user. Don't look for, open or delete the copies yourself. The user can delete them: they are {GUID}.bin files in the user's temp folder, made at the time of this restore.");
 
     /// <summary>What a restore made: the new page, the section it is in, and its warnings.</summary>
     private sealed record Restored(string PageId, string SectionId, IReadOnlyList<ToolWarning> Warnings);
 
     /// <summary>The <c>Create</c> class's steps for one restore.</summary>
-    private sealed class Restore(IOneNoteGateway gateway, WriteAccess access, Func<SettingsSnapshot> settings, Func<string, bool> keepPathCache, Func<OneDriveFolders> oneDrive, Func<TimeSpan, CancellationToken, Task> recheckDelay, Guid entryId) : WriteOperation<Restored>
+    private sealed class Restore(IOneNoteGateway gateway, WriteAccess access, Func<SettingsSnapshot> settings, Func<string, bool> keepPathCache, Func<OneDriveFolders> oneDrive, Func<TimeSpan, CancellationToken, Task> recheckDelay, AttachmentCopies copies, Func<string> tempFolder, Guid entryId) : WriteOperation<Restored>
     {
         private const string FileName = RecoveredSectionName + SectionFileNames.Extension;
 
         private JournalEntry? entry;
         private string entryFile = string.Empty;
+        private string entryFolder = string.Empty;
+
+        // Backlog 40: each kept copy's temporary file, by its element's index, made in step 7 and deleted after the call.
+        private readonly Dictionary<int, string> temporaryCopies = [];
         private OpenNotebook? notebook;
         private NotebookSection? target;
         private string? fallback;
@@ -217,6 +316,7 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             }
 
             entryFile = Path.GetFileName(path);
+            entryFolder = Path.GetDirectoryName(path) ?? string.Empty;
             var read = JournalStore.Read(path);
 
             // Found by name only: a renamed or copied file must not restore another snapshot under this ID.
@@ -326,8 +426,83 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             // Both variants step 7 may send (with kept files, and Q2's retry without them), built with a stand-in ID and
             // gated before COM; step 7 gates the exact XML it sends again.
             var standIn = Entry.ObjectId.Length > 0 ? Entry.ObjectId : "{00000000-0000-0000-0000-000000000000}{1}{B0}";
-            Gate(Build(standIn, keepFiles: true));
+            Gate(Build(standIn, keepFiles: true, standInCopies: true));
             Gate(Build(standIn, keepFiles: false));
+        }
+
+        /// <summary>
+        /// Backlog 40: the entry's kept copies (<see cref="JournalEntry.KeptFiles"/>), each written to a new <c>{GUID}.bin</c>
+        /// in the temp folder. A copy that is gone, altered or can't be decrypted makes none; its element then falls back to
+        /// the 2026-11-12 temp rule (Q7). Only indices of the entry's own XML count, one copy each.
+        /// </summary>
+        private void MakeTemporaryCopies()
+        {
+            if (Entry.KeptFiles is not { Count: > 0 } kept || entryFolder.Length == 0)
+            {
+                return;
+            }
+
+            var files = XmlReads.Readable(() => ImageCount.Files(Entry.Xml!), "The journal entry");
+            var temp = tempFolder();
+            foreach (var file in kept.Where(k => k.Index >= 0 && k.Index < files.Count && Matches(k, files[k.Index])).DistinctBy(k => k.Index))
+            {
+                if (copies.Materialise(entryFolder, entryFile, Entry.EntryId, IsProtected, file, temp) is { } path)
+                {
+                    temporaryCopies[file.Index] = path;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Backlog 40 review: a kept copy is used only for an element of its kind, and of its <c>objectID</c> when both have
+        /// one; an entry whose <c>keptFiles</c> don't match its XML falls back to the temp rule (Q7) for that element.
+        /// </summary>
+        private static bool Matches(KeptFile kept, PageFile element) =>
+            string.Equals(kept.Kind, element.Kind, StringComparison.Ordinal)
+            && (kept.ObjectId is null || element.ObjectId is null || string.Equals(kept.ObjectId, element.ObjectId, StringComparison.Ordinal));
+
+        /// <summary>True for an entry from a protected section, whose temporary copies are decrypted plaintext.</summary>
+        public bool IsProtectedEntry => entry?.SectionKey is not null;
+
+        /// <summary>
+        /// Deletes the temporary copies step 7 made (backlog 40) and returns how many couldn't be: those stay listed for one
+        /// more try, and are otherwise left to the temp folder's own cleanup. Safe to call from another thread once the
+        /// pipeline is done with this restore.
+        /// </summary>
+        /// <summary>
+        /// <see cref="DeleteTemporaryCopies"/>, and once more after a short wait when some couldn't be deleted (backlog 40,
+        /// Phill, 2026-12-04); returns how many still couldn't.
+        /// </summary>
+        public async Task<int> DeleteTemporaryCopiesWithRetryAsync()
+        {
+            if (DeleteTemporaryCopies() == 0)
+            {
+                return 0;
+            }
+
+            await Task.Delay(TemporaryCopyRetryDelay).ConfigureAwait(false);
+            return DeleteTemporaryCopies();
+        }
+
+        public int DeleteTemporaryCopies()
+        {
+            lock (temporaryCopies)
+            {
+                foreach (var (index, path) in temporaryCopies.ToList())
+                {
+                    try
+                    {
+                        File.Delete(path);
+                        temporaryCopies.Remove(index);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    {
+                        // Held open by OneNote or a scanner: kept for the next try.
+                    }
+                }
+
+                return temporaryCopies.Count;
+            }
         }
 
         /// <summary>The AD-16 gate on XML about to be sent: a schema problem is <see cref="ErrorCode.InvalidXml"/>, naming positions and element names only; HTML a page write refuses is <see cref="ErrorCode.InvalidArgument"/>, as for a page write.</summary>
@@ -350,11 +525,21 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             }
         }
 
-        private RestoredPageXml Build(string pageId, bool keepFiles)
+        private RestoredPageXml Build(string pageId, bool keepFiles, bool standInCopies = false)
         {
+            // Backlog 40: a kept copy's temporary file in place of pathCache; else Q7, the 2026-11-12 temp rule.
+            var kept = standInCopies
+                ? (Entry.KeptFiles ?? []).Select(k => k.Index).ToHashSet()
+                : [];
+            string? PathCacheFor(int index, string? pathCache) =>
+                temporaryCopies.TryGetValue(index, out var copy) ? copy
+                : kept.Contains(index) ? Path.Combine(Path.GetTempPath(), "{00000000-0000-0000-0000-000000000000}.bin")
+                : pathCache is not null && keepPathCache(pathCache) ? pathCache
+                : null;
+
             try
             {
-                return RestoredPage.Build(Entry.Xml!, pageId, keepPathCache, keepFiles);
+                return RestoredPage.Build(Entry.Xml!, pageId, PathCacheFor, keepFiles);
             }
             catch (OneNoteXmlException ex)
             {
@@ -365,6 +550,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
 
         public override async Task<Restored> CallAsync(CancellationToken ct)
         {
+            // Backlog 40: before anything is created, so a copy that can't be made changes nothing but what is sent.
+            MakeTemporaryCopies();
             var sectionId = target?.Id ?? await gateway.CreateSectionAsync(notebook!.Id, FileName, ct).ConfigureAwait(false);
             var style = XmlReads.Readable(() => RestoredPage.HasTitle(Entry.Xml!), "The journal entry") ? NewPageStyle.BlankPageWithTitle : NewPageStyle.BlankPageNoTitle;
             createdPageId = await gateway.CreateNewPageAsync(sectionId, style, ct).ConfigureAwait(false);
@@ -568,8 +755,9 @@ public sealed class RestoreFromJournalUseCase : IUseCase
         }
 
         /// <summary>binaryMissing's userAction: one sentence per group of kinds left out or refused, so the advice matches the counts.</summary>
-        private static string MissingBinaryAdvice(Dictionary<string, int> counts)
+        private string MissingBinaryAdvice(Dictionary<string, int> counts)
         {
+            var keptAny = Entry.KeptFiles is { Count: > 0 } || Entry.MissingBinary.Any(m => m.Reason is not null);
             bool Any(params string[] kinds) => kinds.Any(k => counts.GetValueOrDefault(k) > 0);
             var advice = new List<string>();
             if (Any(RestoredPage.ImageKind, RestoredPage.InkKind))
@@ -579,7 +767,9 @@ public sealed class RestoreFromJournalUseCase : IUseCase
 
             if (Any(RestoredPage.AttachmentKind, RestoredPage.MediaKind))
             {
-                advice.Add("Attachments and media come back only while OneNote's temporary copy still exists; re-insert any that are missing from the original files.");
+                advice.Add(keptAny
+                    ? "Attachments and media the journal didn't keep a copy of (too large, the copies full, or unreadable when the page was deleted) come back only while OneNote's temporary copy still exists; re-insert any that are missing from the original files."
+                    : "Attachments and media come back only while OneNote's temporary copy still exists; re-insert any that are missing from the original files.");
             }
 
             if (Any(RestoredPage.OtherKind))

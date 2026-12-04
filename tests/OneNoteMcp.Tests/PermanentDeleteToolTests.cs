@@ -422,6 +422,47 @@ public sealed class PermanentDeleteToolTests : IDisposable
         await AssertLockFreeAsync();
     }
 
+    /// <summary>Backlog 40: the attachment copier the page snapshots use; the real one unless a test sets it.</summary>
+    private AttachmentCopies? copies;
+
+    [Fact]
+    public async Task Section_EachPagesEntryKeepsItsFiles_AndOneLeftOutGivesOneFilesNotKept()
+    {
+        // Backlog 40 Q2 (a): a section's permanent delete copies its pages' files, within the same limits (here 10 bytes a file).
+        var oneNoteTemp = temp.Combine("onenote-temp");
+        Directory.CreateDirectory(oneNoteTemp);
+        string WithAttachment(string pageId, int bytes)
+        {
+            var path = Path.Combine(oneNoteTemp, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+            File.WriteAllBytes(path, new byte[bytes]);
+            var page = System.Xml.Linq.XDocument.Parse(Read.Replace(PageId, pageId, StringComparison.Ordinal));
+            System.Xml.Linq.XNamespace one = OneNoteXml.Namespace2013;
+            page.Descendants(one + "OEChildren").First().Add(
+                new System.Xml.Linq.XElement(one + "OE", new System.Xml.Linq.XAttribute("objectID", G(95)),
+                    new System.Xml.Linq.XElement(one + "InsertedFile", new System.Xml.Linq.XAttribute("pathCache", path), new System.Xml.Linq.XAttribute("preferredName", "x.txt"))));
+            return page.ToString();
+        }
+
+        gateway.Pages[PageId] = WithAttachment(PageId, 5);
+        gateway.Pages[SecondPageId] = WithAttachment(SecondPageId, 11);
+        copies = new AttachmentCopies(new AttachmentCopyLimits(10, 100, 100, 0), () => oneNoteTemp, () => null, _ => long.MaxValue);
+
+        var root = Ok(await Tool().PermanentlyDeleteHierarchyObject(SectionId, new PageBasisArgument(SectionDate), Ct));
+
+        var pageEntryIds = root.GetProperty("meta").GetProperty("pageEntryIds").EnumerateArray().Select(e => Guid.Parse(e.GetString()!)).ToList();
+        var first = JournalFiles.Find(Folder, pageEntryIds[0])!;
+        var kept = Assert.Single(JournalStore.Read(first).KeptFiles!);
+        Assert.Equal((MissingBinary.AttachmentKind, 5L), (kept.Kind, kept.Bytes));
+        Assert.Equal(5, new FileInfo(Path.Combine(Folder, JournalFiles.FilesFolderName, JournalFiles.CopyName(Path.GetFileName(first), kept.Index))).Length);
+        var second = JournalStore.Read(JournalFiles.Find(Folder, pageEntryIds[1])!);
+        Assert.Null(second.KeptFiles);
+        Assert.Equal(MissingBinary.OverLimitReason, Assert.Single(second.MissingBinary, m => m.Kind == MissingBinary.AttachmentKind).Reason);
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray(), w => w.GetProperty("code").GetString() == "filesNotKept");
+        Assert.Equal(
+            $"The journal entry didn't keep a copy of 1 file on the pages of section {SectionId}: 1 attachment over a size limit. These files can't be restored from this entry.",
+            warning.GetProperty("message").GetString());
+    }
+
     [Fact]
     public async Task RecycledSection_IsBackedUp_AndDeleted()
     {
@@ -1265,7 +1306,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
             gateway,
             new WriteAccess(gateway, Store.Read),
             readAccess,
-            new PageSnapshot(gateway, journal, clock),
+            new PageSnapshot(gateway, journal, clock, copies),
             new HierarchySnapshot(gateway, journal, clock),
             new SectionBackup(gateway, journal, Store.Read, TimeProvider.System, TimeSpan.FromMilliseconds(10)));
         return new PermanentDeleteUseCase(

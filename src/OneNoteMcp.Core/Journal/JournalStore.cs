@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Xml;
 
 namespace OneNoteMcp.Core.Journal;
 
@@ -12,7 +13,14 @@ namespace OneNoteMcp.Core.Journal;
 /// What <see cref="JournalStore.Write"/> stored: the entry's ID, the tool call that took it (AD-18), its file's full path,
 /// and the file's size in bytes.
 /// </summary>
-public sealed record JournalWritten(Guid EntryId, string CorrelationId, string Path, long Bytes, bool Protected);
+public sealed record JournalWritten(Guid EntryId, string CorrelationId, string Path, long Bytes, bool Protected)
+{
+    /// <summary>
+    /// A page delete's snapshot only (backlog 40): the attachments and recordings it didn't keep a copy of, each with its
+    /// <see cref="MissingBinary.Reason"/>, for the deleting call's warning <c>filesNotKept</c> (Q8). Empty otherwise.
+    /// </summary>
+    public IReadOnlyList<MissingBinary> FilesNotKept { get; init; } = [];
+}
 
 /// <summary>
 /// The one Core type that owns journal entry files (AD-8, AD-10). <see cref="Write"/> stores one entry as gzip JSON in
@@ -65,7 +73,32 @@ public sealed class JournalStore
     /// <see cref="Write"/> into <paramref name="folder"/>, read once by the caller with <see cref="CurrentFolder"/>, so an
     /// entry and the backup published before it land in the same journal even if <c>journal.path</c> changes meanwhile.
     /// </summary>
-    public JournalWritten WriteTo(string folder, JournalEntry entry)
+    public JournalWritten WriteTo(string folder, JournalEntry entry) => WriteTo(folder, entry, []);
+
+    /// <summary>
+    /// <see cref="WriteTo(string, JournalEntry)"/> for an entry whose copies (<see cref="AttachmentCopies"/>, backlog 40)
+    /// were written first, at <paramref name="copies"/>: when the entry can't be written they are removed too, so no copy
+    /// is left without its entry; one that can't be removed is an orphan the pruner removes after the retention age.
+    /// </summary>
+    public JournalWritten WriteTo(string folder, JournalEntry entry, IReadOnlyCollection<string> copies)
+    {
+        ArgumentNullException.ThrowIfNull(copies);
+        try
+        {
+            return WriteEntry(folder, entry);
+        }
+        catch (Exception) when (copies.Count > 0)
+        {
+            foreach (var copy in copies)
+            {
+                TryDelete(copy);
+            }
+
+            throw;
+        }
+    }
+
+    private JournalWritten WriteEntry(string folder, JournalEntry entry)
     {
         ArgumentException.ThrowIfNullOrEmpty(folder);
         ArgumentNullException.ThrowIfNull(entry);

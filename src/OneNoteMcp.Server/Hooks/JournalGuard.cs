@@ -113,7 +113,7 @@ public sealed partial class JournalGuard
 
     private bool Guards(string full) => guarded.Any(folder => SettingsGuard.IsIn(full, folder)) || IsBroadJournalFile(full);
 
-    /// <summary>In a broad journal folder, only the journal's own names count, in it or in its <c>backups</c>.</summary>
+    /// <summary>In a broad journal folder, only the journal's own names count, in it, in its <c>backups</c> or in its <c>files</c> (backlog 40).</summary>
     private bool IsBroadJournalFile(string full)
     {
         if (broad is null || Path.GetDirectoryName(full) is not { } parent)
@@ -122,8 +122,9 @@ public sealed partial class JournalGuard
         }
 
         var name = Path.GetFileName(full);
-        return (SameFolder(parent, broad) || SameFolder(parent, Path.Combine(broad, JournalFiles.BackupsFolderName)))
-            && (JournalFiles.IsEntry(name) || JournalFiles.IsTemp(name) || JournalFiles.IsBackup(name));
+        return ((SameFolder(parent, broad) || SameFolder(parent, Path.Combine(broad, JournalFiles.BackupsFolderName)))
+                && (JournalFiles.IsEntry(name) || JournalFiles.IsTemp(name) || JournalFiles.IsBackup(name)))
+            || (SameFolder(parent, Path.Combine(broad, JournalFiles.FilesFolderName)) && (JournalFiles.IsCopy(name) || JournalFiles.IsCopyTemp(name)));
     }
 
     /// <summary>The one allowed command: a plain copy of one backup file out of a guarded journal folder (Phill, 2026-12-01).</summary>

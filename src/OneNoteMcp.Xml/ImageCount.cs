@@ -4,14 +4,31 @@ namespace OneNoteMcp.Xml;
 
 /// <summary>
 /// One binary a page snapshot doesn't hold (AD-8 <c>missingBinary[]</c>). <see cref="Kind"/> is <c>image</c> for an image
-/// the piBinaryData read lacks, <c>attachment</c> for a <c>one:InsertedFile</c>, whose bytes a snapshot never copies
-/// (story 2.8 decision Q4), or <c>media</c> for a <c>one:MediaFile</c>, whose bytes it doesn't copy either (Phill,
-/// 2026-11-28, backlog 34; entries written before that don't list them). <see cref="ObjectId"/> is the element's own <c>objectID</c>, else its nearest ancestor's;
+/// the piBinaryData read lacks, <c>attachment</c> for a <c>one:InsertedFile</c>, or <c>media</c> for a <c>one:MediaFile</c>
+/// (Phill, 2026-11-28, backlog 34; entries written before that don't list them), whose bytes aren't in the page XML. A
+/// snapshot that copies files (a delete's, backlog 40) lists only those it didn't keep, each with its
+/// <see cref="Reason"/>; any other snapshot lists every one (story 2.8 decision Q4). <see cref="ObjectId"/> is the element's own <c>objectID</c>, else its nearest ancestor's;
 /// null when neither has one. <see cref="CallbackId"/> is its <c>one:CallbackID@callbackID</c> in the piBasic read, or
 /// null.
 /// </summary>
 public sealed record MissingBinary(string Kind, string? ObjectId, string? CallbackId)
 {
+    /// <summary>
+    /// Why a snapshot that copies files (a delete's, backlog 40) didn't keep this attachment or media file:
+    /// <see cref="OverLimitReason"/>, <see cref="TotalFullReason"/> or <see cref="UnreadableReason"/>. Null for an image,
+    /// and for a file of a snapshot that doesn't copy files (or one written before backlog 40).
+    /// </summary>
+    public string? Reason { get; init; }
+
+    /// <summary>Over 50 MB, or over what was left of the entry's 200 MB (backlog 40).</summary>
+    public const string OverLimitReason = "overLimit";
+
+    /// <summary>The journal's copies would have passed 500 MB in all, or left less than 1 GB free on its drive (backlog 40).</summary>
+    public const string TotalFullReason = "totalFull";
+
+    /// <summary>OneNote's copy wasn't in a known form, or couldn't be read, or the journal couldn't store it (backlog 40).</summary>
+    public const string UnreadableReason = "unreadable";
+
     /// <summary>An image with no local binary.</summary>
     public const string ImageKind = "image";
 
@@ -21,6 +38,13 @@ public sealed record MissingBinary(string Kind, string? ObjectId, string? Callba
     /// <summary>A recording or other media file, whose bytes aren't in the page XML.</summary>
     public const string MediaKind = "media";
 }
+
+/// <summary>
+/// One <c>one:InsertedFile</c> or <c>one:MediaFile</c> of a page (backlog 40): its <paramref name="Index"/> among the
+/// page's such elements in document order (from 0), its kind (<see cref="MissingBinary.AttachmentKind"/> or
+/// <see cref="MissingBinary.MediaKind"/>), its own <c>objectID</c> else its nearest ancestor's, and its <c>pathCache</c>.
+/// </summary>
+public sealed record PageFile(int Index, string Kind, string? ObjectId, string? PathCache);
 
 /// <summary>
 /// Counts <c>one:Image</c> elements, for AD-4's degrade check. A cloud page's piBinaryData read drops each image whose
@@ -99,6 +123,34 @@ public static class ImageCount
         }
 
         return missing;
+    }
+
+    /// <summary>
+    /// Every <c>one:InsertedFile</c> and <c>one:MediaFile</c> in <paramref name="xml"/>, in document order, with its index
+    /// (backlog 40: the order a journal entry's kept copies are numbered in, and restore matches them by). Throws
+    /// <see cref="OneNoteXmlException"/> when the XML isn't well-formed.
+    /// </summary>
+    public static IReadOnlyList<PageFile> Files(string xml)
+    {
+        var files = new List<PageFile>();
+        foreach (var element in OneNoteXml.Parse(xml).Descendants())
+        {
+            if (FileKind(element) is { } kind)
+            {
+                files.Add(new PageFile(files.Count, kind, ObjectId(element), (string?)element.Attribute("pathCache")));
+            }
+        }
+
+        return files;
+    }
+
+    /// <summary><see cref="MissingBinary.AttachmentKind"/> for a <c>one:InsertedFile</c>, <see cref="MissingBinary.MediaKind"/> for a <c>one:MediaFile</c>, else null.</summary>
+    public static string? FileKind(XElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return element.Name == OneNoteXml.One + "InsertedFile" ? MissingBinary.AttachmentKind
+            : element.Name == OneNoteXml.One + "MediaFile" ? MissingBinary.MediaKind
+            : null;
     }
 
     private static MissingBinary From(string kind, XElement element) =>

@@ -187,6 +187,9 @@ public sealed class SoftDeleteUseCase : IUseCase
 
         protected override string UnbasedRisk => "a change made since your own read wasn't caught";
 
+        /// <summary>Backlog 40 (Q1): a page's soft delete keeps a copy of its attachments and recordings.</summary>
+        protected override bool CopiesFiles => true;
+
         /// <summary>The page's new ID in Deleted Pages, once the read-back picked one (Q3); null otherwise.</summary>
         public string? RecycleBinId { get; private set; }
 

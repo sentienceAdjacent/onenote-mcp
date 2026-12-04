@@ -200,6 +200,31 @@ public sealed class SoftDeleteToolTests : IDisposable
         await AssertLockFreeAsync();
     }
 
+    /// <summary>Backlog 40: the attachment copier the page snapshot uses; the real one unless a test sets it.</summary>
+    private AttachmentCopies? copies;
+
+    [Theory]
+    [InlineData(100, 1, 0)]
+    [InlineData(4, 0, 1)]
+    public async Task Page_ItsAttachmentIsKeptWithTheEntry_OrCountedInFilesNotKept(long perFile, int kept, int notKept)
+    {
+        var oneNoteTemp = temp.Combine("onenote-temp");
+        Directory.CreateDirectory(oneNoteTemp);
+        var attachment = Path.Combine(oneNoteTemp, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+        File.WriteAllText(attachment, "hello");
+        copies = new AttachmentCopies(new AttachmentCopyLimits(perFile, 1000, 1000, 0), () => oneNoteTemp, () => null, _ => long.MaxValue);
+        gateway.Pages[PageId] = After(p => p.Descendants(XName.Get("OEChildren", OneNoteXml.Namespace2013)).First().Add(
+            new XElement(XName.Get("OE", OneNoteXml.Namespace2013), new XAttribute("objectID", G(95)),
+                new XElement(XName.Get("InsertedFile", OneNoteXml.Namespace2013), new XAttribute("pathCache", attachment), new XAttribute("preferredName", "x.txt")))));
+
+        var root = Ok(await Tool().DeleteHierarchyObject(PageId, null, Ct));
+
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.Equal(kept, entry.KeptFiles?.Count ?? 0);
+        Assert.Equal(notKept, entry.MissingBinary.Count(m => m.Reason == MissingBinary.OverLimitReason));
+        Assert.Equal(notKept == 0 ? [ToolWarnings.NoBasis] : [ToolWarnings.NoBasis, ToolWarnings.FilesNotKept], Codes(root));
+    }
+
     [Fact]
     public async Task Page_TheSnapshotIsTakenBeforeTheCall()
     {
@@ -772,7 +797,7 @@ public sealed class SoftDeleteToolTests : IDisposable
 
     private SoftDeleteUseCase UseCase()
     {
-        var services = new PageWriteServices(gateway, new WriteAccess(gateway, Store.Read), readAccess, new PageSnapshot(gateway, new JournalStore(Store.Read), clock));
+        var services = new PageWriteServices(gateway, new WriteAccess(gateway, Store.Read), readAccess, new PageSnapshot(gateway, new JournalStore(Store.Read), clock, copies));
         return new SoftDeleteUseCase(
             services,
             new HierarchySnapshot(gateway, new JournalStore(Store.Read), clock),

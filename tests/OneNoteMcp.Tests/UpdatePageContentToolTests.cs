@@ -99,6 +99,31 @@ public sealed class UpdatePageContentToolTests : IDisposable
     // --- The matrix ----------------------------------------------------------------------------------------------------
 
     [Fact]
+    public async Task AnEditOfAPageWithAnAttachment_KeepsNoCopy_ItsEntryListsTheFileAsBefore()
+    {
+        // Backlog 40 Q1: update_page_content never copies, even with a copier that could.
+        var oneNoteTemp = temp.Combine("onenote-temp");
+        Directory.CreateDirectory(oneNoteTemp);
+        var attachment = Path.Combine(oneNoteTemp, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+        File.WriteAllText(attachment, "hello");
+        copies = new AttachmentCopies(null, () => oneNoteTemp, () => null, _ => long.MaxValue);
+        var page = XDocument.Parse(Read);
+        page.Descendants(One + "OEChildren").First().Add(
+            new XElement(One + "OE", new XAttribute("objectID", G(95)),
+                new XElement(One + "InsertedFile", new XAttribute("pathCache", attachment), new XAttribute("preferredName", "x.txt"))));
+        gateway.Pages[PageId] = page.ToString();
+        AfterWrite(p => SetText(p, 41, "changed"), "2026-11-12T00:05:00.000Z");
+
+        Ok(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), null, cancellationToken: Ct));
+
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.Null(entry.KeptFiles);
+        var file = Assert.Single(entry.MissingBinary, m => m.Kind == MissingBinary.AttachmentKind);
+        Assert.Null(file.Reason);
+        Assert.False(Directory.Exists(Path.Combine(Folder, JournalFiles.FilesFolderName)));
+    }
+
+    [Fact]
     public async Task FreshEdit_IsOk_WithOneJournalEntry_TheCallersDateGoesToCom_AndMetaBasisComesFromTheReadBack()
     {
         cache.Set(PageId, DateTimeOffset.UnixEpoch, "cached text", long.MaxValue);
@@ -1987,8 +2012,11 @@ public sealed class UpdatePageContentToolTests : IDisposable
         g,
         new WriteAccess(g, Store.Read),
         readAccess ?? NewReadAccess(g),
-        new PageSnapshot(g, new JournalStore(Store.Read), clock),
+        new PageSnapshot(g, new JournalStore(Store.Read), clock, copies),
         issued);
+
+    /// <summary>Backlog 40: the attachment copier the page snapshot uses; the real one unless a test sets it.</summary>
+    private AttachmentCopies? copies;
 
     private ReadAccess NewReadAccess(IOneNoteGateway g) => new(g, Store.Read, new SettingsWriter(Store, clock), clock);
 

@@ -180,6 +180,123 @@ public sealed class PageSnapshotTests : IDisposable
         Assert.DoesNotContain(gateway.PageReads, r => r.Info == PageInfo.BinaryData);
     }
 
+    // --- Backlog 40: copies of attachments and recordings --------------------------------------------------------------
+
+    [Fact]
+    public async Task ADeletesSnapshot_KeepsTheAttachmentAndTheRecording_AndListsNeitherAsMissing()
+    {
+        var (attachment, recording) = FilesPage(PageId);
+
+        var written = await Snapshot(Copier()).TakeAsync(Request(PageId) with { CopyFiles = true }, Ct);
+
+        var entry = JournalStore.Read(written.Path);
+        Assert.True(entry.BinaryComplete);
+        Assert.Empty(entry.MissingBinary);
+        Assert.Empty(written.FilesNotKept);
+        Assert.Equal(
+            [(0, MissingBinary.AttachmentKind, 5L), (1, MissingBinary.MediaKind, 4L)],
+            entry.KeptFiles!.Select(k => (k.Index, k.Kind, k.Bytes)));
+        var name = Path.GetFileName(written.Path);
+        Assert.Equal(File.ReadAllBytes(attachment), File.ReadAllBytes(Path.Combine(Folder, JournalFiles.FilesFolderName, JournalFiles.CopyName(name, 0))));
+        Assert.Equal(File.ReadAllBytes(recording), File.ReadAllBytes(Path.Combine(Folder, JournalFiles.FilesFolderName, JournalFiles.CopyName(name, 1))));
+        Assert.Single(Directory.GetFiles(Folder)); // the entry; the copies are in their own folder
+    }
+
+    [Fact]
+    public async Task AWriteThatDoesntCopy_KeepsNoCopies_AndListsEveryFile_AsBefore()
+    {
+        FilesPage(PageId);
+
+        var written = await Snapshot(Copier()).TakeAsync(Request(PageId), Ct);
+
+        var entry = JournalStore.Read(written.Path);
+        Assert.Null(entry.KeptFiles);
+        Assert.False(entry.BinaryComplete);
+        Assert.Equal([MissingBinary.AttachmentKind, MissingBinary.MediaKind], entry.MissingBinary.Select(m => m.Kind));
+        Assert.All(entry.MissingBinary, m => Assert.Null(m.Reason));
+        Assert.False(Directory.Exists(Path.Combine(Folder, JournalFiles.FilesFolderName)));
+        Assert.DoesNotContain("keptFiles", Decompressed(written.Path), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFileOverTheLimit_IsListedWithItsReason_AndReturnedForTheWarning()
+    {
+        FilesPage(PageId);
+
+        var written = await Snapshot(Copier(new AttachmentCopyLimits(4, 100, 100, 0))).TakeAsync(Request(PageId) with { CopyFiles = true }, Ct);
+
+        var entry = JournalStore.Read(written.Path);
+        Assert.False(entry.BinaryComplete);
+        var missing = Assert.Single(entry.MissingBinary);
+        Assert.Equal((MissingBinary.AttachmentKind, MissingBinary.OverLimitReason), (missing.Kind, missing.Reason));
+        Assert.Equal([missing], written.FilesNotKept);
+        Assert.Equal([1], entry.KeptFiles!.Select(k => k.Index));
+    }
+
+    [Fact]
+    public async Task AProtectedPagesCopies_AreEncrypted_AndCarryNoHash()
+    {
+        FilesPage(VaultPageId);
+
+        var written = await Snapshot(Copier()).TakeAsync(Request(VaultPageId) with { CopyFiles = true }, Ct);
+
+        Assert.True(written.Protected);
+        var entry = JournalStore.Read(written.Path);
+        Assert.All(entry.KeptFiles!, k => Assert.Null(k.Sha256));
+        var copy = File.ReadAllBytes(Path.Combine(Folder, JournalFiles.FilesFolderName, JournalFiles.CopyName(Path.GetFileName(written.Path), 0)));
+        Assert.DoesNotContain("hello", System.Text.Encoding.UTF8.GetString(copy), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUnexpectedFailureWhileCopying_IsJournalFailed_NamingIdsOnly_AndLeavesNoCopyOrEntry()
+    {
+        FilesPage(PageId);
+        var copier = Copier();
+        copier.Inspector = new ThrowingInspector();
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => Snapshot(copier).TakeAsync(Request(PageId) with { CopyFiles = true }, Ct));
+
+        Assert.Equal(ErrorCode.JournalFailed, ex.Code);
+        Assert.Contains(PageId, ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("boom", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(OneNoteTemp, ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.IsType<InvalidOperationException>(ex.InnerException);
+        var files = Path.Combine(Folder, JournalFiles.FilesFolderName);
+        Assert.False(Directory.Exists(files) && Directory.EnumerateFiles(files).Any());
+        Assert.False(Directory.Exists(Folder) && Directory.EnumerateFiles(Folder).Any());
+    }
+
+    /// <summary>Lets the first file through the handle checks, then throws something no copy expects (backlog 40 review).</summary>
+    private sealed class ThrowingInspector : IFileHandleInspector
+    {
+        private int calls;
+
+        public string? FinalPath(Microsoft.Win32.SafeHandles.SafeFileHandle handle) =>
+            ++calls == 2 ? throw new InvalidOperationException("boom") : FileHandleInspector.Instance.FinalPath(handle);
+
+        public bool IsReparsePoint(Microsoft.Win32.SafeHandles.SafeFileHandle handle) => FileHandleInspector.Instance.IsReparsePoint(handle);
+
+        public uint? LinkCount(Microsoft.Win32.SafeHandles.SafeFileHandle handle) => FileHandleInspector.Instance.LinkCount(handle);
+
+        public string? FolderFinalPath(string folder) => FileHandleInspector.Instance.FolderFinalPath(folder);
+    }
+
+    [Fact]
+    public void AnEntryThatCantBeWritten_TakesItsCopiesWithIt()
+    {
+        var copy = temp.Combine("copy.bin");
+        File.WriteAllText(copy, "bytes");
+        var notAFolder = temp.Combine("a-file");
+        File.WriteAllText(notAFolder, "a file where the journal folder should be");
+        var entry = new JournalEntry { EntryId = Guid.NewGuid(), TakenAtUtc = DateTime.UtcNow, Xml = "<x/>" };
+
+        var ex = Assert.Throws<OneNoteException>(() => new JournalStore(Store.Read).WriteTo(notAFolder, entry, [copy]));
+
+        Assert.Equal(ErrorCode.JournalFailed, ex.Code);
+        Assert.False(File.Exists(copy));
+    }
+
     // --- Through the pipeline ----------------------------------------------------------------------------------------
 
     [Fact]
@@ -254,7 +371,28 @@ public sealed class PageSnapshotTests : IDisposable
 
     // --- Helpers -----------------------------------------------------------------------------------------------------
 
-    private PageSnapshot Snapshot() => new(gateway, new JournalStore(Store.Read));
+    private PageSnapshot Snapshot(AttachmentCopies? copies = null) => new(gateway, new JournalStore(Store.Read), copies: copies);
+
+    private string OneNoteTemp => temp.Combine("onenote-temp");
+
+    private AttachmentCopies Copier(AttachmentCopyLimits? limits = null) => new(limits, () => OneNoteTemp, () => null, _ => long.MaxValue);
+
+    /// <summary>Gives <paramref name="pageId"/> a .txt attachment (5 bytes) and a recording (4 bytes), each a {GUID}.bin in the stand-in temp folder.</summary>
+    private (string Attachment, string Recording) FilesPage(string pageId)
+    {
+        Directory.CreateDirectory(OneNoteTemp);
+        var attachment = Path.Combine(OneNoteTemp, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+        var recording = Path.Combine(OneNoteTemp, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+        File.WriteAllText(attachment, "hello");
+        File.WriteAllBytes(recording, [1, 2, 3, 4]);
+        var xml = $"<?xml version=\"1.0\"?><one:Page {Ns} ID=\"{pageId}\" name=\"Files\"><one:Outline objectID=\"{{O}}{{1}}{{B0}}\"><one:OEChildren>"
+            + $"<one:OE objectID=\"{{O}}{{2}}{{B0}}\"><one:InsertedFile pathSource=\"C:\\x.txt\" pathCache=\"{attachment}\" preferredName=\"x.txt\" /></one:OE>"
+            + $"<one:OE objectID=\"{{O}}{{3}}{{B0}}\"><one:MediaFile pathCache=\"{recording}\" preferredName=\"talk.wma\" /></one:OE>"
+            + "</one:OEChildren></one:Outline></one:Page>";
+        gateway.Pages[(pageId, PageInfo.Basic)] = xml;
+        gateway.Pages[(pageId, PageInfo.BinaryData)] = xml;
+        return (attachment, recording);
+    }
 
     private WritePipeline Pipeline() => new(writeLock, gateway, cache: null, Store.Read, TimeProvider.System);
 

@@ -56,7 +56,8 @@ public sealed record UninstallPaths(string SettingsPath, string LogDirectory, st
 /// <c>OneNoteMcp uninstall --purge</c> (AD-19): removes the files the server leaves on disk, and only those. That is the
 /// settings file and its <c>.settings.*.tmp</c> leftovers, the <c>onenote-mcp-*.log</c> files, and journal-named files
 /// (<c>{yyyyMMddTHHmmssfff}-{pid}-{guid}.json.gz</c> and their <c>.{name}.tmp</c> leftovers, <see cref="JournalFiles"/>), and
-/// the backup-named <c>.one</c> files at the top of the journal's <c>backups</c> folder (story 5.6), then that folder when
+/// the backup-named <c>.one</c> files at the top of the journal's <c>backups</c> folder (story 5.6), and the copy-named
+/// <c>.bin</c> files and their temporary files at the top of its <c>files</c> folder (backlog 40), then those folders when
 /// empty, and the pending-write records (<see cref="PendingWrites"/>, by exact name; backlog 31). It never recurses further, removes a folder only when nothing is left in
 /// it, and refuses a journal folder that looks like a root or system folder. It never removes the exe, the plugin, or
 /// Claude Code's own <c>tool-results</c> files. It starts no OneNote.
@@ -420,6 +421,9 @@ public sealed partial class UninstallCommand
 
             // PermanentDelete backups (AD-8, story 5.6): backup-named files only, at that folder's top level.
             AddMatching(plan, Path.Combine(journalFolder, JournalFiles.BackupsFolderName), JournalFiles.IsBackup);
+
+            // Copies of attachments and recordings (backlog 40): copy-named files and their temporary files only.
+            AddMatching(plan, Path.Combine(journalFolder, JournalFiles.FilesFolderName), name => JournalFiles.IsCopy(name) || JournalFiles.IsCopyTemp(name));
         }
 
         // Opened copies (3.8): marked folders only, skipping and listing any still open in OneNote.
@@ -486,8 +490,9 @@ public sealed partial class UninstallCommand
         candidates.Add(logFolder);
         if (journalRefusal is null)
         {
-            // The backups folder before the journal folder that holds it (folders are removed longest path first).
+            // The backups and files folders before the journal folder that holds them (folders are removed longest path first).
             candidates.Add(Path.Combine(journalFolder, JournalFiles.BackupsFolderName));
+            candidates.Add(Path.Combine(journalFolder, JournalFiles.FilesFolderName));
             candidates.Add(journalFolder);
         }
 

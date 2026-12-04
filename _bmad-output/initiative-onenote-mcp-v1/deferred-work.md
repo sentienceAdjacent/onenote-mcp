@@ -672,3 +672,11 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-links-to-local-notebooks-and-files-are-refused-plan.md`
   summary: A new onenote: or file: link to a local-drive path that is a junction or symbolic link to a network share is treated as local and skips the confirmation dialog.
   evidence: Quick review of backlog 47, 2026-12-02: LinkTargetGate checks only the drive letter's type; FilePathGate.Canonical resolves links for file paths but the link gate doesn't.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-journal-keeps-copies-of-attachments-and-recordings-plan.md`
+  summary: Restore deletes its temporary attachment copies right after UpdatePageContent returns, before the re-read; unshown whether OneNote has already taken the file then (medium if it hasn't, unverified).
+  evidence: Quick review of backlog 40, 2026-12-03 (RestoreFromJournalUseCase CallAsync). The plan's Code Map said delete after the re-read; spike 36 deleted only after re-reading. Settle at the live sitting: restore a page with a kept file and check the new page holds it after a later read and after a OneNote restart.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-journal-keeps-copies-of-attachments-and-recordings-plan.md`
+  summary: A failed restore of a protected page can leave a decrypted temporary copy in %TEMP% without any fileCopyMayRemain notice (error results carry no warnings; the deferred delete after an abandoned write reports nothing).
+  evidence: Quick review of backlog 40, 2026-12-03: DeleteAfterFailure ignores copies it couldn't delete; AD-21 and the README promise the user is told about such a copy.

@@ -125,6 +125,29 @@ public sealed class DeletePageContentToolTests : IDisposable
         await AssertLockFreeAsync();
     }
 
+    [Theory]
+    [InlineData(40, 1)]
+    [InlineData(20, 0)]
+    public async Task DeletingAnOutlineThatHoldsAnAttachment_KeepsThePagesFiles_AnyOtherOutline_KeepsNone(int outline, int kept)
+    {
+        // Backlog 40, Q1 (b): only when the Outline deleted holds an attachment or recording.
+        var oneNoteTemp = temp.Combine("onenote-temp");
+        Directory.CreateDirectory(oneNoteTemp);
+        var attachment = Path.Combine(oneNoteTemp, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+        File.WriteAllText(attachment, "hello");
+        copies = new AttachmentCopies(null, () => oneNoteTemp, () => null, _ => long.MaxValue);
+        gateway.Pages[PageId] = After(p => p.Descendants(One + "Outline").Single(o => (string?)o.Attribute("objectID") == G(40))
+            .Descendants(One + "OEChildren").First().Add(
+                new XElement(One + "OE", new XAttribute("objectID", G(95)),
+                    new XElement(One + "InsertedFile", new XAttribute("pathCache", attachment), new XAttribute("preferredName", "x.txt")))));
+
+        Ok(await Tool().DeletePageContent(PageId, G(outline), null, Ct));
+
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.Equal(kept, entry.KeptFiles?.Count ?? 0);
+        Assert.Equal(kept == 1 ? [] : [MissingBinary.AttachmentKind], entry.MissingBinary.Select(m => m.Kind));
+    }
+
     [Fact]
     public async Task AFailedComDelete_NamesTheJournalEntry_InItsMessage()
     {
@@ -633,7 +656,10 @@ public sealed class DeletePageContentToolTests : IDisposable
         g,
         new WriteAccess(g, Store.Read),
         ReferenceEquals(g, gateway) ? readAccess : new ReadAccess(g, Store.Read, new SettingsWriter(Store, clock), clock),
-        new PageSnapshot(g, new JournalStore(Store.Read), clock));
+        new PageSnapshot(g, new JournalStore(Store.Read), clock, copies));
+
+    /// <summary>Backlog 40: the attachment copier the page snapshot uses; the real one unless a test sets it.</summary>
+    private AttachmentCopies? copies;
 
     private DeletePageContentUseCase UseCase(IOneNoteGateway? over = null)
     {

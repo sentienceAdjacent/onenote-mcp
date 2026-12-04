@@ -57,6 +57,9 @@ public sealed class RestoreFromJournalToolTests : IDisposable
 
     private bool template;
 
+    /// <summary>The whole result of the last <see cref="PermanentlyDeleteAsync"/>, for its warnings (backlog 40).</summary>
+    private JsonElement lastDelete;
+
     /// <summary>What a re-read of the new page returns for the XML written to it (backlog 35): all of it, unless a test drops something.</summary>
     private Func<string, string> kept = xml => xml;
 
@@ -184,6 +187,257 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Equal(FakeGateway.CreatedSectionId(1), root.GetProperty("meta").GetProperty("parentId").GetString());
         Assert.Contains("Recovered", Warning(root, "restoredElsewhere"), StringComparison.Ordinal);
         await AssertLockFreeAsync();
+    }
+
+    // --- Backlog 40: the journal's copies of attachments and recordings ---------------------------------------------
+
+    [Fact]
+    public async Task APermanentlyDeletedPagesAttachmentAndRecording_ComeBackFromTheJournalsCopies_WithTheOriginalBytes()
+    {
+        byte[] text = [.. "55 bytes of text"u8], audio = [1, 2, 3, 4, 5, 6, 7, 8];
+        var attachment = GuidFile(OneNoteTemp, text);
+        var recording = GuidFile(OneNoteTemp, audio);
+        gateway.Pages[PageId] = WithFiles(("InsertedFile", attachment), ("MediaFile", recording));
+        var root = await PermanentlyDeleteAsync(PageId, Copier());
+        Assert.DoesNotContain("filesNotKept", Codes(lastDelete));
+        var entryId = root.GetProperty("journalEntryId").GetString()!;
+
+        // OneNote's own copies are gone, as after a restart that moved them to its cache folder.
+        File.Delete(attachment);
+        File.Delete(recording);
+        var sent = CaptureSentFiles();
+
+        var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Empty(Codes(restored));
+        Assert.Equal(2, sent.Count);
+        Assert.All(sent, s =>
+        {
+            Assert.Equal(RestoreTemp, Path.GetDirectoryName(s.PathCache), ignoreCase: true);
+            Assert.Matches(@"^\{[0-9a-f-]{36}\}\.bin$", Path.GetFileName(s.PathCache));
+            Assert.False(File.Exists(s.PathCache), "the temporary copy is deleted after the restore");
+        });
+        Assert.Equal([text, audio], sent.Select(s => s.Bytes));
+        var xml = Assert.Single(gateway.UpdateCalls).PageXml;
+        Assert.DoesNotContain("pathSource", xml, StringComparison.Ordinal);
+        Assert.DoesNotContain(OneNoteTemp, xml, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(Directory.GetFiles(RestoreTemp));
+    }
+
+    [Fact]
+    public async Task AProtectedEntrysCopy_IsDecrypted_IntoItsOwnSection()
+    {
+        byte[] secret = [.. "protected attachment"u8];
+        var entryId = await CopyingEntryAsync(ProtectedId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, secret))), Copier());
+        var copyFolder = Path.Combine(Folder, JournalFiles.FilesFolderName);
+        Assert.DoesNotContain("protected attachment", System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(Assert.Single(Directory.GetFiles(copyFolder)))), StringComparison.Ordinal);
+        var sent = CaptureSentFiles();
+
+        var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(ProtectedId, Assert.Single(gateway.CreateCalls).SectionId);
+        Assert.Equal(secret, Assert.Single(sent).Bytes);
+        Assert.DoesNotContain("binaryMissing", Codes(restored));
+        Assert.Empty(Directory.GetFiles(RestoreTemp));
+    }
+
+    [Fact]
+    public async Task ACopyThatIsGoneOrAltered_FallsBackToTheTempRule_ElseIsBinaryMissing()
+    {
+        // In the real temp folder, as OneNote's own copies are: the 2026-11-12 rule may send one that still exists (Q7).
+        var stays = GuidFile(Path.GetTempPath(), [1, 2, 3]);
+        var goes = GuidFile(Path.GetTempPath(), [4, 5, 6]);
+        try
+        {
+            var entryId = await CopyingEntryAsync(SectionId, WithFiles(("InsertedFile", stays), ("InsertedFile", goes)), Copier(oneNoteTemp: Path.GetTempPath()));
+            var copies = Directory.GetFiles(Path.Combine(Folder, JournalFiles.FilesFolderName)).Order(StringComparer.Ordinal).ToList();
+            Assert.Equal(2, copies.Count);
+            File.Delete(copies[0]);
+            File.WriteAllBytes(copies[1], [9, 9, 9]); // altered: its hash no longer matches
+            File.Delete(goes);
+
+            var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            var xml = Assert.Single(gateway.UpdateCalls).PageXml;
+            var file = Assert.Single(XDocument.Parse(xml).Descendants(XName.Get("InsertedFile", OneNoteXml.Namespace2013)));
+            Assert.Equal(stays, (string?)file.Attribute("pathCache"), ignoreCase: true);
+            Assert.Contains("1 attachment", Warning(restored, "binaryMissing"), StringComparison.Ordinal);
+            Assert.StartsWith("Attachments and media the journal didn't keep a copy of", WarningUserAction(restored, "binaryMissing"), StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(stays);
+            File.Delete(goes);
+        }
+    }
+
+    [Fact]
+    public async Task AWriteAbandonedAtTheDeadline_KeepsTheTemporaryCopies_UntilOneNoteLetsGoOfIt()
+    {
+        // Backlog 40 review: OneNote may still be reading the copy after the deadline; it goes only once the abandoned write settles.
+        var entryId = await CopyingEntryAsync(SectionId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [1, 2, 3]))), Copier());
+        var abandoned = new TaskCompletionSource();
+        gateway.OnUpdateCall = async token =>
+        {
+            gateway.AbandonedWrites = abandoned;
+            await Task.Delay(Timeout.Infinite, token);
+        };
+
+        var error = Error(await Tool(deadline: TimeSpan.FromMilliseconds(1500)).RestoreFromJournal(entryId, Ct), "Timeout");
+
+        Assert.True(error.GetProperty("outcomeUnknown").GetBoolean());
+        var copy = Assert.Single(Directory.GetFiles(RestoreTemp));
+        abandoned.SetResult();
+        for (var i = 0; i < 100 && File.Exists(copy); i++)
+        {
+            await Task.Delay(20, Ct);
+        }
+
+        Assert.False(File.Exists(copy));
+    }
+
+    [Fact]
+    public async Task AKeptCopyWhoseKindDoesntMatchItsElement_IsNotSent_AndTheElementFallsBack()
+    {
+        // Backlog 40 review: keptFiles say index 0 is a recording, but the element there is an attachment.
+        var entryId = await CopyingEntryAsync(SectionId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [1, 2, 3]))), Copier());
+        var path = EntryFile(entryId);
+        var entry = JournalStore.Read(path);
+        File.Delete(path);
+        new JournalStore(Store.Read).WriteTo(Path.GetDirectoryName(path)!, entry with { KeptFiles = [entry.KeptFiles![0] with { Kind = MissingBinary.MediaKind }] });
+        var sent = CaptureSentFiles();
+
+        var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Empty(sent);
+        Assert.Contains("1 attachment", Warning(restored, "binaryMissing"), StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFiles(RestoreTemp));
+    }
+
+    [Fact]
+    public async Task TheTemporaryCopy_IsStillThereAtTheReRead_AndGoneAfterTheRestore()
+    {
+        // Phill, Inbox, 2026-12-04 (A): the copies go only after the re-read.
+        var entryId = await CopyingEntryAsync(SectionId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [1, 2, 3]))), Copier());
+        var thereAtRead = new List<bool>();
+        var reads = new ReadCounter(gateway, () =>
+        {
+            thereAtRead.Add(Directory.GetFiles(RestoreTemp).Length == 1);
+            return null;
+        });
+
+        Ok(await Tool(reads).RestoreFromJournal(entryId, Ct));
+
+        Assert.True(thereAtRead[^1], "the re-read after the write still found the temporary copy");
+        Assert.Empty(Directory.GetFiles(RestoreTemp));
+    }
+
+    [Fact]
+    public async Task AFailedProtectedRestore_WhoseCopyCantBeDeleted_SaysSoInItsMessage_CountsOnly()
+    {
+        // Phill, Inbox, 2026-12-04 (B): no contract change, a sentence in the error's message.
+        var entryId = await CopyingEntryAsync(ProtectedId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [.. "secret"u8]))), Copier());
+        FileStream? holder = null;
+        gateway.OnUpdateCall = _ =>
+        {
+            holder = new FileStream(Directory.GetFiles(RestoreTemp).Single(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return Task.CompletedTask;
+        };
+        gateway.UpdateFailure = new OneNoteException(ErrorCode.ModalDialogOpen, "UpdatePageContent failed: hrModalDialogOpen.", unchecked((int)0x80042030));
+
+        try
+        {
+            var error = Error(await Tool().RestoreFromJournal(entryId, Ct), "ModalDialogOpen");
+
+            var message = error.GetProperty("message").GetString()!;
+            Assert.Contains("1 unencrypted temporary copy", message, StringComparison.Ordinal);
+            Assert.DoesNotContain(RestoreTemp, message, StringComparison.OrdinalIgnoreCase);
+            Assert.True(error.GetProperty("retryable").GetBoolean());
+        }
+        finally
+        {
+            holder?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task AFailedPlainRestore_DeletesItsCopy_WithNoNote()
+    {
+        var entryId = await CopyingEntryAsync(SectionId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [1, 2, 3]))), Copier());
+        gateway.UpdateFailure = new OneNoteException(ErrorCode.ModalDialogOpen, "UpdatePageContent failed: hrModalDialogOpen.", unchecked((int)0x80042030));
+
+        var error = Error(await Tool().RestoreFromJournal(entryId, Ct), "ModalDialogOpen");
+
+        Assert.DoesNotContain("temporary cop", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFiles(RestoreTemp));
+    }
+
+    [Fact]
+    public async Task AProtectedEntrysCopyThatCantBeDeleted_IsTriedAgain_ThenWarnsFileCopyMayRemain()
+    {
+        var entryId = await CopyingEntryAsync(ProtectedId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [.. "secret"u8]))), Copier());
+        FileStream? holder = null;
+        var inner = gateway.OnUpdate;
+        gateway.OnUpdate = xml =>
+        {
+            var cache = XDocument.Parse(xml).Descendants().Select(e => (string?)e.Attribute("pathCache")).OfType<string>().Single();
+            holder = new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); // no FileShare.Delete: deletes fail
+            inner?.Invoke(xml);
+        };
+
+        try
+        {
+            var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.Contains("fileCopyMayRemain", Codes(restored));
+            var message = Warning(restored, "fileCopyMayRemain");
+            Assert.Contains("1 unencrypted temporary copy", message, StringComparison.Ordinal);
+            Assert.DoesNotContain(RestoreTemp, message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("secret", message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            holder?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task APlainEntrysCopyThatCantBeDeleted_GivesNoWarning()
+    {
+        var entryId = await CopyingEntryAsync(SectionId, WithFiles(("InsertedFile", GuidFile(OneNoteTemp, [1, 2]))), Copier());
+        FileStream? holder = null;
+        var inner = gateway.OnUpdate;
+        gateway.OnUpdate = xml =>
+        {
+            var cache = XDocument.Parse(xml).Descendants().Select(e => (string?)e.Attribute("pathCache")).OfType<string>().Single();
+            holder = new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            inner?.Invoke(xml);
+        };
+
+        try
+        {
+            var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+            Assert.DoesNotContain("fileCopyMayRemain", Codes(restored));
+        }
+        finally
+        {
+            holder?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task APermanentDeleteThatCantKeepAFile_WarnsFilesNotKept_AndStillDeletes()
+    {
+        gateway.Pages[PageId] = WithFiles(("InsertedFile", GuidFile(OneNoteTemp, new byte[11])), ("MediaFile", GuidFile(OneNoteTemp, new byte[3])));
+
+        await PermanentlyDeleteAsync(PageId, Copier(new AttachmentCopyLimits(10, 100, 100, 0)));
+
+        var warning = lastDelete.GetProperty("warnings").EnumerateArray().Single(w => w.GetProperty("code").GetString() == "filesNotKept");
+        Assert.Equal(
+            $"The journal entry didn't keep a copy of 1 file of page {PageId}: 1 attachment over a size limit. These files can't be restored from this entry.",
+            warning.GetProperty("message").GetString());
+        Assert.DoesNotContain(OneNoteTemp, warning.GetRawText(), StringComparison.OrdinalIgnoreCase);
     }
 
     // --- Story 5.6 AC 5: entries a permanent delete wrote -----------------------------------------------------------
@@ -1646,7 +1900,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     /// Runs story 5.6's permanent delete of <paramref name="objectId"/> (the synthetic page, or section Open holding it) with
     /// a stored permanent-delete grant, and returns its success <c>meta</c>. Clears the calls it made.
     /// </summary>
-    private async Task<JsonElement> PermanentlyDeleteAsync(string objectId)
+    private async Task<JsonElement> PermanentlyDeleteAsync(string objectId, AttachmentCopies? copies = null)
     {
         gateway.Parents[PageId] = SectionId;
         Self(PageId, $"<one:Page {Ns} ID=\"{PageId}\" name=\"{Title}\" lastModifiedTime=\"2026-11-12T00:00:01.000Z\" />");
@@ -1661,7 +1915,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
                 gateway,
                 new WriteAccess(gateway, Store.Read),
                 new ReadAccess(gateway, Store.Read, new SettingsWriter(Store, clock), clock),
-                new PageSnapshot(gateway, journal, clock),
+                new PageSnapshot(gateway, journal, clock, copies),
                 new HierarchySnapshot(gateway, journal, clock),
                 new SectionBackup(gateway, journal, Store.Read, TimeProvider.System, TimeSpan.FromMilliseconds(10))),
             new WritePipeline(writeLock, gateway, cache, Store.Read, TimeProvider.System));
@@ -1676,6 +1930,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         Assert.Equal((objectId, true), (Assert.Single(gateway.DeleteHierarchyCalls).ObjectId, gateway.DeleteHierarchyCalls[0].Permanent));
         gateway.Calls.Clear();
         gateway.PageCalls.Clear();
+        lastDelete = result.StructuredContent!.Value;
         return result.StructuredContent!.Value.GetProperty("meta");
     }
 
@@ -1764,16 +2019,96 @@ public sealed class RestoreFromJournalToolTests : IDisposable
             : string.Empty)
         + "</one:Page>";
 
-    private RestoreFromJournalUseCase UseCase(IOneNoteGateway? over = null)
+    private RestoreFromJournalUseCase UseCase(IOneNoteGateway? over = null, TimeSpan? deadline = null)
     {
         Publish();
         var g = over ?? gateway;
         return new RestoreFromJournalUseCase(
             g,
             new WriteAccess(g, Store.Read),
-            new WritePipeline(writeLock, g, cache, Store.Read, TimeProvider.System, dialog: new WriteGrantDialog(g, new SettingsWriter(Store, clock), clock)),
+            new WritePipeline(writeLock, g, cache, Store.Read, TimeProvider.System, deadline, dialog: new WriteGrantDialog(g, new SettingsWriter(Store, clock), clock)),
             Store.Read,
-            recheckDelay: RecheckAsync);
+            recheckDelay: RecheckAsync,
+            tempFolder: () => RestoreTemp);
+    }
+
+    /// <summary>Where restore makes a kept copy's temporary file (backlog 40), instead of the real temp folder.</summary>
+    private string RestoreTemp
+    {
+        get
+        {
+            var folder = temp.Combine("restore-temp");
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+    }
+
+    /// <summary>The stand-in for OneNote's temp folder at save (backlog 40).</summary>
+    private string OneNoteTemp
+    {
+        get
+        {
+            var folder = temp.Combine("onenote-temp");
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+    }
+
+    private AttachmentCopies Copier(AttachmentCopyLimits? limits = null, string? oneNoteTemp = null) =>
+        new(limits, () => oneNoteTemp ?? OneNoteTemp, () => null, _ => long.MaxValue);
+
+    /// <summary>The synthetic page with one new OE per file in its first Outline: (element, pathCache).</summary>
+    private static string WithFiles(params (string Element, string PathCache)[] files) => SnapshotWith(p =>
+    {
+        var n = 0;
+        foreach (var (element, pathCache) in files)
+        {
+            p.Descendants(XName.Get("OEChildren", OneNoteXml.Namespace2013)).First().Add(
+                new XElement(
+                    XName.Get("OE", OneNoteXml.Namespace2013),
+                    new XAttribute("objectID", G(90 + n++)),
+                    new XElement(
+                        XName.Get(element, OneNoteXml.Namespace2013),
+                        new XAttribute("pathSource", @"C:\Users\someone\Documents\original.bin"),
+                        new XAttribute("pathCache", pathCache),
+                        new XAttribute("preferredName", "original.bin"))));
+        }
+    });
+
+    private static string GuidFile(string folder, byte[] bytes)
+    {
+        var path = Path.Combine(folder, "{" + Guid.NewGuid().ToString("D") + "}.bin");
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    /// <summary>A delete's snapshot (copying files) of the page XML <paramref name="xml"/> in <paramref name="sectionId"/>; returns the entry's ID.</summary>
+    private async Task<string> CopyingEntryAsync(string sectionId, string xml, AttachmentCopies copies)
+    {
+        gateway.Parents[PageId] = sectionId;
+        gateway.Pages[PageId] = xml;
+        var written = await new PageSnapshot(gateway, new JournalStore(Store.Read), clock, copies)
+            .TakeAsync(new PageSnapshotRequest("snapshot", "permanently_delete_hierarchy_object", OperationClass.PermanentDelete, PageId, xml, new Protection([]), CopyFiles: true), Ct);
+        gateway.Calls.Clear();
+        gateway.PageCalls.Clear();
+        return written.EntryId.ToString("D");
+    }
+
+    /// <summary>Records, at each content write, the bytes of each file its pathCaches name (what OneNote would read then).</summary>
+    private List<(string PathCache, byte[]? Bytes)> CaptureSentFiles()
+    {
+        var seen = new List<(string, byte[]?)>();
+        var inner = gateway.OnUpdate;
+        gateway.OnUpdate = xml =>
+        {
+            foreach (var cache in XDocument.Parse(xml).Descendants().Select(e => (string?)e.Attribute("pathCache")).OfType<string>())
+            {
+                seen.Add((cache, File.Exists(cache) ? File.ReadAllBytes(cache) : null));
+            }
+
+            inner?.Invoke(xml);
+        };
+        return seen;
     }
 
     private Task RecheckAsync(TimeSpan delay, CancellationToken ct)
@@ -1783,7 +2118,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         return wait(ct);
     }
 
-    private RestoreFromJournalTool Tool(IOneNoteGateway? over = null) => new(new ToolRunner(NullLogger<ToolRunner>.Instance), UseCase(over));
+    private RestoreFromJournalTool Tool(IOneNoteGateway? over = null, TimeSpan? deadline = null) => new(new ToolRunner(NullLogger<ToolRunner>.Instance), UseCase(over, deadline));
 
     private Task<CallToolResult> RestoreWithPrompt(IGrantPrompt prompt, string entryId)
     {

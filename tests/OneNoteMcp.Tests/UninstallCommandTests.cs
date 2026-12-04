@@ -669,6 +669,38 @@ public sealed class UninstallCommandTests : IDisposable
     }
 
     [Fact]
+    public void Purge_RemovesCopiesOfAttachments_AndTheFilesFolder_KeepingStrangers()
+    {
+        // Backlog 40.
+        SeedEverything();
+        var files = Path.Combine(JournalFolder, JournalFiles.FilesFolderName);
+        var copy = Touch(files, JournalFiles.CopyName(JournalName, 0));
+        var temporary = Touch(files, JournalFiles.CopyTempName(JournalFiles.CopyName(JournalName, 1)));
+
+        Assert.Equal(0, Command().Run(["--purge", "--yes"]));
+
+        Assert.False(File.Exists(copy));
+        Assert.False(File.Exists(temporary));
+        Assert.False(Directory.Exists(files));
+        Assert.False(Directory.Exists(JournalFolder));
+    }
+
+    [Fact]
+    public void Purge_KeepsForeignFilesInTheFilesFolder()
+    {
+        SeedEverything();
+        var files = Path.Combine(JournalFolder, JournalFiles.FilesFolderName);
+        var copy = Touch(files, JournalFiles.CopyName(JournalName, 0));
+        var stranger = Touch(files, "0000082B.bin");
+
+        Command().Run(["--purge", "--yes"]);
+
+        Assert.False(File.Exists(copy));
+        Assert.True(File.Exists(stranger));
+        Assert.True(Directory.Exists(files));
+    }
+
+    [Fact]
     public void Purge_KeepsForeignFilesInBackups_AndNeverRecursesFurther()
     {
         SeedEverything();

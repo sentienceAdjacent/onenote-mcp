@@ -332,6 +332,21 @@ public static class PageWriteCheck
     }
 
     /// <summary>
+    /// Backlog 40 (Q1 b): true when the element <paramref name="objectId"/> of step 3's piBasic read
+    /// <paramref name="readXml"/> holds a <c>one:InsertedFile</c> or <c>one:MediaFile</c> (a <c>delete_page_content</c> whose
+    /// Outline does keeps a copy of the whole page's files). False when there is no such element. Throws
+    /// <see cref="OneNoteXmlException"/> only when <paramref name="readXml"/> can't be read.
+    /// </summary>
+    public static bool HoldsFiles(string readXml, string objectId)
+    {
+        ArgumentNullException.ThrowIfNull(readXml);
+        ArgumentNullException.ThrowIfNull(objectId);
+        var read = OneNoteXml.RequireRoot(OneNoteXml.Parse(readXml), "Page");
+        return ById(read).TryGetValue(objectId, out var element)
+            && element.Descendants().Any(e => ImageCount.FileKind(e) is not null);
+    }
+
+    /// <summary>
     /// The <c>DeletePageContent</c> read-back (AD-7): true when <paramref name="afterXml"/>, the piBasic re-read after a
     /// successful delete, still has an element with the deleted <paramref name="objectId"/>. Throws
     /// <see cref="OneNoteXmlException"/> when <paramref name="afterXml"/> can't be read.
