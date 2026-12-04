@@ -3,7 +3,7 @@ title: "List a protected section's page IDs and dates without a read grant"
 type: 'feature'
 ticket: '38'
 created: '2026-12-03'
-status: 'in-review'
+status: 'built'
 route: 'full'
 route_source: 'auto'
 review: 'quick'
@@ -95,3 +95,11 @@ context: ['{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-on
 | 3 | Spine rewritten as built before review | false | reject | The Fable review ran on it (2026-12-03); Phill approves before commit. |
 | 4 | Live check not run | false | reject | The hitl step after review. |
 | 5 | Ticket 40's file says "once backlog 38 is built" | low | reject | A build never writes another ticket's file; 40's plan will read the current spine. |
+
+## Live check (Phill, 2026-12-03)
+
+Dev build of this branch; throwaway notebook; no read grant held for the sections used; no permanent-delete grant stored.
+- Locked protected section: `pageDates` empty, `sectionLocked` warning.
+- Section that isn't protected: refused `InvalidArgument`, userAction points to get_hierarchy.
+- Unlocked protected section (Phill unlocked it in OneNote): 4 entries, each only `pageId` and `lastModifiedTime`, sorted by ID; no warnings.
+- Permanent delete of one of those pages: refused `ReadNotGranted`, "Nothing was deleted", no dialog; the list still had 4 pages afterwards.
