@@ -56,6 +56,7 @@ Phill, and anyone who installs the plugin, can have Claude read, search and chan
   - Tool contract versioning. (AD-14, AD-15, AD-19)
 - **R8 — Round 2: external and structural.** `Publish`, `OpenPackage` and `MergeFiles` into `exportRoots`, with the output path reported. Move via `UpdateHierarchy`, `MergeSections`, and `restore_from_recycle_bin`, which depends on move. (AD-7 `ExternalWrite`, `HierarchyWrite` move; AD-11 exports)
 - **R9 — Round 3: app state and UI.** `OpenHierarchy` on an existing notebook, `CloseNotebook`, `SyncHierarchy`, `SetFilingLocation`, `NavigateTo` (shipped in epic 1 as `navigate_to`), `NavigateToUrl`, `QuickFiling`, `Windows`; events if feasible. (AD-7 `AppState`, AD-11)
+- **R10 — Documentation and feedback.** A plain-English docs site that people who aren't technical can install and use the tool from, with live open bugs and backlog, and a way to report a bug or request a feature without a GitHub account; plus a one-click install for the Claude desktop app (with R7). (docs/superpowers/specs/2026-12-04-docs-site-design.md; Phill, Inbox, 2026-12-04)
 
 ## Done when
 

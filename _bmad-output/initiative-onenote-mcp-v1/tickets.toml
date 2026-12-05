@@ -33,3 +33,10 @@ slug = "epic-round-3-app-state-and-ui"
 title = "Round 3: app state and UI"
 covers = ["R9"]
 after = []
+
+[[epic]]
+id = 6
+slug = "epic-docs-site-and-desktop-install"
+title = "Docs site and one-click desktop install"
+covers = ["R7", "R10"]
+after = []
