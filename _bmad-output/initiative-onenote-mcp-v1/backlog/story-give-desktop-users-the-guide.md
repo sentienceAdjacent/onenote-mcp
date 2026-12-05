@@ -23,11 +23,14 @@ The Claude Code plugin ships a `guide` skill that tells Claude how to use the to
 
 MCP's "Skills over MCP" extension (`io.modelcontextprotocol/skills`, SEP-2640 Final, extension still beta) could later serve the whole guide from the server. On 2026-12-05 Claude's support for it couldn't be confirmed, and the official C# SDK had none. That stays a later step.
 
+Until then, the guide also ships as a skill a desktop user can upload: `onenote-guide.zip`, a desktop edition of the plugin's guide (no plugin-only tool names or Claude Code commands), attached to each release and linked from the docs site's Install page. Claude's help pages (read 2026-12-05) say a skill is uploaded as a ZIP holding its folder under Customize → Skills, with code execution on.
+
 ## Acceptance Criteria
 
 Verify:
 - A unit test shows the server's initialize result carries the `instructions` text, and that the text stays under a set length.
-- A live check in the Claude desktop app, with the `.mcpb` installed, shows Claude following the instructions (hitl).
+- The release workflow attaches `onenote-guide.zip`, with the skill folder at the ZIP's top level, and the Install page links it.
+- A live check in the Claude desktop app, with the `.mcpb` installed, shows Claude following the instructions, and the uploaded skill loads (hitl).
 
 ## References
 
@@ -37,5 +40,5 @@ Verify:
 
 ## Notes
 
-- Filed 2026-12-05 from the `.mcpb` spike planning; scheduled before v1.0.0 (Phill, Inbox, 2026-12-05).
+- Filed 2026-12-05 from the `.mcpb` spike planning; scheduled before v1.0.0, with the uploadable skill added (Phill, Inbox, 2026-12-05).
 - Later: serve the full guide as a skill over MCP once Claude supports the extension.
