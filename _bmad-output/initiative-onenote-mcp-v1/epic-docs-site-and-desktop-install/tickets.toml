@@ -1,0 +1,121 @@
+# tickets.toml — epic-docs-site-and-desktop-install. One table per entry; table order is the build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Site tracer: Home and the bugs list, live on the domain"
+description = "Builds the thinnest path end to end: a Starlight site with Home, the full sidebar, and a stub for every page in the design, plus a bare Open bugs list from a Worker reading GitHub as the GitHub App. The Action deploys it to onenote-com-mcp.sentienceadjacent.com; its path filters include README.md. It adds PR previews and a Node CI job. Phill does the one-time setup: the GitHub App, the Cloudflare token and the secrets. This entry owns the sidebar; later entries fill the stubs."
+verify = "The domain shows Home, the sidebar and a bugs list matching GitHub's open bug issues; a PR gets a preview; the Action's run is green."
+covers = ["D7", "D4"]
+after = []
+hitl = true
+risk = "medium"
+unknown = "Whether the free plan has Worker preview URLs (else a second Worker), and whether the App's key needs PKCS#8 conversion for WebCrypto."
+
+[[entry]]
+id = 2
+type = "spike"
+title = "Live check: the .mcpb in the Claude desktop app"
+description = "Builds a .mcpb by hand from a release's exe and installs it in the desktop app on this PC, then answers every question in the design's live-check list: does the server start (the MSIX risk); do the permission and file-attach dialogs appear; do large results arrive whole; where the exe lives; what warning an unsigned bundle shows; and what is lost without the guide skill. Findings go in _bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/spike-mcpb-live-check-findings.md, with the manifest that worked."
+verify = "The findings note answers every live-check question with what was seen, and Phill confirms the dialog results."
+covers = ["D6"]
+after = []
+hitl = true
+risk = "medium"
+unknown = "If the dialogs don't appear, Phill decides whether the one-click path still leads (design, The .mcpb ticket)."
+
+[[entry]]
+id = 3
+type = "story"
+title = "Release workflow ships onenote.mcpb, and the README gains it"
+description = "Adds onenote.mcpb to the release workflow from entry 2's manifest: a pinned packer, the same exe bytes, its version from Directory.Build.props, its .sha256, and both verify steps. Adds the .mcpb route and the desktop-app purge steps to the README, using the install path from entry 2's findings. It makes 'For agents installing this' self-contained with absolute links, and drops 'recommended' from Claude Code."
+verify = "A release-candidate run attaches onenote.mcpb and its .sha256 and passes both verify steps; the README sections read correctly on GitHub."
+covers = ["D6", "D3"]
+after = [2]
+hitl = false
+risk = "medium"
+unknown = "The packer version to pin, and whether the manifest schema has changed since entry 2."
+
+[[entry]]
+id = 4
+type = "story"
+title = "Live lists and report pages"
+description = "Completes the read side on entry 1's path: the Open bugs and Backlog pages, the Backlog rule, plain-word statuses, paging past 100, leaving out pull requests, about 5 minutes of caching with stale answers when GitHub is down, and the /report/<number> page with GET /api/report/<number>. It sets up the KV namespace and the format of the short record kept per filed report; entry 5 writes those records."
+verify = "On the preview, both lists match GitHub's filtered views and a label change shows within about 5 minutes; a throwaway issue labelled from-site shows on its report page with only Phill's and the bot's replies; the read rows of 'When things fail' behave as written."
+covers = ["D4"]
+after = [1]
+hitl = false
+risk = "low"
+unknown = "None known beyond entry 1's."
+
+[[entry]]
+id = 5
+type = "story"
+title = "Report form with Turnstile"
+description = "Fills the form page and adds POST /api/submit: Turnstile checked on the server, the GitHub App filing with from-site plus bug or request, @mentions neutralised, length caps, the duplicate rule, the off switch, a KV record per filed report in entry 4's format, pre-filled links after #, the submit rows of 'When things fail', and the privacy note. Phill creates the Turnstile widget."
+verify = "On the preview a report is dry-run filed with the right labels and its report page link; on production one real test report arrives labelled from-site; a pre-filled link opens filled and sends nothing by itself."
+covers = ["D5"]
+after = [4]
+hitl = true
+risk = "medium"
+unknown = "Whether the free plan has the rate-limiting binding; without it, no per-address limit."
+
+[[entry]]
+id = 6
+type = "story"
+title = "GitHub issue forms for bugs and requests"
+description = "Adds .github/ISSUE_TEMPLATE forms for a bug and a request, with the same fields as the site's form (design, The Worker), labelled bug or request."
+verify = "Opening a new issue on GitHub offers both forms, and each files with its label."
+covers = ["D5"]
+after = []
+hitl = false
+risk = "low"
+unknown = "None."
+
+[[entry]]
+id = 7
+type = "story"
+title = "Use it page, with every example run"
+description = "Fills Use it with everyday 'ask Claude to…' examples in simple English with made-up names, and runs each one against the released version in an MCP Test notebook."
+verify = "Each example does what the page says in an MCP Test notebook, and a jargon read-through passes."
+covers = ["D2"]
+after = [1]
+hitl = true
+risk = "low"
+unknown = "None."
+
+[[entry]]
+id = 8
+type = "story"
+title = "Permissions, undo, limits and troubleshooting pages"
+description = "Fills Permissions (drawn pictures from the dialogs' real text), Undo and recovery, Features and limits (with how the two apps differ, from entry 2's findings), and Troubleshooting, in simple English."
+verify = "Every limit in the README's Safety model has a plain-words line on Features and limits, the pictures match the dialogs' text, and a jargon read-through passes."
+covers = ["D2"]
+after = [1, 2]
+hitl = false
+risk = "low"
+unknown = "What the desktop app shows for the dialogs, from entry 2."
+
+[[entry]]
+id = 9
+type = "story"
+title = "Home, install, agent and privacy pages"
+description = "Fills Home (early-preview and licence lines), Install for the desktop app and Claude Code, For developers, For agents, and Your notes and privacy with uninstall and purge for each app. It adds GET /api/release, which the download button uses to find the newest release's onenote.mcpb, prereleases included, and the CI check that the README's agent section and the site's install commands agree. It merges once the release candidate carrying onenote.mcpb (cut after entry 3) is published."
+verify = "Someone new to the tool follows each install path from Home to a working get_hierarchy; an agent given only the For agents page installs it; the CI check fails when the README and the site disagree."
+covers = ["D1", "D3", "D2"]
+after = [1, 3]
+hitl = true
+risk = "medium"
+unknown = "None beyond the release candidate cut after entry 3 (Phill, 2026-12-05)."
+
+[[entry]]
+id = 10
+type = "story"
+title = "Refactor sweep"
+description = "Cleanup only, scoped when it starts from the build records and the review findings deferred during this epic."
+verify = "The site builds, the Worker's tests and the repo's CI are green, and the cleanup list in the plan is done."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+hitl = false
+risk = "low"
+unknown = "Scope is set when it starts."
