@@ -123,7 +123,7 @@ Report status (/report/<number>)   one report's status and replies, to bookmark
 
 ### The Worker
 
-One Worker serves the built pages as static assets and answers **three routes**. It authenticates to GitHub as the GitHub App for everything, reads included; no personal token is used anywhere.
+One Worker serves the built pages as static assets and answers **four routes**. It authenticates to GitHub as the GitHub App for everything, reads included; no personal token is used anywhere.
 
 **`GET /api/issues?list=bugs|backlog`**
 - **Bugs:** open issues labelled `bug`.
@@ -155,6 +155,8 @@ One Worker serves the built pages as static assets and answers **three routes**.
 - The values go after the `#` and are read in the browser, so they never reach a server or its logs.
 - Values that are too long are cut at the field's cap, with a visible note. An unknown `kind` is ignored.
 - Nothing is ever sent automatically: the person sees the filled form and presses Send.
+
+**`GET /api/release`** returns the newest release's `onenote.mcpb` link, prereleases included, cached like the lists. The download button uses it.
 
 ### When things fail
 
