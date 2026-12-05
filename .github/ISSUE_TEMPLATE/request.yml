@@ -1,0 +1,30 @@
+name: Feature request
+description: Ask for something new, or for something to work differently.
+labels: ["request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. **This request is public.** Please don't paste note content, notebook names, or anything else from your notes. Use made-up names if you need examples.
+  - type: textarea
+    id: what-you-would-like
+    attributes:
+      label: What would you like?
+      description: What would you like Claude to be able to do with OneNote, and why would it help you?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version (optional)
+      description: The version of the OneNote tool you're using, if you know it.
+      placeholder: for example 0.12.0-rc.1
+    validations:
+      required: false
+  - type: input
+    id: name
+    attributes:
+      label: Name or handle for credit (optional)
+      description: Shown publicly with your report. Leave it blank if you don't want a name shown.
+    validations:
+      required: false

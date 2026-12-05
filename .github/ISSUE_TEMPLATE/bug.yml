@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in the OneNote tool isn't working as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. **This report is public.** Please don't paste note content, notebook names, or anything else from your notes. Describe what happened in your own words, with made-up names if you need examples.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you ask Claude to do, what did you expect, and what happened instead? Include any error message, with private details removed.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      description: If you know them, the steps that lead to the problem.
+      placeholder: |
+        1. Open OneNote.
+        2. Ask Claude to ...
+        3. ...
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version (optional)
+      description: The version of the OneNote tool you're using, if you know it.
+      placeholder: for example 0.12.0-rc.1
+    validations:
+      required: false
+  - type: input
+    id: name
+    attributes:
+      label: Name or handle for credit (optional)
+      description: Shown publicly with your report. Leave it blank if you don't want a name shown.
+    validations:
+      required: false
