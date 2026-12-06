@@ -1,5 +1,167 @@
 {
-  "contractVersion": "0.12",
+  "contractVersion": "0.13",
+  "roles": {
+    "elicitation": [
+      "close_notebook",
+      "create_notebook",
+      "create_page",
+      "create_section",
+      "create_section_group",
+      "delete_hierarchy_object",
+      "delete_page_content",
+      "find_meta",
+      "find_pages",
+      "get_binary_page_content",
+      "get_hierarchy",
+      "get_hierarchy_parent",
+      "get_hyperlink_to_object",
+      "get_page_content",
+      "get_special_location",
+      "get_web_hyperlink_to_object",
+      "get_windows",
+      "list_grants",
+      "list_journal",
+      "list_protected_pages",
+      "merge_sections",
+      "move_hierarchy_object",
+      "navigate_to",
+      "navigate_to_url",
+      "open_notebook",
+      "open_package",
+      "permanently_delete_hierarchy_object",
+      "publish",
+      "quick_filing",
+      "read_result",
+      "rename_hierarchy_object",
+      "reorder_hierarchy_children",
+      "restore_from_journal",
+      "restore_from_recycle_bin",
+      "set_page_level",
+      "sync_hierarchy",
+      "update_page_content"
+    ],
+    "asker": [
+      "close_notebook",
+      "create_notebook",
+      "create_page",
+      "create_section",
+      "create_section_group",
+      "delete_hierarchy_object",
+      "delete_page_content",
+      "find_meta",
+      "find_pages",
+      "get_binary_page_content",
+      "get_hierarchy",
+      "get_hierarchy_parent",
+      "get_hyperlink_to_object",
+      "get_page_content",
+      "get_special_location",
+      "get_web_hyperlink_to_object",
+      "get_windows",
+      "list_grants",
+      "list_journal",
+      "list_protected_pages",
+      "merge_sections",
+      "move_hierarchy_object",
+      "navigate_to",
+      "navigate_to_url",
+      "open_notebook",
+      "open_package",
+      "permanently_delete_hierarchy_object",
+      "publish",
+      "quick_filing",
+      "read_result",
+      "rename_hierarchy_object",
+      "reorder_hierarchy_children",
+      "request_permission",
+      "restore_from_journal",
+      "restore_from_recycle_bin",
+      "set_page_level",
+      "sync_hierarchy",
+      "update_page_content"
+    ],
+    "answerer": [
+      "answer_permission",
+      "close_notebook",
+      "create_notebook",
+      "create_page",
+      "create_section",
+      "create_section_group",
+      "delete_hierarchy_object",
+      "delete_page_content",
+      "find_meta",
+      "find_pages",
+      "get_binary_page_content",
+      "get_hierarchy",
+      "get_hierarchy_parent",
+      "get_hyperlink_to_object",
+      "get_page_content",
+      "get_permission_request",
+      "get_special_location",
+      "get_web_hyperlink_to_object",
+      "get_windows",
+      "list_grants",
+      "list_journal",
+      "list_protected_pages",
+      "merge_sections",
+      "move_hierarchy_object",
+      "navigate_to",
+      "navigate_to_url",
+      "open_notebook",
+      "open_package",
+      "permanently_delete_hierarchy_object",
+      "publish",
+      "quick_filing",
+      "read_result",
+      "rename_hierarchy_object",
+      "reorder_hierarchy_children",
+      "request_permission",
+      "restore_from_journal",
+      "restore_from_recycle_bin",
+      "set_page_level",
+      "sync_hierarchy",
+      "update_page_content"
+    ],
+    "neither": [
+      "close_notebook",
+      "create_notebook",
+      "create_page",
+      "create_section",
+      "create_section_group",
+      "delete_hierarchy_object",
+      "delete_page_content",
+      "find_meta",
+      "find_pages",
+      "get_binary_page_content",
+      "get_hierarchy",
+      "get_hierarchy_parent",
+      "get_hyperlink_to_object",
+      "get_page_content",
+      "get_special_location",
+      "get_web_hyperlink_to_object",
+      "get_windows",
+      "list_grants",
+      "list_journal",
+      "list_protected_pages",
+      "merge_sections",
+      "move_hierarchy_object",
+      "navigate_to",
+      "navigate_to_url",
+      "open_notebook",
+      "open_package",
+      "permanently_delete_hierarchy_object",
+      "publish",
+      "quick_filing",
+      "read_result",
+      "rename_hierarchy_object",
+      "reorder_hierarchy_children",
+      "restore_from_journal",
+      "restore_from_recycle_bin",
+      "set_page_level",
+      "sync_hierarchy",
+      "update_page_content"
+    ]
+  },
   "envelope": {
     "outputSchema": {
       "type": "object",
@@ -65,6 +227,13 @@
             },
             "message": {
               "type": "string"
+            },
+            "permissionRequestId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             }
           },
           "required": [
@@ -413,6 +582,13 @@
                       "null"
                     ],
                     "default": null
+                  },
+                  "prompt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
                   }
                 },
                 "required": [
@@ -704,6 +880,117 @@
                 "null"
               ],
               "default": null
+            },
+            "permissionRequest": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "permissionRequestId": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "tool": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "message": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "notebookName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "notebookPath": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "sectionName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "sectionGroups": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "lifetimes": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "title"
+                    ]
+                  },
+                  "default": null
+                },
+                "lifetime": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                }
+              },
+              "required": [
+                "permissionRequestId",
+                "kind",
+                "status"
+              ],
+              "default": null
             }
           },
           "required": [
@@ -746,6 +1033,48 @@
     }
   },
   "tools": [
+    {
+      "name": "answer_permission",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permissionRequestId": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "lifetime": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "permissionRequestId",
+          "answer"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": "envelope",
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000,
+        "ui": {
+          "resourceUri": "ui://onenote/permission-form.html",
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
     {
       "name": "close_notebook",
       "inputSchema": {
@@ -1234,6 +1563,37 @@
       },
       "_meta": {
         "anthropic/maxResultSizeChars": 500000
+      }
+    },
+    {
+      "name": "get_permission_request",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permissionRequestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "permissionRequestId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": "envelope",
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000,
+        "ui": {
+          "resourceUri": "ui://onenote/permission-form.html",
+          "visibility": [
+            "app"
+          ]
+        }
       }
     },
     {
@@ -1993,6 +2353,34 @@
       },
       "_meta": {
         "anthropic/maxResultSizeChars": 500000
+      }
+    },
+    {
+      "name": "request_permission",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permissionRequestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "permissionRequestId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": "envelope",
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000,
+        "ui": {
+          "resourceUri": "ui://onenote/permission-form.html"
+        }
       }
     },
     {

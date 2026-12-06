@@ -486,6 +486,27 @@ public sealed class UninstallCommandTests : IDisposable
     }
 
     [Fact]
+    public void Purge_RemovesApprovalsAndItsTempFiles_UnderTheSettingsLock_ButNotLookAlikes()
+    {
+        // Entry 12 (AD-6 Form route, AD-19): the form's approvals.json beside settings.json goes with it, under the same lock.
+        SeedEverything();
+        var approvals = Touch(SettingsFolder, "approvals.json");
+        var leftover = Touch(SettingsFolder, ".approvals.1234.0123456789abcdef0123456789abcdef.tmp");
+        var lookAlike = Touch(SettingsFolder, "approvals.json.bak");
+        var goneWhileHeld = false;
+
+        var code = Command(settingsLock: action =>
+        {
+            action();
+            goneWhileHeld = !File.Exists(approvals) && !File.Exists(leftover);
+        }).Run(["--purge", "--yes"]);
+
+        Assert.Equal(0, code);
+        Assert.True(goneWhileHeld, "approvals.json and its temp files go while the settings lock is held");
+        Assert.True(File.Exists(lookAlike));
+    }
+
+    [Fact]
     public void Purge_TheLockIsTakenOnlyAfterTheQuestion_NeverWhenDeclined()
     {
         SeedEverything();

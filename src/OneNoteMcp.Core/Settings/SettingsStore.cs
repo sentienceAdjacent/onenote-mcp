@@ -328,7 +328,24 @@ public sealed class SettingsStore
             RequiredBool(value, "write", Field),
             RequiredBool(value, "permanentDelete", Field),
             Date(value, "grantedAt", Field) ?? throw new InvalidSettingException($"{Field} entry grantedAt: missing"),
-            grantedVia);
+            grantedVia,
+            Prompt(value, Field));
+    }
+
+    /// <summary>
+    /// A grant's optional <c>prompt</c> member (AD-6 Form route, AD-10): absent or null is none; otherwise it must be
+    /// <c>form</c>. <c>schemaVersion</c> stays 1, since released readers ignore unknown members.
+    /// </summary>
+    private static string? Prompt(JsonElement parent, string field)
+    {
+        if (!parent.TryGetProperty("prompt", out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.String && value.GetString() == Access.GrantedVia.FormPrompt
+            ? Access.GrantedVia.FormPrompt
+            : throw new InvalidSettingException($"{field} entry prompt: must be form");
     }
 
     private static bool RequiredBool(JsonElement parent, string name, string field) =>
@@ -534,7 +551,8 @@ public sealed class SettingsStore
             RequiredString(value, "idAtGrant", Field),
             Date(value, "grantedAt", Field) ?? throw new InvalidSettingException($"{Field} entry grantedAt: missing"),
             grantedVia,
-            Date(value, "expiresAt", Field));
+            Date(value, "expiresAt", Field),
+            Prompt(value, Field));
     }
 
     private static string RequiredString(JsonElement parent, string name, string field)

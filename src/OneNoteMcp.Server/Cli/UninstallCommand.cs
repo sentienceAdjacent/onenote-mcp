@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Core;
+using OneNoteMcp.Core.Access;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
 using OneNoteMcp.Core.Writes;
@@ -412,7 +413,10 @@ public sealed partial class UninstallCommand
         }
     }
 
-    /// <summary>The settings file, when it exists, and the writer's temp-file leftovers beside it.</summary>
+    /// <summary>
+    /// The settings file, when it exists, and the writer's temp-file leftovers beside it; and beside it the form route's
+    /// <c>approvals.json</c> and its <c>.approvals.*.tmp</c> leftovers (AD-6, AD-10, AD-19), under the same mutex.
+    /// </summary>
     private void AddSettingsFiles(PurgePlan plan, string settingsPath)
     {
         if (File.Exists(settingsPath))
@@ -423,6 +427,13 @@ public sealed partial class UninstallCommand
         if (Path.GetDirectoryName(settingsPath) is { } settingsFolder)
         {
             AddMatching(plan, settingsFolder, SettingsTempFile());
+            var approvals = Path.Combine(settingsFolder, ApprovalsStore.FileName);
+            if (File.Exists(approvals))
+            {
+                plan.Files.Add(approvals);
+            }
+
+            AddMatching(plan, settingsFolder, ApprovalsTempFile());
         }
     }
 
@@ -819,6 +830,9 @@ public sealed partial class UninstallCommand
 
     [GeneratedRegex(@"^\.settings\..+\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SettingsTempFile();
+
+    [GeneratedRegex(@"^\.approvals\..+\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ApprovalsTempFile();
 
     [GeneratedRegex(@"^onenote-mcp-.*\.log$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LogFile();

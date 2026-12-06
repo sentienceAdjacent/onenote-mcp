@@ -49,5 +49,5 @@ public sealed class CreatePageTool(ToolRunner runner, CreatePageUseCase useCase)
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, sectionId ?? string.Empty, style.ToCore(), parentPageId, title, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

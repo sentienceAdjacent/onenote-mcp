@@ -44,6 +44,6 @@ public sealed class CreateSectionTool(ToolRunner runner, CreateHierarchyUseCase 
             useCase,
             (context, ct) => useCase.CreateSectionAsync(context, parentId ?? string.Empty, name ?? string.Empty, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }
 

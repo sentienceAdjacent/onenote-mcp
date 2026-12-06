@@ -61,5 +61,5 @@ public sealed class DeleteHierarchyObjectTool(ToolRunner runner, SoftDeleteUseCa
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, objectId ?? string.Empty, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

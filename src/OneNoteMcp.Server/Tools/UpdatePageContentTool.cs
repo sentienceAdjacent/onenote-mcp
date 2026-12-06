@@ -52,5 +52,5 @@ public sealed class UpdatePageContentTool(ToolRunner runner, UpdatePageContentUs
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, pageId ?? string.Empty, xml ?? string.Empty, basis?.ToCore(), removeObjectIds, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

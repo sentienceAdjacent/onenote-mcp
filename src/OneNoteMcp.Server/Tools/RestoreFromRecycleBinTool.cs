@@ -52,5 +52,5 @@ public sealed class RestoreFromRecycleBinTool(ToolRunner runner, RestoreFromRecy
             useCase,
             (context, ct) => useCase.RestoreAsync(context, objectId ?? string.Empty, parentId, entryId, position, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

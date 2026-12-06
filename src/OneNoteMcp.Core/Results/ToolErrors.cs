@@ -37,7 +37,8 @@ public static class ToolErrors
             UserAction: outcomeUnknown ? OutcomeUnknownUserAction : exception.UserAction ?? UserAction(exception.Code),
             Message: exception.Message,
             HResult: exception.ComHResult is { } hr ? FormatHResult(hr) : null,
-            OutcomeUnknown: outcomeUnknown ? true : null);
+            OutcomeUnknown: outcomeUnknown ? true : null,
+            PermissionRequestId: exception.PermissionRequestId);
     }
 
     public static string FormatHResult(int hresult) =>

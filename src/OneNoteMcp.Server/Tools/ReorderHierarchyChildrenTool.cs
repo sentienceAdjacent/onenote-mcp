@@ -47,5 +47,5 @@ public sealed class ReorderHierarchyChildrenTool(ToolRunner runner, UpdateHierar
             useCase,
             (context, ct) => useCase.ReorderAsync(context, parentId ?? string.Empty, childIds, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

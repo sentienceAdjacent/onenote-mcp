@@ -13,7 +13,8 @@ public class OneNoteException : Exception
         Exception? innerException = null,
         bool outcomeUnknown = false,
         string? userAction = null,
-        bool? retryable = null)
+        bool? retryable = null,
+        string? permissionRequestId = null)
         : base(message, innerException)
     {
         Code = code;
@@ -21,6 +22,7 @@ public class OneNoteException : Exception
         OutcomeUnknown = outcomeUnknown;
         UserAction = userAction;
         Retryable = retryable;
+        PermissionRequestId = permissionRequestId;
     }
 
     public ErrorCode Code { get; }
@@ -46,4 +48,10 @@ public class OneNoteException : Exception
     /// unknown outcome still forces <c>retryable: false</c>.
     /// </summary>
     public bool? Retryable { get; }
+
+    /// <summary>
+    /// The pending in-chat permission request this refusal belongs to (AD-6 Form route, AD-9): the model passes it to
+    /// <c>request_permission</c>, waits for the user's answer and retries. Null on every other error.
+    /// </summary>
+    public string? PermissionRequestId { get; }
 }

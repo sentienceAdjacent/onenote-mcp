@@ -44,5 +44,5 @@ public sealed class RestoreFromJournalTool(ToolRunner runner, RestoreFromJournal
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, entryId ?? string.Empty, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

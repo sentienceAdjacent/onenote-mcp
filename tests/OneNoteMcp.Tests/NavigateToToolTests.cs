@@ -189,7 +189,9 @@ public sealed class NavigateToToolTests
         Assert.True(navigate.Annotations.IdempotentHint);
         Assert.False(navigate.Annotations.OpenWorldHint);
 
-        Assert.All(tools.Where(t => t.Name != NavigateToTool.Name && !WriteTools.Contains(t.Name) && !AppStateTools.Contains(t.Name)), t => Assert.True(t.Annotations!.ReadOnlyHint, t.Name));
+        // answer_permission (AD-6 Form route) writes a grant or an approval for the form; it is app-only, never the model's.
+        Assert.All(tools.Where(t => t.Name != NavigateToTool.Name && !WriteTools.Contains(t.Name) && !AppStateTools.Contains(t.Name) && t.Name != Core.Access.FormRoute.AnswerPermission), t => Assert.True(t.Annotations!.ReadOnlyHint, t.Name));
+        Assert.False(Assert.Single(tools, t => t.Name == Core.Access.FormRoute.AnswerPermission).Annotations!.ReadOnlyHint);
         Assert.All(WriteTools.Concat(AppStateTools), name => Assert.False(Assert.Single(tools, t => t.Name == name).Annotations!.ReadOnlyHint, name));
     }
 

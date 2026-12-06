@@ -21,7 +21,7 @@ public sealed class CoverageTableTests
     /// Contract tools that name no <c>IApplication</c> member of their own, so no row names them: <c>read_result</c> never calls
     /// COM, and <c>list_grants</c> and <c>list_journal</c> only read the hierarchy (<c>GetHierarchy</c>) beside what they list.
     /// </summary>
-    private static readonly string[] ToolsWithoutCom = ["list_grants", "list_journal", "read_result"];
+    private static readonly string[] ToolsWithoutCom = ["list_grants", "list_journal", "read_result", "request_permission", "get_permission_request", "answer_permission"];
 
     /// <summary>A backticked lowercase name in a Tool cell: a tool name, unless it is one of <see cref="ArgumentNames"/>.</summary>
     private static readonly Regex ToolName = new(@"`(?<name>[a-z]+(?:_[a-z]+)*)`", RegexOptions.CultureInvariant);

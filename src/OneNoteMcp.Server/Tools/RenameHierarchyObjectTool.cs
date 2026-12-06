@@ -46,5 +46,5 @@ public sealed class RenameHierarchyObjectTool(ToolRunner runner, UpdateHierarchy
             useCase,
             (context, ct) => useCase.RenameAsync(context, objectId ?? string.Empty, name ?? string.Empty, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

@@ -47,5 +47,5 @@ public sealed class SetPageLevelTool(ToolRunner runner, SetPageLevelUseCase useC
             useCase,
             (context, ct) => useCase.SetLevelAsync(context, pageId ?? string.Empty, level, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

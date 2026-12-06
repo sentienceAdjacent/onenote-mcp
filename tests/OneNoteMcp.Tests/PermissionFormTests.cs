@@ -1,0 +1,90 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using OneNoteMcp.Core.Access;
+using OneNoteMcp.Server.Grants;
+using Xunit;
+
+namespace OneNoteMcp.Tests;
+
+/// <summary>
+/// AD-6 The form (entry 12): the in-chat permission form is a static page with a strict content security policy, one inline
+/// script and one style block allowed by their sha256 hashes, computed from the embedded bytes, no inline handlers, and every
+/// server value set as text.
+/// </summary>
+public sealed class PermissionFormTests
+{
+    [Fact]
+    public void TheCspHashes_AreTheSha256OfTheEmbeddedScriptAndStyle()
+    {
+        var script = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(PermissionForm.Script)));
+        var style = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(PermissionForm.Style)));
+
+        Assert.Contains($"script-src 'sha256-{script}'", PermissionForm.Html, StringComparison.Ordinal);
+        Assert.Contains($"style-src 'sha256-{style}'", PermissionForm.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("__SCRIPT_HASH__", PermissionForm.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("__STYLE_HASH__", PermissionForm.Html, StringComparison.Ordinal);
+        // The served script is the embedded one, byte for byte, so the browser computes the same hash.
+        Assert.Contains("<script>" + PermissionForm.Script + "</script>", PermissionForm.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThePolicy_DeniesByDefault_WithNoUnsafeInlineAndNoOutsideSource()
+    {
+        var policy = Regex.Match(PermissionForm.Html, "http-equiv=\"Content-Security-Policy\" content=\"(?<p>[^\"]+)\"").Groups["p"].Value;
+
+        Assert.StartsWith("default-src 'none';", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsafe-inline", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsafe-eval", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("http", policy, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("connect-src 'none'", policy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThePage_HasExactlyOneScript_AndOneStyleBlock_AndNoInlineHandlers()
+    {
+        Assert.Single(Regex.Matches(PermissionForm.Html, "<script", RegexOptions.IgnoreCase));
+        Assert.Single(Regex.Matches(PermissionForm.Html, "<style", RegexOptions.IgnoreCase));
+        Assert.DoesNotMatch(@"<[^>]+\son[a-z]+\s*=", PermissionForm.Html);
+        Assert.DoesNotMatch(@"<[^>]+\sstyle\s*=", PermissionForm.Html);
+        Assert.DoesNotContain("src=", PermissionForm.Html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TheScript_SetsValuesAsText_NeverAsMarkup()
+    {
+        foreach (var sink in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setTimeout(\"" })
+        {
+            Assert.DoesNotContain(sink, PermissionForm.Script, StringComparison.Ordinal);
+        }
+
+        Assert.Contains(".textContent = view.message", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("createTextNode", PermissionForm.Script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheChatLine_SaysItCameFromTheForm_AndNamesNothing()
+    {
+        Assert.Contains("\"Permission form: you \"", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("\"ui/message\"", PermissionForm.Script, StringComparison.Ordinal);
+        // Built only from the kind and the answer: no field of the request goes into it.
+        var line = Regex.Match(PermissionForm.Script, @"var chatLine = (?<t>[^;]+);").Groups["t"].Value;
+        Assert.StartsWith("\"Permission form: you \"", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("view.", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("Name", line, StringComparison.Ordinal);
+        // ... and what it names is from the kind alone.
+        Assert.Equal("kind === \"read\" ? \"the read\" : \"the write\"", Regex.Match(PermissionForm.Script, @"var what = (?<w>[^;]+);").Groups["w"].Value);
+        Assert.Contains("+ what +", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AHostileName_ReachesTheFormAsPlainText()
+    {
+        // DialogText.Shown cleans it; the form sets it with textContent, so markup stays text.
+        var shown = DialogText.Shown("<img src=x onerror=\"window.__inj=1\"></script><b>Notebook A</b>", out _);
+        var words = PermissionWords.Write(new WriteGrantQuestion("{N}", shown, @"C:\notebooks\A"), "Deny");
+
+        Assert.Contains("<img src=x onerror='window.__inj=1'>", words, StringComparison.Ordinal);
+        Assert.Contains("Deny to keep Claude from writing to it.", words, StringComparison.Ordinal);
+    }
+}

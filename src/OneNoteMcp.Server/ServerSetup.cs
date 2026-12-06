@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
+using ModelContextProtocol.Extensions.Apps;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OneNoteMcp.Com;
@@ -15,6 +17,7 @@ using OneNoteMcp.Core.LargeResults;
 using OneNoteMcp.Core.Settings;
 using OneNoteMcp.Core.UseCases;
 using OneNoteMcp.Core.Writes;
+using OneNoteMcp.Server.Grants;
 using OneNoteMcp.Server.Journal;
 using OneNoteMcp.Server.Logging;
 using OneNoteMcp.Server.Tools;
@@ -95,12 +98,30 @@ public static class ServerSetup
         services.AddSingleton<ITextBlockMeasure>(EnvelopeMeasure.Instance);
         // AD-21: one access check, re-reading settings.json at every check (AD-10); the writer stores the user's grants.
         services.AddSingleton(sp => new SettingsWriter(sp.GetRequiredService<SettingsStore>(), TimeProvider.System));
+        // AD-6 Form route: this process's connection role, decided once from initialize; the approvals store beside the
+        // settings file in use (AD-10); and the requests' lifecycle, bound to this process's ID and start time.
+        services.AddSingleton<FormConnection>();
+        services.AddSingleton(sp => ApprovalsStore.For(sp.GetRequiredService<SettingsWriter>(), TimeProvider.System));
+        services.AddSingleton(sp =>
+        {
+            var liveness = new ProcessLiveness();
+            return new PermissionRequests(
+                sp.GetRequiredService<ApprovalsStore>(),
+                new ProcessIdentity(liveness.CurrentProcessId, liveness.CurrentProcessStartUtc),
+                TimeProvider.System,
+                sp.GetRequiredService<IOneNoteGateway>(),
+                sp.GetRequiredService<SettingsWriter>(),
+                sp.GetRequiredService<FormConnection>());
+        });
+        services.AddSingleton<RequestPermissionUseCase>();
+        services.AddSingleton<GetPermissionRequestUseCase>();
+        services.AddSingleton<AnswerPermissionUseCase>();
         // Entry 15 (Phill, 2026-11-17, Q1): one export-root guard, its verdict cached, shared by reads (a warning) and writes (refused).
         services.AddSingleton(sp => new ExportRootGuard(sp.GetRequiredService<IOneNoteGateway>(), TimeProvider.System, oneDrive: sp.GetRequiredService<OneDriveAccounts>().Current));
         services.AddSingleton(sp =>
         {
             var settings = sp.GetRequiredService<SettingsStore>();
-            return new ReadAccess(sp.GetRequiredService<IOneNoteGateway>(), settings.Read, sp.GetRequiredService<SettingsWriter>(), TimeProvider.System, sp.GetRequiredService<ExportRootGuard>(), sp.GetRequiredService<OneDriveAccounts>().Current);
+            return new ReadAccess(sp.GetRequiredService<IOneNoteGateway>(), settings.Read, sp.GetRequiredService<SettingsWriter>(), TimeProvider.System, sp.GetRequiredService<ExportRootGuard>(), sp.GetRequiredService<OneDriveAccounts>().Current, sp.GetRequiredService<PermissionRequests>());
         });
         services.AddSingleton(sp => sp.GetRequiredService<ReadAccess>().Results);
         services.AddSingleton<ResultDelivery>();
@@ -358,27 +379,56 @@ public static class ServerSetup
             .WithTools<DeleteHierarchyObjectTool>(EnvelopeJson.Options)
             .WithTools<PermanentlyDeleteHierarchyObjectTool>(EnvelopeJson.Options)
             .WithTools<PublishTool>(EnvelopeJson.Options)
-            .WithTools<OpenPackageTool>(EnvelopeJson.Options);
+            .WithTools<OpenPackageTool>(EnvelopeJson.Options)
+            // AD-6 Form route: the in-chat permission form, its three tools and its resource (MCP Apps).
+            .WithTools<PermissionTools>(EnvelopeJson.Options)
+            .WithResources([PermissionForm.Resource()])
+            .WithMcpApps();
 
         // Story 2.14 (AD-9): every input schema says up front that undeclared names are refused, and every call's
         // arguments are checked against its tool's schema before the SDK binds them.
         CloseInputSchemas(builder.Services);
-        return builder.WithRequestFilters(filters => filters.AddCallToolFilter(next => (request, cancellationToken) =>
+        return builder.WithRequestFilters(filters =>
         {
-            // The SDK matches the tool before filters run. No match (an unknown tool) stays the SDK's JSON-RPC error.
-            if (request.MatchedPrimitive is McpServerTool tool
-                && ArgumentCheck.Check(tool.ProtocolTool.Name, tool.ProtocolTool.InputSchema, request.Params?.Arguments) is { } message)
+            // AD-6 Form route: each role lists only its own form tools (AD-14 keeps one snapshot per role) ...
+            filters.AddListToolsFilter(next => async (request, cancellationToken) =>
             {
-                var provider = request.Services ?? request.Server.Services
-                    ?? throw new InvalidOperationException("The MCP request has no service provider.");
-                var refused = provider.GetRequiredService<ToolRunner>().Refuse(
-                    tool.ProtocolTool.Name,
-                    new OneNoteException(ErrorCode.InvalidArgument, message, retryable: false));
-                return ValueTask.FromResult(refused);
-            }
+                var result = await next(request, cancellationToken).ConfigureAwait(false);
+                var role = GrantPrompts.RoleOf(request.Server);
+                result.Tools = [.. result.Tools.Where(t => FormRoute.Lists(t.Name, role))];
+                return result;
+            });
 
-            return next(request, cancellationToken);
-        }));
+            // ... and a form tool called on a role that doesn't list it gets the SDK's own unknown-tool error, as for a name
+            // that doesn't exist. Checked before the arguments, so nothing about the tool shows.
+            filters.AddCallToolFilter(next => (request, cancellationToken) =>
+            {
+                var name = request.Params?.Name ?? string.Empty;
+                if (!FormRoute.Lists(name, GrantPrompts.RoleOf(request.Server)))
+                {
+                    throw new McpProtocolException($"Unknown tool: '{name}'", McpErrorCode.InvalidParams);
+                }
+
+                return next(request, cancellationToken);
+            });
+
+            filters.AddCallToolFilter(next => (request, cancellationToken) =>
+            {
+                // The SDK matches the tool before filters run. No match (an unknown tool) stays the SDK's JSON-RPC error.
+                if (request.MatchedPrimitive is McpServerTool tool
+                    && ArgumentCheck.Check(tool.ProtocolTool.Name, tool.ProtocolTool.InputSchema, request.Params?.Arguments) is { } message)
+                {
+                    var provider = request.Services ?? request.Server.Services
+                        ?? throw new InvalidOperationException("The MCP request has no service provider.");
+                    var refused = provider.GetRequiredService<ToolRunner>().Refuse(
+                        tool.ProtocolTool.Name,
+                        new OneNoteException(ErrorCode.InvalidArgument, message, retryable: false));
+                    return ValueTask.FromResult(refused);
+                }
+
+                return next(request, cancellationToken);
+            });
+        });
     }
 
     /// <summary>
@@ -438,6 +488,9 @@ public static class ServerSetup
 
     private static McpServerTool CloseInputSchema(McpServerTool tool)
     {
+        // AD-6 The form: the form's tools carry _meta.ui (the form's URI, and app-only visibility for the answering two)
+        // from their McpAppUi attributes, on every copy of the tool, not only the server's own collection.
+        McpApps.ApplyAppUiAttributes(tool);
         var schema = JsonNode.Parse(tool.ProtocolTool.InputSchema.GetRawText())!.AsObject();
         Close(schema);
         tool.ProtocolTool.InputSchema = JsonSerializer.SerializeToElement(schema);

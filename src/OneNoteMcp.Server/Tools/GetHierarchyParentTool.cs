@@ -36,5 +36,5 @@ public sealed class GetHierarchyParentTool(ToolRunner runner, GetHierarchyParent
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, objectId ?? string.Empty, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

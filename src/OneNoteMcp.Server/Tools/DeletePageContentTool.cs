@@ -45,5 +45,5 @@ public sealed class DeletePageContentTool(ToolRunner runner, DeletePageContentUs
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, pageId ?? string.Empty, objectId ?? string.Empty, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

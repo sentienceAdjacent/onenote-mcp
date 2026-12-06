@@ -125,7 +125,7 @@ public sealed class ToolContractTests
         using var services = BuildServer();
 
         Assert.Equal(
-            ["close_notebook", "create_notebook", "create_page", "create_section", "create_section_group", "delete_hierarchy_object", "delete_page_content", "find_meta", "find_pages", "get_binary_page_content", "get_hierarchy", "get_hierarchy_parent", "get_hyperlink_to_object", "get_page_content", "get_special_location", "get_web_hyperlink_to_object", "get_windows", "list_grants", "list_journal", "list_protected_pages", "merge_sections", "move_hierarchy_object", "navigate_to", "navigate_to_url", "open_notebook", "open_package", "permanently_delete_hierarchy_object", "publish", "quick_filing", "read_result", "rename_hierarchy_object", "reorder_hierarchy_children", "restore_from_journal", "restore_from_recycle_bin", "set_page_level", "sync_hierarchy", "update_page_content"],
+            ["answer_permission", "close_notebook", "create_notebook", "create_page", "create_section", "create_section_group", "delete_hierarchy_object", "delete_page_content", "find_meta", "find_pages", "get_binary_page_content", "get_hierarchy", "get_hierarchy_parent", "get_hyperlink_to_object", "get_page_content", "get_permission_request", "get_special_location", "get_web_hyperlink_to_object", "get_windows", "list_grants", "list_journal", "list_protected_pages", "merge_sections", "move_hierarchy_object", "navigate_to", "navigate_to_url", "open_notebook", "open_package", "permanently_delete_hierarchy_object", "publish", "quick_filing", "read_result", "rename_hierarchy_object", "reorder_hierarchy_children", "request_permission", "restore_from_journal", "restore_from_recycle_bin", "set_page_level", "sync_hierarchy", "update_page_content"],
             services.GetServices<McpServerTool>().Select(t => t.ProtocolTool.Name).Order(StringComparer.Ordinal));
     }
 
@@ -138,7 +138,9 @@ public sealed class ToolContractTests
         foreach (var tool in services.GetServices<McpServerTool>().Select(t => t.ProtocolTool))
         {
             var json = JsonSerializer.Serialize(tool, McpJsonUtilities.DefaultOptions);
-            Assert.Contains("\"_meta\":{\"anthropic/maxResultSizeChars\":500000}", json, StringComparison.Ordinal);
+            // The form's tools carry _meta.ui after it (AD-6 The form).
+            Assert.Contains("\"_meta\":{\"anthropic/maxResultSizeChars\":500000", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("500000.0", json, StringComparison.Ordinal);
         }
     }
 
@@ -174,7 +176,24 @@ public sealed class ToolContractTests
             tools.Add(SnapshotOf(tool));
         }
 
-        return new JsonObject { ["contractVersion"] = contractVersion, ["tools"] = tools };
+        return new JsonObject { ["contractVersion"] = contractVersion, ["roles"] = Roles(services), ["tools"] = tools };
+    }
+
+    /// <summary>
+    /// AD-14's one tool list per connection role (AD-6 Form route): an elicitation client and a client with neither
+    /// elicitation nor the form route are role none; an asker and an answerer list their form tools. Names in order.
+    /// </summary>
+    internal static JsonObject Roles(IServiceProvider services)
+    {
+        var names = services.GetServices<McpServerTool>().Select(t => t.ProtocolTool.Name).Order(StringComparer.Ordinal).ToList();
+        JsonArray For(Core.Access.ConnectionRole role) => [.. names.Where(n => Core.Access.FormRoute.Lists(n, role)).Select(n => JsonValue.Create(n))];
+        return new JsonObject
+        {
+            ["elicitation"] = For(Core.Access.ConnectionRole.None),
+            ["asker"] = For(Core.Access.ConnectionRole.Asker),
+            ["answerer"] = For(Core.Access.ConnectionRole.Answerer),
+            ["neither"] = For(Core.Access.ConnectionRole.None),
+        };
     }
 
     /// <summary>One tool as the snapshot records it: descriptions stripped. Shared with the SDK test's wire <c>tools/list</c>.</summary>
