@@ -49,13 +49,25 @@ risk = "high"
 unknown = "Whether the desktop app needs the answering tools listed on Claude's connection for the form to call them."
 
 [[entry]]
+id = 15
+type = "story"
+title = "Move shared files to a folder both apps can see"
+description = "The Claude desktop app's sandbox sends new AppData files to a private copy, so a grant made in the desktop app would not reach Claude Code. Moves every shared file (settings, the default journal, approvals, pending writes, the dark-mode marker, logs, opened copies) to %USERPROFILE%\\.onenote-mcp, as the architecture's AD-7, AD-9, AD-10 and AD-21 now say. On first start it copies the old settings.json across under the settings lock and raises the old file's schemaVersion in place, so older servers go read-only; it reads the old journal where it is as a second, read-only source; the guard recognises the new folder in every path form; uninstall --purge removes it; and it adds the warnings oldSettingsNotCopied and journalPathInAppData."
+verify = "Unit tests on temporary folders cover the first-start copy, the in-place schemaVersion raise, both journals in list_journal and restore, the guard's path forms and purge; an existing install's grants still work after the upgrade."
+covers = ["D6"]
+after = [11]
+hitl = false
+risk = "high"
+unknown = "Whether a packaged desktop process shares Local\\ mutexes with Claude Code; #254's live check confirms it."
+
+[[entry]]
 id = 12
 type = "story"
 title = "Permission form in the desktop chat: write and read grants"
 description = "Moves the server to SDK 2.4.1 with MCP Apps and builds the form route for write and read grants: the asker and answerer roles, the approvals file and its lifecycle, request_permission plus the app-only get_permission_request and answer_permission, the static form, and the prompt member on grants. The write and read dialogs in Claude Code become one click (Allow, Deny; the read grant keeps its lifetimes). The plugin's guard hook also covers the approvals file. Takes the next minor version, with one tool-list snapshot per connection role. Live check in both apps, including the spike's (#239) open questions on large results and removal."
 verify = "In the desktop chat a write and a protected-section read each ask once in the chat and then go through; Deny refuses; in Claude Code the dialogs are one click; unit tests cover the lifecycle with fake connections; the live check answers #239's large-results and removal questions."
 covers = ["D6"]
-after = [11]
+after = [11, 15]
 hitl = true
 risk = "high"
 unknown = "What the safety spike (entry 11) finds."
@@ -163,7 +175,7 @@ title = "Refactor sweep"
 description = "Cleanup only, scoped when it starts from the build records and the review findings deferred during this epic."
 verify = "The site builds, the Worker's tests and the repo's CI are green, and the cleanup list in the plan is done."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 12, 13, 14]
 hitl = false
 risk = "low"
 unknown = "Scope is set when it starts."
