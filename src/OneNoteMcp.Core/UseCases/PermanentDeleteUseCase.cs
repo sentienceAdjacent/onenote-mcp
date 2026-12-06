@@ -249,7 +249,7 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
 
                 RefuseRecycledPage(found, owner);
 
-                // Fresh review: a locked section and subpages too, so the user never types a name for a refused delete.
+                // Fresh review: a locked section and subpages too, so the user is never asked to confirm a refused delete.
                 RefuseLockedSection(owner);
                 sectionPages = await gateway.GetHierarchyAsync(owner.Id, HierarchyScope.Pages, ct).ConfigureAwait(false);
                 RefuseSubpages(sectionPages, owner.Id);
@@ -266,14 +266,13 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
             return;
         }
 
-        var name = DialogText.Shown(found.Name, out var expected);
+        var name = DialogText.Shown(found.Name, out _);
         throw new PermanentDeleteUnconfirmed(
             new PermanentDeleteQuestion(
                 objectId,
                 KindName(found.Kind),
                 name,
                 DialogText.Shown(access.NotebookName, out _),
-                expected.Length > 0 ? expected : "delete",
                 DialogText.Shown(access.Target.NotebookKey, out _, DialogText.MaxPathLength),
                 owner is null ? null : DialogText.Shown(owner.Name, out _),
                 pageCount,

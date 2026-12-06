@@ -46,9 +46,10 @@ public sealed class PermanentDeleteUnconfirmed : OneNoteException
 
 /// <summary>
 /// The permanent-delete confirmation (5.6 plan Q1 c): asks the user, through
-/// <see cref="IGrantPrompt.AskPermanentDeleteAsync"/>, to type the name of the object that will go. The trimmed typed
-/// text must equal <see cref="PermanentDeleteQuestion.ExpectedText"/>, ignoring case, as AD-21's typed-name check does.
-/// Returns only on a match; a decline, a cancel, a mismatch or a client without elicitation throws
+/// <see cref="IGrantPrompt.AskPermanentDeleteAsync"/>, to confirm this one delete with one click; nothing is typed
+/// (changed 2026-12-06, Phill, story #255 live check: the dialog and the form already show the object's name and an
+/// explicit delete button, and the journal keeps a copy for 30 days). Returns only when the user confirmed; a decline, a
+/// cancel or a client without elicitation throws
 /// <see cref="PermanentDeleteUnconfirmed"/> (<see cref="ErrorCode.PermanentDeleteNotGranted"/>), saying why. Nothing is
 /// stored: a confirmation covers this call only, and AD-6's Limits apply (an elicitation hook can answer it). The caller
 /// holds no STA call, no write lock and no settings mutex while the user decides, and passes the client's token.
@@ -82,8 +83,7 @@ public static class PermanentDeleteDialog
             case GrantPromptStatus.Declined when answer.InForm:
                 throw new OneNoteException(
                     ErrorCode.PermanentDeleteNotGranted,
-                    $"Notebook {unconfirmed.NotebookId} has no permanent-delete grant from the user, so {unconfirmed.Question.ObjectId} wasn't deleted: "
-                        + (answer.Mismatched ? "the name typed in the permission form didn't match." : "the user cancelled it in the permission form."),
+                    $"Notebook {unconfirmed.NotebookId} has no permanent-delete grant from the user, so {unconfirmed.Question.ObjectId} wasn't deleted: the user cancelled it in the permission form.",
                     userAction: "The user didn't confirm this delete in the permission form. Don't retry unless the user asks you to; a retry asks them again.",
                     retryable: true);
             case GrantPromptStatus.Unsupported:
@@ -92,11 +92,6 @@ public static class PermanentDeleteDialog
                 throw unconfirmed.Because("the user declined the confirmation");
             case GrantPromptStatus.Cancelled:
                 throw unconfirmed.Because("the confirmation was cancelled");
-        }
-
-        if (!DialogText.Matches(answer.TypedName, unconfirmed.Question.ExpectedText))
-        {
-            throw unconfirmed.Because("the name typed in the confirmation didn't match");
         }
     }
 }

@@ -12,6 +12,8 @@
   p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   fieldset { border: 0; margin: 8px 0; padding: 0; }
   label { display: block; margin: 2px 0; }
+  /* The hidden attribute must win over the display rules above (label, input): a label with display: block stays visible otherwise. */
+  [hidden] { display: none !important; }
   input[type=text] { display: block; width: 100%; box-sizing: border-box; margin: 4px 0; font: inherit; padding: 3px 5px; }
   .row { margin: 10px 0 4px; display: flex; gap: 8px; }
   button { padding: 5px 16px; font: inherit; cursor: pointer; }
@@ -24,7 +26,6 @@
 <fieldset id="lifetimes" hidden></fieldset>
 <fieldset id="locations" hidden></fieldset>
 <label id="folderRow" hidden>Folder on this PC <input id="folder" type="text" autocomplete="off" spellcheck="false"></label>
-<label id="typedRow" hidden>Type to confirm <input id="typed" type="text" autocomplete="off" spellcheck="false"></label>
 <div class="row">
   <button id="allow" type="button" disabled>Allow</button>
   <button id="deny" type="button" disabled>Deny</button>
@@ -83,6 +84,12 @@
     revoke: "removing the permission"
   };
 
+  // Which kind each optional row belongs to: every row is hidden for every other kind (showRows).
+  var ROWS = { lifetimes: "read", locations: "folder", folderRow: "folder" };
+  function showRows(kind) {
+    for (var id in ROWS) document.getElementById(id).hidden = ROWS[id] !== kind;
+  }
+
   function radios(box, legendText, name, choices) {
     while (box.firstChild) box.removeChild(box.firstChild);
     var legend = document.createElement("legend");
@@ -99,7 +106,6 @@
       label.appendChild(document.createTextNode(" " + String(choices[i].title)));
       box.appendChild(label);
     }
-    box.hidden = false;
   }
 
   function show(view) {
@@ -109,7 +115,6 @@
     document.getElementById("message").textContent = view.message || "";
     document.getElementById("allow").textContent = view.allowLabel || "Allow";
     document.getElementById("deny").textContent = view.denyLabel || "Deny";
-    document.getElementById("typedRow").hidden = !view.needsTypedName;
     var locations = document.getElementById("locations");
     if (view.kind === "folder") {
       var choices = [{ value: "local", title: "A folder on this PC" }];
@@ -117,10 +122,6 @@
       for (var d = 0; d < drives.length; d++) choices.push({ value: String(d), title: drives[d] });
       radios(locations, "Location", "location", choices);
       document.getElementById("folder").value = view.prefill ? String(view.prefill) : "";
-      document.getElementById("folderRow").hidden = false;
-    } else {
-      locations.hidden = true;
-      document.getElementById("folderRow").hidden = true;
     }
     var box = document.getElementById("lifetimes");
     while (box.firstChild) box.removeChild(box.firstChild);
@@ -139,10 +140,8 @@
         label.appendChild(document.createTextNode(" " + String(view.lifetimes[i].title)));
         box.appendChild(label);
       }
-      box.hidden = false;
-    } else {
-      box.hidden = true;
     }
+    showRows(view.kind);
     if (view.status !== "pending") {
       status(view.status === "allowed" ? "Already answered: allowed." : "Already answered: denied.");
       return;
@@ -196,7 +195,6 @@
     document.getElementById("deny").disabled = true;
     var args = { permissionRequestId: requestId, answer: allow ? "allow" : "deny" };
     if (allow && kind === "read") args.lifetime = checked("lifetime");
-    if (allow && kind === "delete") args.typedName = document.getElementById("typed").value;
     if (allow && kind === "folder") {
       args.location = checked("location");
       if (args.location === "local") args.folder = document.getElementById("folder").value;
@@ -212,9 +210,8 @@
           status(errorText(env));
           return;
         }
-        // A delete whose typed name didn't match comes back denied (decision 1).
         var done = env.meta && env.meta.permissionRequest && env.meta.permissionRequest.status === "allowed";
-        status(done ? "Done." : (allow && kind === "delete" ? "Not confirmed: the name typed didn't match." : "Done: nothing was allowed."));
+        status(done ? "Done." : "Done: nothing was allowed.");
         tellChat(done);
       })
       .catch(function () {

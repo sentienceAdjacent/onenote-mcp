@@ -84,11 +84,13 @@ public static class PermissionWords
     /// The permanent-delete confirmation (AD-6; 5.6 plan Q1 c). Its first sentence holds only what the server worked out
     /// (the kind, a section's page count, a same-named page's last-modified date, the notebook's path); the model-writable
     /// names (the object's, a page's section's, the notebook's) follow (fresh review, 2026-11-14). It says the delete skips
-    /// the recycle bin, that this covers this one delete only, and what to type. <paramref name="no"/> names the refusing
-    /// button (<c>Decline</c> in a dialog, <c>Cancel</c> in the form). The CLI command it suggests for a lasting grant holds a
-    /// placeholder: only the CLI stores a permanent-delete grant (AD-6).
+    /// the recycle bin, that the journal keeps a copy for 30 days, and that this covers this one delete only. One click:
+    /// nothing is typed (changed 2026-12-06, Phill, story #255 live check). <paramref name="yes"/> and
+    /// <paramref name="no"/> name the buttons (<c>Accept</c> and <c>Decline</c> in a dialog, <c>Delete for good</c> and
+    /// <c>Cancel</c> in the form). The CLI command it suggests for a lasting grant holds a placeholder: only the CLI stores a
+    /// permanent-delete grant (AD-6).
     /// </summary>
-    public static string PermanentDelete(PermanentDeleteQuestion question, string no = "Decline")
+    public static string PermanentDelete(PermanentDeleteQuestion question, string yes = "Accept", string no = "Decline")
     {
         ArgumentNullException.ThrowIfNull(question);
         var facts = new List<string>();
@@ -111,7 +113,7 @@ public static class PermissionWords
         return $"Claude wants to permanently delete a {question.Kind}{string.Concat(facts)}{where}. "
             + $"{named}{section}, and the notebook's name is \"{question.NotebookName}\". "
             + "It won't go to OneNote's recycle bin; the server keeps a copy in its recovery journal for 30 days. "
-            + $"To allow this one delete, type \"{question.ExpectedText}\". "
+            + $"{yes} to delete it for good, this once. "
             + $"{no} to keep it. This covers this delete only; to allow permanent deletes in this notebook without asking, run "
             + GrantCli.Run("--permanent-delete \"<notebook name>\"") + " yourself, with the notebook's name in place of <notebook name>. "
             + "Only you can allow this: the model can't.";

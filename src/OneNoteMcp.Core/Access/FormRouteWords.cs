@@ -53,7 +53,7 @@ public static class FormRouteWords
         [ToolErrors.UserAction(ErrorCode.WriteNotGranted)] = WriteNotGranted,
         [WriteAccess.PermanentDeleteNotGrantedUserAction] =
             "Deleting permanently needs the user's permission, which you can't give. Ask the user whether they want this deleted for good; if so, retry the call: "
-            + "it fails with a permissionRequestId, and request_permission with it shows the user a permission form in the chat, where they confirm this one delete by typing its name. "
+            + "it fails with a permissionRequestId, and request_permission with it shows the user a permission form in the chat, where they confirm this one delete with one click. "
             + "Wait for their answer, then retry." + Never,
         [ReadAccess.WithheldUserAction] =
             "Reading a protected section (password-protected, or under the opened-copies folder, an export root or the backups folder) needs the user's permission, which you can't give. Tell the user, and if they want it read, "

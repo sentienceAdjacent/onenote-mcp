@@ -99,7 +99,6 @@ public sealed record PermissionRequestView(
     string? Lifetime = null,
     string? ObjectKind = null,
     string? ObjectName = null,
-    bool? NeedsTypedName = null,
     IReadOnlyList<string>? Paths = null,
     IReadOnlyList<string>? Links = null,
     string? Prefill = null,

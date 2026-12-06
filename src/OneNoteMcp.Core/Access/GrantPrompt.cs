@@ -93,21 +93,19 @@ public enum GrantPromptStatus
 }
 
 /// <summary>
-/// The dialog's outcome. With <see cref="GrantPromptStatus.Accepted"/>, for a read grant the chosen lifetime, and for a
-/// permanent delete the typed text. With <see cref="GrantPromptStatus.Pending"/>, the form's request ID, and
-/// <see cref="FormNotShown"/> when the form was asked for but hasn't fetched the request within 30 seconds (AD-6 Approval
-/// lifecycle). A <see cref="GrantPromptStatus.Declined"/> with <see cref="InForm"/> is a Deny given in the form, and with
-/// <see cref="Mismatched"/> a permanent-delete name typed in the form that didn't match.
+/// The dialog's outcome. With <see cref="GrantPromptStatus.Accepted"/>, for a read grant the chosen lifetime. With
+/// <see cref="GrantPromptStatus.Pending"/>, the form's request ID, and <see cref="FormNotShown"/> when the form was asked
+/// for but hasn't fetched the request within 30 seconds (AD-6 Approval lifecycle). A
+/// <see cref="GrantPromptStatus.Declined"/> with <see cref="InForm"/> is a Deny given in the form. Nothing is typed in any
+/// dialog or form (Phill, Inbox, 2026-12-06; the permanent delete too, story #255 live check).
 /// </summary>
 public sealed record GrantPromptResult(
     GrantPromptStatus Status,
-    string? TypedName = null,
     ReadGrantLifetime? Lifetime = null,
     int? Hours = null,
     string? PermissionRequestId = null,
     bool FormNotShown = false,
-    bool InForm = false,
-    bool Mismatched = false)
+    bool InForm = false)
 {
     public static GrantPromptResult Unsupported { get; } = new(GrantPromptStatus.Unsupported);
 }
@@ -145,9 +143,9 @@ public interface IGrantPrompt
     Task<GrantPromptResult> AskFilePathsAsync(FilePathQuestion question, CancellationToken ct) => Task.FromResult(GrantPromptResult.Unsupported);
 
     /// <summary>
-    /// Asks the user to confirm one permanent delete by typing the object's name (AD-6; Phill, 2026-11-13, 5.6 plan Q1 c),
-    /// when its notebook has no stored permanent-delete grant. An <see cref="GrantPromptStatus.Accepted"/> result carries
-    /// the typed text only; nothing is stored. A prompt that can't ask returns <see cref="GrantPromptStatus.Unsupported"/>,
+    /// Asks the user to confirm one permanent delete (AD-6; 5.6 plan Q1 c), when its notebook has no stored
+    /// permanent-delete grant: one click, nothing typed (changed 2026-12-06, Phill, story #255 live check). An
+    /// <see cref="GrantPromptStatus.Accepted"/> result confirms this one delete; nothing is stored. A prompt that can't ask returns <see cref="GrantPromptStatus.Unsupported"/>,
     /// the default.
     /// </summary>
     Task<GrantPromptResult> AskPermanentDeleteAsync(PermanentDeleteQuestion question, CancellationToken ct) => Task.FromResult(GrantPromptResult.Unsupported);
@@ -158,17 +156,15 @@ public interface IGrantPrompt
 /// <c>section</c> or <c>section group</c>) and name, and where it is: its notebook by name and by
 /// <see cref="NotebookPath"/> (the grant key, which no tool can change), a page's <see cref="SectionName"/>, a section's
 /// <see cref="PageCount"/>, and a page's <see cref="LastModified"/> date (UTC, to the second) when another page in its section
-/// shows the same name, so two such dialogs differ; plus <see cref="ExpectedText"/>, what the user must type: the object's name, or <c>delete</c>
-/// for an object with no name (an untitled page). Every text is already made safe to show
-/// (<see cref="DialogText.Shown"/>), and <see cref="ExpectedText"/> comes from the same text as
-/// <see cref="ObjectName"/>. The names go to the user's client only, never into a tool result (AD-9).
+/// shows the same name, so two such dialogs differ. Every text is already made safe to show (<see cref="DialogText.Shown"/>).
+/// The names go to the user's client only, never into a tool result (AD-9). One click: nothing is typed (changed
+/// 2026-12-06, Phill, story #255 live check).
 /// </summary>
 public sealed record PermanentDeleteQuestion(
     string ObjectId,
     string Kind,
     string ObjectName,
     string NotebookName,
-    string ExpectedText,
     string NotebookPath = "",
     string? SectionName = null,
     int? PageCount = null,

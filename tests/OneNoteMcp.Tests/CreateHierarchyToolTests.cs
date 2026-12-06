@@ -400,7 +400,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
     public async Task Ungranted_TheGrantDialogTypedRight_GrantsTheParentNotebook_ThenCreates()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted, "W");
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted);
 
         var result = await RunWithGrantPrompt(prompt, (useCase, context, ct) => useCase.CreateSectionAsync(context, NotebookId, "New", ct));
 
@@ -414,7 +414,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
     public async Task Ungranted_TheGrantDialogDeclined_IsWriteNotGranted_NoLock_NoCom()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Declined, null);
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Declined);
 
         Error(await RunWithGrantPrompt(prompt, (useCase, context, ct) => useCase.CreateSectionGroupAsync(context, GroupId, "New", ct)), "WriteNotGranted");
 
@@ -1290,7 +1290,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
         }
     }
 
-    private sealed class ScriptedGrantPrompt(GrantPromptStatus status, string? typed) : IGrantPrompt
+    private sealed class ScriptedGrantPrompt(GrantPromptStatus status) : IGrantPrompt
     {
         public int Asked { get; private set; }
 
@@ -1300,7 +1300,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
         public Task<GrantPromptResult> AskWriteAsync(WriteGrantQuestion question, CancellationToken ct)
         {
             Asked++;
-            return Task.FromResult(new GrantPromptResult(status, typed));
+            return Task.FromResult(new GrantPromptResult(status));
         }
     }
 

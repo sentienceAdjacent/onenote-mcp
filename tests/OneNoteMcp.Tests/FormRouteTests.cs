@@ -118,14 +118,24 @@ public sealed class FormRouteTests : IAsyncDisposable
         var client = await ConnectAsync(FormClients.Answerer());
         var tools = (await client.ListToolsAsync(cancellationToken: Ct)).ToDictionary(t => t.Name, t => t.ProtocolTool);
 
-        Assert.Equal("ui://onenote/permission-form.html", tools[FormRoute.RequestPermission].Meta!["ui"]!["resourceUri"]!.GetValue<string>());
+        // Every form tool names the one URI the server serves the form at, which follows the form's HTML (hosts cache by URI).
+        var uri = Server.Grants.PermissionForm.Uri;
+        Assert.Matches("^ui://onenote/permission-form-[0-9a-f]{12}\\.html$", uri);
+        foreach (var name in FormRoute.Tools)
+        {
+            Assert.Equal(uri, tools[name].Meta!["ui"]!["resourceUri"]!.GetValue<string>());
+        }
+
         Assert.Null(tools[FormRoute.RequestPermission].Meta!["ui"]!["visibility"]);
         foreach (var name in new[] { FormRoute.GetPermissionRequest, FormRoute.AnswerPermission })
         {
             Assert.Equal(["app"], tools[name].Meta!["ui"]!["visibility"]!.AsArray().Select(v => v!.GetValue<string>()));
         }
 
-        var resource = await client.ReadResourceAsync("ui://onenote/permission-form.html", cancellationToken: Ct);
+        var listed = (await client.ListResourcesAsync(cancellationToken: Ct)).Select(r => r.Uri)
+            .Concat((await client.ListResourceTemplatesAsync(cancellationToken: Ct)).Select(t => t.UriTemplate));
+        Assert.Equal(uri, Assert.Single(listed, u => u.StartsWith("ui://onenote/", StringComparison.Ordinal)));
+        var resource = await client.ReadResourceAsync(uri, cancellationToken: Ct);
         var content = Assert.IsType<TextResourceContents>(Assert.Single(resource.Contents));
         Assert.Equal("text/html;profile=mcp-app", content.MimeType);
         Assert.Equal(Server.Grants.PermissionForm.Html, content.Text);
@@ -407,8 +417,8 @@ public sealed class FormRouteTests : IAsyncDisposable
         var id = first.GetProperty("permissionRequestId").GetString();
         var view = (await answerer.CallToolAsync(FormRoute.GetPermissionRequest, new Dictionary<string, object?> { ["permissionRequestId"] = id }, cancellationToken: Ct))
             .StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest");
-        Assert.True(view.GetProperty("needsTypedName").GetBoolean());
-        Assert.NotEqual(true, (await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["typedName"] = "Open page" }, cancellationToken: Ct)).IsError);
+        Assert.Equal("Delete for good", view.GetProperty("allowLabel").GetString());
+        Assert.NotEqual(true, (await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow" }, cancellationToken: Ct)).IsError);
 
         // The retry gets past the confirmation (the scripted OneNote then can't delete); the next one asks again.
         var retry = await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct);

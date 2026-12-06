@@ -59,7 +59,7 @@ public sealed class FormKindsTests : IDisposable
     // --- Permanent delete ------------------------------------------------------------------------------------------------
 
     private static PermanentDeleteQuestion DeleteQuestion(string name = "Open page", string? notebookKey = null) =>
-        new(V.OpenPageId, "page", name, "Notebook A", name, V.NotebookPath, "Open", NotebookKey: notebookKey ?? NotebookKey);
+        new(V.OpenPageId, "page", name, "Notebook A", V.NotebookPath, "Open", NotebookKey: notebookKey ?? NotebookKey);
 
     private static PermanentDeleteUnconfirmed Unconfirmed(PermanentDeleteQuestion question, Action? confirm = null) =>
         new(question, V.NotebookId, confirm ?? (() => { }));
@@ -94,47 +94,32 @@ public sealed class FormKindsTests : IDisposable
     }
 
     [Fact]
-    public async Task Delete_TheFormShowsTheTypedNameField_AndItsButtons()
+    public async Task Delete_TheFormIsOneClick_WithItsButtons()
     {
+        // Changed 2026-12-06 (Phill, story #255 live check): nothing is typed.
         var id = (await AskerDeleteAsync())!.PermissionRequestId!;
 
         var view = answerer.Get(id);
 
-        Assert.Equal((true, "Delete for good", "Cancel"), (view.NeedsTypedName, view.AllowLabel, view.DenyLabel));
-        Assert.Contains("To allow this one delete, type \"Open page\".", view.Message, StringComparison.Ordinal);
-        Assert.Contains("Cancel to keep it.", view.Message, StringComparison.Ordinal);
+        Assert.Equal(("Delete for good", "Cancel"), (view.AllowLabel, view.DenyLabel));
+        Assert.Contains("Its title is \"Open page\"", view.Message, StringComparison.Ordinal);
+        Assert.Contains("recovery journal for 30 days", view.Message, StringComparison.Ordinal);
+        Assert.Contains("Delete for good to delete it for good, this once. Cancel to keep it.", view.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("type", view.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public async Task Delete_AllowWithTheName_TheRetryIsConfirmedOnce_ThenAsksAgain()
+    public async Task Delete_Allow_TheRetryIsConfirmedOnce_ThenAsksAgain()
     {
         var id = (await AskerDeleteAsync())!.PermissionRequestId!;
-        await answerer.AnswerAsync(id, new PermissionAnswer(true, TypedName: "  open PAGE "), Ct);
+        var answered = await answerer.AnswerAsync(id, new PermissionAnswer(true), Ct);
 
-        var confirmed = false;
-        await PermanentDeleteDialog.AskAsync(new FormGrantPrompt(asker, "permanently_delete_hierarchy_object"), Unconfirmed(DeleteQuestion(), () => confirmed = true), Ct);
+        await PermanentDeleteDialog.AskAsync(new FormGrantPrompt(asker, "permanently_delete_hierarchy_object"), Unconfirmed(DeleteQuestion()), Ct);
         var again = await AskerDeleteAsync();
 
-        Assert.False(confirmed); // the dialog only returns; the pipeline confirms
+        Assert.Equal("allowed", answered.Status);
         Assert.Equal(ErrorCode.PermanentDeleteNotGranted, again!.Code);
         Assert.NotEqual(id, again.PermissionRequestId);
-    }
-
-    [Fact]
-    public async Task Delete_ATypedNameThatDoesntMatch_IsARefusal_TheRetrySaysSo()
-    {
-        var id = (await AskerDeleteAsync())!.PermissionRequestId!;
-
-        var answered = await answerer.AnswerAsync(id, new PermissionAnswer(true, TypedName: "something else"), Ct);
-        var refused = await AskerDeleteAsync();
-
-        Assert.Equal("denied", answered.Status);
-        Assert.Equal(ErrorCode.PermanentDeleteNotGranted, refused!.Code);
-        Assert.True(refused.Retryable);
-        Assert.Null(refused.PermissionRequestId);
-        Assert.Contains("didn't match", refused.Message, StringComparison.Ordinal);
-        // Decision 1: a mismatch is decided before any OneNote read.
-        Assert.DoesNotContain(gateway.Calls, c => c.Contains(V.OpenPageId, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -154,7 +139,7 @@ public sealed class FormKindsTests : IDisposable
     public async Task Delete_ANameChangedBeforeTheRetry_DropsTheApproval_AndAsksAgain()
     {
         var id = (await AskerDeleteAsync())!.PermissionRequestId!;
-        await answerer.AnswerAsync(id, new PermissionAnswer(true, TypedName: "Open page"), Ct);
+        await answerer.AnswerAsync(id, new PermissionAnswer(true), Ct);
 
         var renamed = await AskerDeleteAsync(DeleteQuestion("Renamed"));
         var original = await AskerDeleteAsync();
@@ -168,7 +153,7 @@ public sealed class FormKindsTests : IDisposable
     {
         var id = (await AskerDeleteAsync())!.PermissionRequestId!;
         clock.Advance(TimeSpan.FromMinutes(4));
-        await answerer.AnswerAsync(id, new PermissionAnswer(true, TypedName: "Open page"), Ct);
+        await answerer.AnswerAsync(id, new PermissionAnswer(true), Ct);
 
         clock.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(59));
 
@@ -179,7 +164,7 @@ public sealed class FormKindsTests : IDisposable
     public async Task Delete_AnApprovalUnusedForFiveMinutes_Lapses_AndTheRetryIsANewRequest()
     {
         var id = (await AskerDeleteAsync())!.PermissionRequestId!;
-        await answerer.AnswerAsync(id, new PermissionAnswer(true, TypedName: "Open page"), Ct);
+        await answerer.AnswerAsync(id, new PermissionAnswer(true), Ct);
 
         clock.Advance(TimeSpan.FromMinutes(5));
         var lapsed = await AskerDeleteAsync();
@@ -207,7 +192,7 @@ public sealed class FormKindsTests : IDisposable
     {
         var renamed = (await AskerDeleteAsync(DeleteQuestion("Old name")))!.PermissionRequestId!;
 
-        var nameError = await Assert.ThrowsAsync<OneNoteException>(() => answerer.AnswerAsync(renamed, new PermissionAnswer(true, TypedName: "Old name"), Ct));
+        var nameError = await Assert.ThrowsAsync<OneNoteException>(() => answerer.AnswerAsync(renamed, new PermissionAnswer(true), Ct));
 
         Assert.Equal(ErrorCode.InvalidArgument, nameError.Code);
         Assert.Equal("pending", answerer.Get(renamed).Status);
@@ -218,7 +203,7 @@ public sealed class FormKindsTests : IDisposable
     {
         var id = (await AskerDeleteAsync(DeleteQuestion(notebookKey: @"C:\elsewhere\B")))!.PermissionRequestId!;
 
-        var error = await Assert.ThrowsAsync<OneNoteException>(() => answerer.AnswerAsync(id, new PermissionAnswer(true, TypedName: "Open page"), Ct));
+        var error = await Assert.ThrowsAsync<OneNoteException>(() => answerer.AnswerAsync(id, new PermissionAnswer(true), Ct));
 
         Assert.Equal(ErrorCode.ObjectNotFound, error.Code);
         Assert.True(error.Retryable);

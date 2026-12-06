@@ -87,10 +87,10 @@ public sealed class AnswerPermissionUseCase(PermissionRequests requests) : IUseC
     public OperationClass Class => OperationClass.Read;
 
     public Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string permissionRequestId, string answer, string? lifetime, CancellationToken ct) =>
-        ExecuteAsync(context, permissionRequestId, answer, lifetime, null, null, null, ct);
+        ExecuteAsync(context, permissionRequestId, answer, lifetime, null, null, ct);
 
-    /// <summary>With a delete's typed name and a folder's place (<c>location</c>, <c>folder</c>).</summary>
-    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string permissionRequestId, string answer, string? lifetime, string? typedName, string? location, string? folder, CancellationToken ct)
+    /// <summary>With a folder's place (<c>location</c>, <c>folder</c>).</summary>
+    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string permissionRequestId, string answer, string? lifetime, string? location, string? folder, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
         var allow = answer switch
@@ -99,7 +99,7 @@ public sealed class AnswerPermissionUseCase(PermissionRequests requests) : IUseC
             Deny => false,
             _ => throw new OneNoteException(ErrorCode.InvalidArgument, "answer must be allow or deny.", retryable: false),
         };
-        var view = await requests.AnswerAsync(permissionRequestId ?? string.Empty, new PermissionAnswer(allow, lifetime, typedName, location, folder), ct).ConfigureAwait(false);
+        var view = await requests.AnswerAsync(permissionRequestId ?? string.Empty, new PermissionAnswer(allow, lifetime, location, folder), ct).ConfigureAwait(false);
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, PermissionRequest: view), []);
     }
 }

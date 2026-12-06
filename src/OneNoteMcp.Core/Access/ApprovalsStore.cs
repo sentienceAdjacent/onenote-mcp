@@ -107,17 +107,11 @@ public sealed record PermissionRequest
 
     public string? ObjectName { get; init; }
 
-    /// <summary>A delete: what the user must type (the cleaned name, or <c>delete</c>).</summary>
-    public string? ExpectedText { get; init; }
-
     /// <summary>A delete of a section: its page count, as the dialog shows it.</summary>
     public int? PageCount { get; init; }
 
     /// <summary>A delete of a page whose name another page shares: its last-modified date, as shown.</summary>
     public string? LastModified { get; init; }
-
-    /// <summary>True when a delete's Deny came from a typed name that didn't match (Phill, 2026-12-06, decision 1).</summary>
-    public bool Mismatch { get; init; }
 
     /// <summary>Files: the page and the canonical paths and link targets the form lists.</summary>
     public string? PageId { get; init; }

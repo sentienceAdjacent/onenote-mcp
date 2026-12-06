@@ -1204,7 +1204,7 @@ public sealed class RestoreFromRecycleBinToolTests : IDisposable
         new SettingsWriter(Store, clock).SaveReadGrant(new ProtectedSectionGrant(
             GrantKeys.SectionKey(sectionPath), "Earlier", GrantKeys.NotebookKey(APath), OldId, clock.GetUtcNow(), GrantedVia.Cli));
 
-    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted, name);
+    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted);
 
     // --- Journal entries --------------------------------------------------------------------------------------------
 

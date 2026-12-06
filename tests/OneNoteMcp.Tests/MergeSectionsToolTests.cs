@@ -837,7 +837,7 @@ public sealed class MergeSectionsToolTests : IDisposable
 
     private static PageBasisArgument Basis(string date) => new(date);
 
-    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted, name);
+    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted);
 
     private IReadOnlyList<JournalEntry> Entries() =>
         !Directory.Exists(JournalFolder)

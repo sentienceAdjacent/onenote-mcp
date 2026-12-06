@@ -364,7 +364,7 @@ internal sealed class FakePrompt(params GrantPromptResult[] answers) : IGrantPro
     }
 
     public static GrantPromptResult Accept(string typed, ReadGrantLifetime lifetime, int? hours = null) =>
-        new(GrantPromptStatus.Accepted, typed, lifetime, hours);
+        new(GrantPromptStatus.Accepted, lifetime, hours);
 }
 
 /// <summary>

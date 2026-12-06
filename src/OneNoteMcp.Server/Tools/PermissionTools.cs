@@ -30,7 +30,7 @@ public sealed class PermissionTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
-    [McpAppUi(ResourceUri = PermissionForm.Uri)]
+    [McpAppUi(ResourceUri = PermissionForm.AttributeUri)]
     [Description(
         "Shows the user a permission form in the chat for a pending permission request. Call it when a OneNote tool fails with error.permissionRequestId, "
         + "passing that ID; then wait for the user's answer in the form and retry the same call with the same arguments. "
@@ -60,7 +60,7 @@ public sealed class PermissionTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
-    [McpAppUi(ResourceUri = PermissionForm.Uri, Visibility = [McpUiToolVisibility.App])]
+    [McpAppUi(ResourceUri = PermissionForm.AttributeUri, Visibility = [McpUiToolVisibility.App])]
     [Description(
         "For the permission form only: returns a pending permission request's words. "
         + "Success: {ok:true, meta:{correlationId, permissionRequest}, warnings:[]}. "
@@ -85,7 +85,7 @@ public sealed class PermissionTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
-    [McpAppUi(ResourceUri = PermissionForm.Uri, Visibility = [McpUiToolVisibility.App])]
+    [McpAppUi(ResourceUri = PermissionForm.AttributeUri, Visibility = [McpUiToolVisibility.App])]
     [Description(
         "For the permission form only: applies the user's Allow or Deny to a pending permission request. "
         + "Success: {ok:true, meta:{correlationId, permissionRequest}, warnings:[]}. "
@@ -94,13 +94,12 @@ public sealed class PermissionTools(
         [Description("The request's ID.")] string permissionRequestId,
         [Description("allow or deny.")] string answer,
         [Description("For a read request with answer allow: one of the lifetimes the request offers.")] string? lifetime = null,
-        [Description("For a permanent-delete request with answer allow: the name the user typed.")] string? typedName = null,
         [Description("For a new-notebook request with answer allow: local, or the index of a OneDrive folder the request offers.")] string? location = null,
         [Description("For a new-notebook request with location local: the folder the user entered.")] string? folder = null,
         CancellationToken cancellationToken = default) =>
         runner.RunAsync(
             FormRoute.AnswerPermission,
             answerUseCase,
-            (context, ct) => answerUseCase.ExecuteAsync(context, permissionRequestId ?? string.Empty, answer ?? string.Empty, lifetime, typedName, location, folder, ct),
+            (context, ct) => answerUseCase.ExecuteAsync(context, permissionRequestId ?? string.Empty, answer ?? string.Empty, lifetime, location, folder, ct),
             cancellationToken);
 }

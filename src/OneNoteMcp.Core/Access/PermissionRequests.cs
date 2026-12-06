@@ -109,7 +109,7 @@ public sealed class PermissionRequests
     /// <summary>
     /// The permanent-delete confirmation's form route (AD-6): an approval for this object, made by this tool, whose shown name
     /// still equals the one shown now, is used once and accepted with the expected text; one that no longer matches is
-    /// dropped and the user is asked again. A Deny (or a name typed in the form that didn't match) ends as a refusal.
+    /// dropped and the user is asked again. A Deny ends as a refusal. One click: nothing is typed (changed 2026-12-06).
     /// </summary>
     public GrantPromptResult AskDelete(PermanentDeleteQuestion question, string tool)
     {
@@ -137,13 +137,12 @@ public sealed class PermissionRequests
                 ObjectId = question.ObjectId,
                 ObjectKind = question.Kind,
                 ObjectName = question.ObjectName,
-                ExpectedText = question.ExpectedText,
                 SectionName = question.SectionName,
                 PageCount = question.PageCount,
                 LastModified = question.LastModified,
                 MadeAt = now,
             });
-        return result.Status == GrantPromptStatus.Accepted ? result with { TypedName = question.ExpectedText } : result;
+        return result;
     }
 
     /// <summary>
@@ -229,7 +228,7 @@ public sealed class PermissionRequests
             if (own.FirstOrDefault(r => r.Answer == PermissionAnswers.Deny && !r.Consumed) is { } denied)
             {
                 list[list.IndexOf(denied)] = denied with { Consumed = true };
-                return (new GrantPromptResult(GrantPromptStatus.Declined, InForm: true, Mismatched: denied.Mismatch), (PermissionRequest?)null);
+                return (new GrantPromptResult(GrantPromptStatus.Declined, InForm: true), (PermissionRequest?)null);
             }
 
             foreach (var approved in own.Where(r => r.Answer == PermissionAnswers.Allow && !r.Consumed && r.WindowEndsAt is { } end && now < end))
@@ -470,7 +469,7 @@ public sealed class PermissionRequests
 
     /// <summary>
     /// <c>answer_permission</c>: applies the user's Allow or Deny, as <see cref="AnswerAsync(string, PermissionAnswer, CancellationToken)"/>, with no
-    /// typed name or folder.
+    /// folder.
     /// </summary>
     public Task<PermissionRequestView> AnswerAsync(string id, bool allow, string? lifetime, CancellationToken ct) =>
         AnswerAsync(id, new PermissionAnswer(allow, lifetime), ct);
@@ -480,8 +479,8 @@ public sealed class PermissionRequests
     /// Approval lifecycle): the notebook or section still open at the request's key (write, read, delete, files), a delete's
     /// object still named as shown, the folder checks and the offered OneDrive list (folder), the grant still there (revoke).
     /// A COM failure there, or a settings file that can't be written, refuses the answer and leaves the request pending. A
-    /// read Allow needs a lifetime the form offers; a delete Allow carries the typed name, and one that doesn't match is a
-    /// refusal (decision 1); a folder Allow carries the place chosen. Returns the request as answered.
+    /// read Allow needs a lifetime the form offers; a delete Allow is one click (changed 2026-12-06, superseding decision 1);
+    /// a folder Allow carries the place chosen. Returns the request as answered.
     /// </summary>
     public async Task<PermissionRequestView> AnswerAsync(string id, PermissionAnswer answer, CancellationToken ct)
     {
@@ -495,7 +494,6 @@ public sealed class PermissionRequests
         (ReadGrantLifetime Lifetime, int? Hours)? chosen = null;
         string? liveName = null;
         string? liveId = null;
-        var mismatch = false;
         (string Location, string? Folder, int? Index)? place = null;
         if (allow)
         {
@@ -511,12 +509,7 @@ public sealed class PermissionRequests
                     (liveName, liveId) = await OpenAtKeyAsync(seen, ct).ConfigureAwait(false);
                     break;
                 case PermissionKinds.Delete:
-                    mismatch = !DialogText.Matches(answer.TypedName, seen.ExpectedText ?? string.Empty);
-                    if (!mismatch)
-                    {
-                        await DeleteStillAsShownAsync(seen, ct).ConfigureAwait(false);
-                    }
-
+                    await DeleteStillAsShownAsync(seen, ct).ConfigureAwait(false);
                     break;
                 case PermissionKinds.Files:
                     await InSameNotebookAsync(seen.PageId ?? string.Empty, seen.NotebookKey, ct).ConfigureAwait(false);
@@ -580,9 +573,6 @@ public sealed class PermissionRequests
                                 GrantedVia.FormPrompt));
                         }
 
-                        break;
-                    case PermissionKinds.Delete when mismatch:
-                        answered = answered with { Answer = PermissionAnswers.Deny, Mismatch = true };
                         break;
                     case PermissionKinds.Delete or PermissionKinds.Files:
                         answered = answered with { WindowEndsAt = now + OneCallWindow };
@@ -776,7 +766,6 @@ public sealed class PermissionRequests
                     request.ObjectKind ?? string.Empty,
                     request.ObjectName ?? string.Empty,
                     request.NotebookName,
-                    request.ExpectedText ?? string.Empty,
                     request.NotebookPath,
                     request.SectionName,
                     request.PageCount,
@@ -784,12 +773,11 @@ public sealed class PermissionRequests
                 return bare with
                 {
                     Title = "Delete this for good?",
-                    Message = PermissionWords.PermanentDelete(delete, "Cancel"),
+                    Message = PermissionWords.PermanentDelete(delete, "Delete for good", "Cancel"),
                     NotebookPath = request.NotebookPath,
                     ObjectKind = request.ObjectKind,
                     ObjectName = request.ObjectName,
                     SectionName = request.SectionName,
-                    NeedsTypedName = true,
                     AllowLabel = "Delete for good",
                     DenyLabel = "Cancel",
                 };
@@ -848,10 +836,10 @@ public sealed class PermissionRequests
 }
 
 /// <summary>
-/// The form's answer (<c>answer_permission</c>): Allow or Deny, a read's lifetime, a delete's typed name, and a folder's
+/// The form's answer (<c>answer_permission</c>): Allow or Deny, a read's lifetime, and a folder's
 /// place (<c>location</c>: <c>local</c> or a OneDrive folder's index as the form offered it; <c>folder</c> for local).
 /// </summary>
-public sealed record PermissionAnswer(bool Allow, string? Lifetime = null, string? TypedName = null, string? Location = null, string? Folder = null);
+public sealed record PermissionAnswer(bool Allow, string? Lifetime = null, string? Location = null, string? Folder = null);
 
 /// <summary>
 /// A folder request's answer, for <c>create_notebook</c>'s location checks at answer time (AD-6 Approval lifecycle): the

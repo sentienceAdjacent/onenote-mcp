@@ -499,6 +499,17 @@ public static class ServerSetup
         // AD-6 The form: the form's tools carry _meta.ui (the form's URI, and app-only visibility for the answering two)
         // from their McpAppUi attributes, on every copy of the tool, not only the server's own collection.
         McpApps.ApplyAppUiAttributes(tool);
+
+        // The attribute names a fixed placeholder; the URI served is the one that changes with the form's HTML, since hosts
+        // cache ui:// resources by URI (entry 13 live check 1, 2026-12-06).
+        if (tool.ProtocolTool.Meta?["ui"] is JsonObject ui
+            && ui["resourceUri"] is JsonValue uri
+            && uri.TryGetValue<string>(out var named)
+            && named == Grants.PermissionForm.AttributeUri)
+        {
+            ui["resourceUri"] = Grants.PermissionForm.Uri;
+        }
+
         var schema = JsonNode.Parse(tool.ProtocolTool.InputSchema.GetRawText())!.AsObject();
         Close(schema);
         tool.ProtocolTool.InputSchema = JsonSerializer.SerializeToElement(schema);

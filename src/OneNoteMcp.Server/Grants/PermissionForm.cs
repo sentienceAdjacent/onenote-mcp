@@ -15,7 +15,11 @@ namespace OneNoteMcp.Server.Grants;
 /// </summary>
 public static class PermissionForm
 {
-    public const string Uri = "ui://onenote/permission-form.html";
+    /// <summary>
+    /// The placeholder URI the form's tools name in their <c>McpAppUi</c> attributes (an attribute needs a constant). The
+    /// server replaces it with <see cref="Uri"/> on every copy of those tools (<c>ServerSetup.CloseInputSchema</c>).
+    /// </summary>
+    public const string AttributeUri = "ui://onenote/permission-form.html";
     public const string ResourceName = "permission_form";
     private const string EmbeddedName = "OneNoteMcp.Server.Grants.permission-form.html";
 
@@ -37,6 +41,21 @@ public static class PermissionForm
     public static string Html { get; } = Template
         .Replace("__SCRIPT_HASH__", ScriptHash, StringComparison.Ordinal)
         .Replace("__STYLE_HASH__", StyleHash, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The form's URI, which changes whenever the served HTML does: <c>ui://onenote/permission-form-</c>, the first 12 hex
+    /// digits of the sha256 of <see cref="Html"/>'s UTF-8 bytes, and <c>.html</c>. Hosts cache a <c>ui://</c> resource by
+    /// its URI: the Claude desktop app kept rendering the previous build's form under the old fixed URI (entry 13 live
+    /// check 1, 2026-12-06), so a changed form must have a new URI.
+    /// </summary>
+    public static string Uri { get; } = UriFor(Html);
+
+    /// <summary>The URI of a form whose served HTML is <paramref name="html"/> (<see cref="Uri"/>'s rule).</summary>
+    public static string UriFor(string html)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        return "ui://onenote/permission-form-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(html)))[..12] + ".html";
+    }
 
     /// <summary>The resource, with its MCP Apps metadata: no outside domains of any kind.</summary>
     public static McpServerResource Resource()

@@ -998,13 +998,6 @@
                   ],
                   "default": null
                 },
-                "needsTypedName": {
-                  "type": [
-                    "boolean",
-                    "null"
-                  ],
-                  "default": null
-                },
                 "paths": {
                   "type": [
                     "array",
@@ -1130,13 +1123,6 @@
             ],
             "default": null
           },
-          "typedName": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
           "location": {
             "type": [
               "string",
@@ -1168,7 +1154,7 @@
       "_meta": {
         "anthropic/maxResultSizeChars": 500000,
         "ui": {
-          "resourceUri": "ui://onenote/permission-form.html",
+          "resourceUri": "ui://onenote/permission-form-{sha256-12}.html",
           "visibility": [
             "app"
           ]
@@ -1704,7 +1690,7 @@
       "_meta": {
         "anthropic/maxResultSizeChars": 500000,
         "ui": {
-          "resourceUri": "ui://onenote/permission-form.html",
+          "resourceUri": "ui://onenote/permission-form-{sha256-12}.html",
           "visibility": [
             "app"
           ]
@@ -2516,7 +2502,7 @@
       "_meta": {
         "anthropic/maxResultSizeChars": 500000,
         "ui": {
-          "resourceUri": "ui://onenote/permission-form.html"
+          "resourceUri": "ui://onenote/permission-form-{sha256-12}.html"
         }
       }
     },
