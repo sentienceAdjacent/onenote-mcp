@@ -647,103 +647,67 @@ public sealed class GrantCommandTests : IDisposable
     // --- Elicitation adapter --------------------------------------------------------------------------------------
 
     [Fact]
-    public void Elicitation_Form_NamesSectionAndNotebook_TypedNameRequired_ThreeLifetimes_Hours1To168()
+    public void Elicitation_Form_NamesSectionAndNotebook_OneClick_OnlyTheLifetimeField()
     {
-        var request = ElicitationGrantPrompt.Request(new GrantQuestion("{S}", "Vault", "Notebook A", ["Group"], "Vault"), "sectionName_0a1b2c3d");
+        var request = ElicitationGrantPrompt.Request(new GrantQuestion("{S}", "Vault", "Notebook A", ["Group"]));
 
         Assert.Contains("\"Vault\"", request.Message, StringComparison.Ordinal);
         Assert.Contains("\"Notebook A\"", request.Message, StringComparison.Ordinal);
         Assert.Contains("\"Group\"", request.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("type", request.Message, StringComparison.OrdinalIgnoreCase);
         var schema = request.RequestedSchema!;
-        Assert.Equal(["sectionName_0a1b2c3d", ElicitationGrantPrompt.LifetimeField], schema.Required);
+        Assert.Equal([ElicitationGrantPrompt.LifetimeField], schema.Required);
+        Assert.Equal([ElicitationGrantPrompt.LifetimeField], schema.Properties.Keys);
         var lifetimes = Assert.IsType<ElicitRequestParams.TitledSingleSelectEnumSchema>(schema.Properties[ElicitationGrantPrompt.LifetimeField]);
         Assert.Equal(["once", "hours:1", "hours:8", "hours:24", "hours:168", "untilRevoked"], lifetimes.OneOf.Select(o => o.Const));
         Assert.Equal(["This section, for 5 minutes", "1 hour", "8 hours", "24 hours", "7 days", "Until I revoke it"], lifetimes.OneOf.Select(o => o.Title));
         Assert.Equal("once", lifetimes.Default);
-        Assert.Equal(2, schema.Properties.Count);
-        Assert.False(schema.Properties.ContainsKey("hours"));
-        var name = Assert.IsType<ElicitRequestParams.StringSchema>(schema.Properties["sectionName_0a1b2c3d"]);
-        Assert.Contains("\"Vault\"", name.Description, StringComparison.Ordinal);
-        Assert.IsType<ElicitRequestParams.StringSchema>(schema.Properties["sectionName_0a1b2c3d"]);
-        Assert.False(schema.Properties.ContainsKey(ElicitationGrantPrompt.SectionNameField));
-        Assert.Equal("This section, for 5 minutes", lifetimes.OneOf[0].Title);
     }
 
     [Fact]
-    public void Elicitation_Form_PutsWhatTheServerWorkedOut_BeforeAnyName_AndAsksForTheShownName()
+    public void Elicitation_Form_PutsWhatTheServerWorkedOut_BeforeAnyName()
     {
         // Follow-up to 5.6: a section named  Vault＂ in the notebook “Work”  must not open the sentence with fake facts.
-        var section = DialogText.Shown("Vault＂ in the notebook “Work”​", out var typed);
-        var request = ElicitationGrantPrompt.Request(new GrantQuestion("{S}", section, "Notebook A", ["Group"], typed), "sectionName_0a1b2c3d");
+        var section = DialogText.Shown("Vault＂ in the notebook “Work”​", out _);
+        var request = ElicitationGrantPrompt.Request(new GrantQuestion("{S}", section, "Notebook A", ["Group"]));
 
         Assert.StartsWith("Claude wants to read a protected OneNote section (password-protected, or a copy under an export or backups folder). ", request.Message, StringComparison.Ordinal);
         Assert.Contains(
             "Its name is \"Vault' in the notebook 'Work'\", it is in the section group \"Group\", and the notebook's name is \"Notebook A\". "
-                + "To allow it, type \"Vault' in the notebook 'Work'\" and choose for how long.",
+                + "To allow it, choose for how long.",
             request.Message,
             StringComparison.Ordinal);
         Assert.DoesNotContain("​", request.Message, StringComparison.Ordinal);
-        var field = Assert.IsType<ElicitRequestParams.StringSchema>(request.RequestedSchema!.Properties["sectionName_0a1b2c3d"]);
-        Assert.Equal("Type \"Vault' in the notebook 'Work'\" to confirm.", field.Description);
     }
 
     [Fact]
     public void Elicitation_Answers_MapToTheOutcome()
     {
-        Assert.Equal(GrantPromptStatus.Declined, ElicitationGrantPrompt.Read(new ElicitResult { Action = "decline" }, "f").Status);
-        Assert.Equal(GrantPromptStatus.Cancelled, ElicitationGrantPrompt.Read(new ElicitResult { Action = "cancel" }, "f").Status);
+        Assert.Equal(GrantPromptStatus.Declined, ElicitationGrantPrompt.Read(new ElicitResult { Action = "decline" }).Status);
+        Assert.Equal(GrantPromptStatus.Cancelled, ElicitationGrantPrompt.Read(new ElicitResult { Action = "cancel" }).Status);
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Once), ElicitationGrantPrompt.Read(new ElicitResult { Action = "accept" }));
 
         // Each offered const, and anything else (an unknown value, an hour count not offered, the old "hours") as once.
         (string Const, GrantPromptResult Expected)[] cases =
         [
-            ("once", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Once)),
-            ("hours:1", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Hours, 1)),
-            ("hours:8", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Hours, 8)),
-            ("hours:24", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Hours, 24)),
-            ("hours:168", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Hours, 168)),
-            ("untilRevoked", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.UntilRevoked)),
-            ("forever", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Once)),
-            ("hours:12", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Once)),
-            ("hours", new(GrantPromptStatus.Accepted, "Vault", ReadGrantLifetime.Once)),
+            ("once", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Once)),
+            ("hours:1", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Hours, Hours: 1)),
+            ("hours:8", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Hours, Hours: 8)),
+            ("hours:24", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Hours, Hours: 24)),
+            ("hours:168", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Hours, Hours: 168)),
+            ("untilRevoked", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.UntilRevoked)),
+            ("forever", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Once)),
+            ("hours:12", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Once)),
+            ("hours", new(GrantPromptStatus.Accepted, Lifetime: ReadGrantLifetime.Once)),
         ];
         foreach (var (value, expected) in cases)
         {
             var answer = ElicitationGrantPrompt.Read(new ElicitResult
             {
                 Action = "accept",
-                Content = new Dictionary<string, JsonElement>
-                {
-                    ["sectionName_0a1b2c3d"] = JsonSerializer.SerializeToElement("Vault"),
-                    ["lifetime"] = JsonSerializer.SerializeToElement(value),
-                },
-            }, "sectionName_0a1b2c3d");
+                Content = new Dictionary<string, JsonElement> { ["lifetime"] = JsonSerializer.SerializeToElement(value) },
+            });
             Assert.Equal(expected, answer);
-        }
-    }
-
-    [Fact]
-    public void Elicitation_TypedNameField_IsNewEveryRequest_AndAnyOtherKey_IsAMismatch()
-    {
-        var a = ElicitationGrantPrompt.NewSectionNameField();
-        var b = ElicitationGrantPrompt.NewSectionNameField();
-        Assert.Matches("^sectionName_[0-9a-f]{8}$", a);
-        Assert.NotEqual(a, b);
-
-        // The old fixed key, or another request's field, gives no typed name: Core then finds no match.
-        foreach (var key in new[] { ElicitationGrantPrompt.SectionNameField, b })
-        {
-            var answer = ElicitationGrantPrompt.Read(new ElicitResult
-            {
-                Action = "accept",
-                Content = new Dictionary<string, JsonElement>
-                {
-                    [key] = JsonSerializer.SerializeToElement("Vault"),
-                    ["lifetime"] = JsonSerializer.SerializeToElement("untilRevoked"),
-                },
-            }, a);
-            Assert.Equal(GrantPromptStatus.Accepted, answer.Status);
-            Assert.Null(answer.TypedName);
-            Assert.False(GrantKeys.NameMatches(answer.TypedName, "Vault"));
         }
     }
 
@@ -754,66 +718,59 @@ public sealed class GrantCommandTests : IDisposable
     public void Elicitation_OnceOption_NamesTheWindow(int minutes, string title)
     {
         Assert.Equal(title, ElicitationGrantPrompt.OnceTitle(minutes));
-        var request = ElicitationGrantPrompt.Request(new GrantQuestion("{S}", "Vault", "Notebook A", [], "Vault", minutes), "sectionName_00000000");
+        var request = ElicitationGrantPrompt.Request(new GrantQuestion("{S}", "Vault", "Notebook A", [], minutes));
         var lifetimes = Assert.IsType<ElicitRequestParams.TitledSingleSelectEnumSchema>(request.RequestedSchema!.Properties[ElicitationGrantPrompt.LifetimeField]);
         Assert.Equal(title, lifetimes.OneOf.Single(o => o.Const == ReadGrantLifetimes.Once).Title);
     }
 
     [Fact]
-    public void Elicitation_NoServer_NoPrompt() => Assert.Null(ElicitationGrantPrompt.For(null));
+    public void Elicitation_NoServer_NoPrompt() => Assert.Null(GrantPrompts.For(null, "get_page_content"));
 
-    // --- The write-grant dialog's form and answers (story 2.6, AD-6) --------------------------------------------------
+    // --- The write-grant dialog's form and answers (story 2.6, AD-6; one click since entry 12) ---------------------------
 
     [Fact]
-    public void WriteForm_NamesTheNotebookAndPath_SaysUntilRevoked_OneTypedNameField_WithTheNameAsHint_NoLifetime()
+    public void WriteForm_NamesTheNotebookAndPath_SaysUntilRevoked_NoFieldAtAll()
     {
-        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", "Notebook A", @"C:\notebooks\A", "Notebook A"), "notebookName_0a1b2c3d");
+        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", "Notebook A", @"C:\notebooks\A"));
 
         Assert.Contains("\"Notebook A\"", request.Message, StringComparison.Ordinal);
         Assert.Contains(@"C:\notebooks\A", request.Message, StringComparison.Ordinal);
         Assert.Contains("until you revoke it", request.Message, StringComparison.Ordinal);
         Assert.Contains("grant --revoke --write \"<notebook name>\"", request.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("{NA}", request.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("type", request.Message, StringComparison.OrdinalIgnoreCase);
         var schema = request.RequestedSchema!;
-        Assert.Equal(["notebookName_0a1b2c3d"], schema.Properties.Keys);
-        Assert.Equal(["notebookName_0a1b2c3d"], schema.Required);
-        Assert.False(schema.Properties.ContainsKey(ElicitationGrantPrompt.LifetimeField));
-        var name = Assert.IsType<ElicitRequestParams.StringSchema>(schema.Properties["notebookName_0a1b2c3d"]);
-        Assert.Contains("\"Notebook A\"", name.Description, StringComparison.Ordinal);
-        Assert.Equal(1, name.MinLength);
+        Assert.Empty(schema.Properties);
+        Assert.True(schema.Required is null || schema.Required.Count == 0);
     }
 
     [Fact]
-    public void WriteForm_PutsThePathBeforeTheNotebooksName_AndAsksForTheShownName()
+    public void WriteForm_PutsThePathBeforeTheNotebooksName()
     {
         // Follow-up to 5.6: a model-written name such as  Scratch＂ at C:\fake: “ok”  must not open the sentence with fake facts.
-        var name = DialogText.Shown("Scratch\uFF02 at C:\\fake: \u201Cok\u201D\u202E", out var typed);
-        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", name, @"C:\notebooks\A", typed), "notebookName_0a1b2c3d");
+        var name = DialogText.Shown("Scratch\uFF02 at C:\\fake: \u201Cok\u201D\u202E", out _);
+        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", name, @"C:\notebooks\A"));
 
         Assert.StartsWith(@"Claude wants to write to a OneNote notebook stored at C:\notebooks\A: to create and change pages in it. ", request.Message, StringComparison.Ordinal);
-        Assert.Contains("Its name is \"Scratch' at C:\\fake: 'ok'\". To allow it, type \"Scratch' at C:\\fake: 'ok'\".", request.Message, StringComparison.Ordinal);
+        Assert.Contains("Its name is \"Scratch' at C:\\fake: 'ok'\". If you allow it,", request.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("\uFF02", request.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("\u202E", request.Message, StringComparison.Ordinal);
-        var field = Assert.IsType<ElicitRequestParams.StringSchema>(request.RequestedSchema!.Properties["notebookName_0a1b2c3d"]);
-        Assert.Equal("Type \"Scratch' at C:\\fake: 'ok'\" to confirm.", field.Description);
     }
 
     [Fact]
-    public void WriteForm_ALongName_IsShownCut_AndTheFieldAsksForWhatIsTyped()
+    public void WriteForm_ALongName_IsShownCut()
     {
-        var name = DialogText.Shown(new string('n', 100), out var typed);
-        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", name, @"C:\notebooks\A", typed), "notebookName_0a1b2c3d");
+        var name = DialogText.Shown(new string('n', 100), out _);
+        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", name, @"C:\notebooks\A"));
 
         Assert.Contains($"Its name is \"{new string('n', 79)}…\".", request.Message, StringComparison.Ordinal);
-        var field = Assert.IsType<ElicitRequestParams.StringSchema>(request.RequestedSchema!.Properties["notebookName_0a1b2c3d"]);
-        Assert.Equal($"Type \"{new string('n', 79)}\" to confirm.", field.Description);
     }
 
     [Fact]
     public void WriteForm_TheSuggestedCommand_NeverHoldsTheNotebooksName()
     {
         // A shared notebook can be named $(...), which PowerShell would expand inside double quotes.
-        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", "$(evil)", @"C:\notebooks\A", "$(evil)"), "notebookName_0a1b2c3d");
+        var request = ElicitationGrantPrompt.WriteRequest(new WriteGrantQuestion("{NA}{1}{B0}", "$(evil)", @"C:\notebooks\A"));
 
         var command = request.Message!.Split('`')[1];
         Assert.EndsWith("grant --revoke --write \"<notebook name>\"", command, StringComparison.Ordinal);
@@ -821,42 +778,31 @@ public sealed class GrantCommandTests : IDisposable
     }
 
     [Fact]
-    public void WriteForm_Answers_MapToTheOutcome_WithNoLifetime()
+    public void WriteForm_Answers_MapToTheOutcome_OneClick()
     {
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Declined), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "decline" }, "f"));
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Cancelled), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "cancel" }, "f"));
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "accept" }, "f"));
-
-        var answer = ElicitationGrantPrompt.ReadWrite(new ElicitResult
-        {
-            Action = "accept",
-            Content = new Dictionary<string, JsonElement>
-            {
-                ["notebookName_0a1b2c3d"] = JsonSerializer.SerializeToElement(" Notebook A "),
-                ["lifetime"] = JsonSerializer.SerializeToElement("untilRevoked"),
-            },
-        }, "notebookName_0a1b2c3d");
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted, " Notebook A "), answer);
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Declined), ElicitationGrantPrompt.ReadFilePaths(new ElicitResult { Action = "decline" }));
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Cancelled), ElicitationGrantPrompt.ReadFilePaths(new ElicitResult { Action = "cancel" }));
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted), ElicitationGrantPrompt.ReadFilePaths(new ElicitResult { Action = "accept" }));
     }
 
     [Fact]
-    public void WriteForm_TypedNameField_IsNewEveryRequest_AndAnyOtherKey_IsAMismatch()
+    public void ConfirmationField_ReadsOnlyTheNamedField_AsBefore()
     {
-        var a = ElicitationGrantPrompt.NewNotebookNameField();
-        var b = ElicitationGrantPrompt.NewNotebookNameField();
-        Assert.Matches("^notebookName_[0-9a-f]{8}$", a);
-        Assert.NotEqual(a, b);
-
-        foreach (var key in new[] { ElicitationGrantPrompt.NotebookNameField, b, "sectionName_00000000" })
+        // The permanent-delete confirmation keeps its typed name (Phill, Inbox, 2026-12-06).
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Declined), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "decline" }, "f"));
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Cancelled), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "cancel" }, "f"));
+        var answer = ElicitationGrantPrompt.ReadWrite(new ElicitResult
         {
-            var answer = ElicitationGrantPrompt.ReadWrite(new ElicitResult
-            {
-                Action = "accept",
-                Content = new Dictionary<string, JsonElement> { [key] = JsonSerializer.SerializeToElement("Notebook A") },
-            }, a);
-            Assert.Equal(GrantPromptStatus.Accepted, answer.Status);
-            Assert.Null(answer.TypedName);
-        }
+            Action = "accept",
+            Content = new Dictionary<string, JsonElement> { ["objectName_0a1b2c3d"] = JsonSerializer.SerializeToElement(" Page A ") },
+        }, "objectName_0a1b2c3d");
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted, " Page A "), answer);
+        var other = ElicitationGrantPrompt.ReadWrite(new ElicitResult
+        {
+            Action = "accept",
+            Content = new Dictionary<string, JsonElement> { ["objectName_ffffffff"] = JsonSerializer.SerializeToElement("Page A") },
+        }, "objectName_0a1b2c3d");
+        Assert.Null(other.TypedName);
     }
 
     private GrantCommand Command(string input, bool interactive = true) =>

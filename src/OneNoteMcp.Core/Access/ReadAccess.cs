@@ -45,7 +45,7 @@ public sealed class ReadAccess
     private readonly Func<SettingsSnapshot> settings;
     private readonly TimeProvider clock;
     private readonly HierarchyWalk walk;
-    private readonly OnceWindows windows = new();
+    private readonly OnceWindows windows;
     private readonly GrantDialog dialog;
     private readonly ExportRootGuard? guard;
     private readonly Lock rootsGate = new();
@@ -59,7 +59,8 @@ public sealed class ReadAccess
     /// <param name="clock">The clock grant expiry runs on.</param>
     /// <param name="guard">The export-root guard (entry 15 Q1); null leaves reads without its warning (tests that don't exercise it).</param>
     /// <param name="oneDrive">The OneDrive folders on this machine (backlog 13), asked once per check; null for none known.</param>
-    public ReadAccess(IOneNoteGateway gateway, Func<SettingsSnapshot> settings, SettingsWriter? writer, TimeProvider clock, ExportRootGuard? guard = null, Func<OneDriveFolders>? oneDrive = null)
+    /// <param name="form">The in-chat form's requests (AD-6 Form route), whose <c>once</c> windows count beside this process's; null for none.</param>
+    public ReadAccess(IOneNoteGateway gateway, Func<SettingsSnapshot> settings, SettingsWriter? writer, TimeProvider clock, ExportRootGuard? guard = null, Func<OneDriveFolders>? oneDrive = null, PermissionRequests? form = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(settings);
@@ -68,6 +69,7 @@ public sealed class ReadAccess
         this.settings = settings;
         this.clock = clock;
         walk = new HierarchyWalk(gateway);
+        windows = form is null ? new OnceWindows() : new OnceWindows(form.OwnOnceWindows, form.AllOnceWindows);
         dialog = new GrantDialog(walk, windows, writer, clock);
         this.guard = guard;
         this.oneDrive = oneDrive ?? (() => OneDriveFolders.None);
@@ -156,10 +158,12 @@ public sealed class ReadAccess
     internal static SettingsSnapshot NoSettings() => SettingsSnapshot.Defaults("(none)", SettingsStatus.Absent);
 
     /// <summary>
-    /// This process's live <c>once</c> grants, for <c>list_grants</c> (AD-21): each with its section's key, name and the
-    /// window's end as <see cref="ProtectedSectionGrant.ExpiresAt"/>. Expired windows are dropped, not listed.
+    /// This process's live <c>once</c> grants, and every process's live <c>once</c> grants from the in-chat form (AD-6 Form
+    /// route, with <see cref="ProtectedSectionGrant.Prompt"/> <c>form</c>), for <c>list_grants</c> (AD-21): each with its
+    /// section's key, name and the window's end as <see cref="ProtectedSectionGrant.ExpiresAt"/>. Expired windows are
+    /// dropped, not listed.
     /// </summary>
-    public IReadOnlyList<ProtectedSectionGrant> OnceGrants() => windows.Live(clock.GetUtcNow());
+    public IReadOnlyList<ProtectedSectionGrant> OnceGrants() => windows.LiveEverywhere(clock.GetUtcNow());
 
     /// <summary>
     /// For <c>list_journal</c> (AD-21; backlog 27): which section keys a read grant is held for now, as a predicate that keeps
@@ -276,7 +280,7 @@ public sealed class ReadAccess
         }
 
         return snapshot.ProtectedSections.Values.Any(g => !g.IsExpired(now) && GrantKeys.SameLocation(g.Key, key))
-            || windows.Live(now).Any(w => GrantKeys.SameLocation(w.Key, key));
+            || windows.LiveEverywhere(now).Any(w => GrantKeys.Comparer.Equals(w.Key, key) || GrantKeys.SameLocation(w.Key, key));
     }
 
     /// <summary>The current time on this check's clock: a write records it at its start, for <see cref="HoldsReadGrant"/>.</summary>

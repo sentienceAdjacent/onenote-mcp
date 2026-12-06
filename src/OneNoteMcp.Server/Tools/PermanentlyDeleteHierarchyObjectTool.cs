@@ -44,5 +44,5 @@ public sealed class PermanentlyDeleteHierarchyObjectTool(ToolRunner runner, Perm
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, objectId ?? string.Empty, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

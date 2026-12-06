@@ -37,5 +37,5 @@ public sealed class GetHyperlinkToObjectTool(ToolRunner runner, GetHyperlinkToOb
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, hierarchyId ?? string.Empty, pageContentObjectId ?? string.Empty, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

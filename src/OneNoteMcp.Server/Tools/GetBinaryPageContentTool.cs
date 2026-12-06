@@ -41,5 +41,5 @@ public sealed class GetBinaryPageContentTool(ToolRunner runner, GetBinaryPageCon
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, pageId ?? string.Empty, callbackId ?? string.Empty, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

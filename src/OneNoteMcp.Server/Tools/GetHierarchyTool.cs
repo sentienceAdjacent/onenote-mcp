@@ -43,5 +43,5 @@ public sealed class GetHierarchyTool(ToolRunner runner, GetHierarchyUseCase useC
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, startNodeId ?? string.Empty, scope.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

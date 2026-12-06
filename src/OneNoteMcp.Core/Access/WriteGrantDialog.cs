@@ -5,34 +5,51 @@ namespace OneNoteMcp.Core.Access;
 /// <summary>
 /// The write-grant dialog (AD-6), raised by AD-7 step 1 through <see cref="Writes.WritePipeline"/> when a write's
 /// notebook has a path but no write grant (<see cref="WriteGrantMissing"/>). It asks the user through
-/// <see cref="IGrantPrompt.AskWriteAsync"/> to type the notebook's name as the dialog shows it
-/// (<see cref="DialogText.Shown"/>), then re-reads the open notebooks
-/// (<c>GetHierarchy("", sections)</c>) and matches the typed text with <see cref="DialogText.Matches"/> against each
-/// displayed name, cleaned the same way. Exactly one match, and that match the target notebook, stores <c>{write: true, grantedVia:
-/// elicitation}</c> through <see cref="SettingsWriter.SaveWriteGrant"/>, which keeps an existing <c>permanentDelete</c>.
+/// <see cref="IGrantPrompt.AskWriteAsync"/>, one click with Allow and Deny: nothing is typed (Phill, Inbox, 2026-12-06,
+/// superseding the typed name of 2.6 plan Q2). Allow stores <c>{write: true, grantedVia: elicitation}</c> for the
+/// notebook's key through <see cref="SettingsWriter.SaveWriteGrant"/>, which keeps an existing <c>permanentDelete</c>.
 /// Anything else makes no grant and is <see cref="ErrorCode.WriteNotGranted"/>, retryable, with
-/// <see cref="WriteAccess.NotGrantedUserAction"/>; the message says why and carries the notebook's ID only (AD-9). A save
-/// that fails keeps its own error (<see cref="ErrorCode.SettingsInvalid"/> or <see cref="ErrorCode.ComBusy"/>); there is
-/// no <c>once</c> fallback for writes. The caller holds no STA call, no write lock and no settings mutex while the user
-/// decides (AD-6, AD-10, AD-18), and passes the client's token, never the deadline's.
+/// <see cref="WriteAccess.NotGrantedUserAction"/>; the message says why and carries the notebook's ID only (AD-9). On an
+/// asker connection (AD-6 Form route) the prompt answers with a pending request instead: the refusal carries its
+/// <c>permissionRequestId</c> and a <c>userAction</c> to show the form, wait and retry. A save that fails keeps its own
+/// error (<see cref="ErrorCode.SettingsInvalid"/> or <see cref="ErrorCode.ComBusy"/>); there is no <c>once</c> fallback for
+/// writes. The caller holds no STA call, no write lock and no settings mutex while the user decides (AD-6, AD-10, AD-18),
+/// and passes the client's token, never the deadline's.
 /// </summary>
 public sealed class WriteGrantDialog
 {
-    private readonly IOneNoteGateway gateway;
     private readonly SettingsWriter writer;
     private readonly TimeProvider clock;
 
-    /// <param name="gateway">Re-reads the open notebooks after the user answers.</param>
+    /// <param name="gateway">Kept for the registration's shape; the one-click dialog reads nothing after the answer.</param>
     /// <param name="writer">Stores the grant.</param>
     /// <param name="clock">Gives <c>grantedAt</c>.</param>
     public WriteGrantDialog(IOneNoteGateway gateway, SettingsWriter writer, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(writer);
-        this.gateway = gateway;
         this.writer = writer;
         this.clock = clock ?? TimeProvider.System;
     }
+
+    /// <summary>
+    /// The refusal of a write whose grant is waiting on the in-chat form (AD-6 Form route): retryable, with the request's ID
+    /// and what to do. When the form was asked for and hasn't fetched the request within 30 seconds, the CLI route is added.
+    /// </summary>
+    internal static OneNoteException Pending(string notebookId, string requestId, bool formNotShown) => new(
+        ErrorCode.WriteNotGranted,
+        $"Notebook {notebookId} has no write grant from the user yet: permission request {requestId} is waiting for the user's answer.",
+        userAction: FormUserAction(requestId, formNotShown, GrantCli.Run("--write \"<notebook name>\"")),
+        retryable: true,
+        permissionRequestId: requestId);
+
+    /// <summary>The <c>userAction</c> of a refusal waiting on the form, for <see cref="Pending"/> and the read grant's.</summary>
+    internal static string FormUserAction(string requestId, bool formNotShown, string cli) =>
+        $"Call request_permission with permissionRequestId \"{requestId}\": it shows the user a permission form in the chat. "
+        + "Wait for the user's answer, then retry this same call. Never run the grant command yourself."
+        + (formNotShown
+            ? " If no permission form appeared in the chat, ask the user to run " + cli + " in a terminal instead, then retry. The request stays open for 10 minutes, so a late form still works."
+            : string.Empty);
 
     /// <summary>
     /// Asks for the grant <paramref name="missing"/> lacks and stores it, or throws. Returns only when the grant was
@@ -47,9 +64,12 @@ public sealed class WriteGrantDialog
         GrantPromptResult answer;
         try
         {
-            // The name is model-writable (5.6 follow-up): the dialog shows it cleaned, and the user types the shown name.
-            var name = DialogText.Shown(missing.DisplayName, out var expected);
-            var question = new WriteGrantQuestion(missing.NotebookId, name, DialogText.Shown(missing.Path, out _, DialogText.MaxPathLength), expected);
+            // The name is model-writable (5.6 follow-up): the dialog shows it cleaned.
+            var question = new WriteGrantQuestion(
+                missing.NotebookId,
+                DialogText.Shown(missing.DisplayName, out _),
+                DialogText.Shown(missing.Path, out _, DialogText.MaxPathLength),
+                missing.Key);
             answer = await prompt.AskWriteAsync(question, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -61,45 +81,28 @@ public sealed class WriteGrantDialog
         {
             case GrantPromptStatus.Unsupported:
                 throw WriteAccess.NotGranted(missing.NotebookId, "this client can't show the grant dialog.");
+            case GrantPromptStatus.Pending:
+                throw Pending(missing.NotebookId, answer.PermissionRequestId!, answer.FormNotShown);
+            case GrantPromptStatus.Declined when answer.InForm:
+                throw new OneNoteException(
+                    ErrorCode.WriteNotGranted,
+                    $"Notebook {missing.NotebookId} has no write grant from the user: the user denied it in the permission form.",
+                    userAction: "The user denied this in the permission form. Don't retry unless the user asks you to; a retry asks them again.",
+                    retryable: true);
             case GrantPromptStatus.Declined:
                 throw WriteAccess.NotGranted(missing.NotebookId, "the user declined the grant dialog.");
             case GrantPromptStatus.Cancelled:
                 throw WriteAccess.NotGranted(missing.NotebookId, "the grant dialog was cancelled.");
         }
 
-        // The typed text is matched against every open notebook's displayed name, read again now (AD-6), each cleaned as the
-        // dialog shows a name, so typing what was shown matches. Two names the same once cleaned are ambiguous: no grant.
-        var notebooks = OpenNotebooks.Find(await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Sections, ct).ConfigureAwait(false));
-        var matches = notebooks.Where(n => DialogText.Matches(answer.TypedName, TypedForm(n.DisplayName))).ToList();
-        switch (matches.Count)
-        {
-            case 0:
-                throw WriteAccess.NotGranted(missing.NotebookId, "the name typed in the grant dialog matched no open notebook, so nothing was granted.");
-            case > 1:
-                throw WriteAccess.NotGranted(missing.NotebookId, "the name typed in the grant dialog matched more than one open notebook, so nothing was granted. The user can grant it with the grant command, which lists them.");
-        }
-
-        // One match, but another notebook: no grant (Phill, 2026-11-12, 2.6 plan Q2).
-        var match = matches[0];
-        if (!GrantKeys.Comparer.Equals(match.Key, missing.Key))
-        {
-            throw WriteAccess.NotGranted(missing.NotebookId, "the name typed in the grant dialog didn't match this notebook, so nothing was granted.");
-        }
-
+        // Allow: the grant is keyed by the notebook's live path, read in step 1 (AD-6), never by anything shown.
         writer.SaveWriteGrant(new NotebookGrant(
             missing.Key,
-            match.DisplayName,
-            match.Id,
+            missing.DisplayName,
+            missing.NotebookId,
             Write: true,
             PermanentDelete: false,
             clock.GetUtcNow(),
             GrantedVia.Elicitation));
-    }
-
-    /// <summary>What the user types for <paramref name="name"/>: the dialog's shown name, without an ellipsis.</summary>
-    private static string TypedForm(string name)
-    {
-        DialogText.Shown(name, out var typed);
-        return typed;
     }
 }

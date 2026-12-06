@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using OneNoteMcp.Core.Access;
 using OneNoteMcp.Core.Settings;
 
 namespace OneNoteMcp.Server.Hooks;
@@ -116,8 +117,8 @@ public static partial class SettingsGuard
     });
 
     /// <summary>
-    /// True when <paramref name="path"/> resolves to <paramref name="settingsPath"/>, to a settings.json in a OneNoteMcp or
-    /// .onenote-mcp folder, or to anything in a settings folder (<see cref="SettingsFolders"/>). A leading <c>~</c> is the
+    /// True when <paramref name="path"/> resolves to <paramref name="settingsPath"/>, to a settings.json or approvals.json in a
+    /// OneNoteMcp or .onenote-mcp folder, or to anything in a settings folder (<see cref="SettingsFolders"/>). A leading <c>~</c> is the
     /// profile folder. <paramref name="folders"/> null is this user's.
     /// </summary>
     public static bool IsSettingsPath(string? path, string settingsPath, GuardFolders? folders = null)
@@ -140,7 +141,9 @@ public static partial class SettingsGuard
             return true;
         }
 
-        return string.Equals(Path.GetFileName(full), "settings.json", StringComparison.OrdinalIgnoreCase)
+        // settings.json, or the form route's approvals.json (AD-6, AD-10), in a folder named OneNoteMcp or .onenote-mcp.
+        var name = Path.GetFileName(full);
+        return (string.Equals(name, "settings.json", StringComparison.OrdinalIgnoreCase) || string.Equals(name, ApprovalsStore.FileName, StringComparison.OrdinalIgnoreCase))
             && Path.GetFileName(Path.GetDirectoryName(full)) is { } parent
             && (string.Equals(parent, "OneNoteMcp", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(parent, SharedFolders.FolderName, StringComparison.OrdinalIgnoreCase));
@@ -348,11 +351,13 @@ public static partial class SettingsGuard
     private static string? String(JsonElement input, string name) =>
         input.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    [GeneratedRegex(@"OneNoteMcp[\\/]+settings\.json", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // OneNoteMcp\settings.json, or the form route's OneNoteMcp\approvals.json (AD-6, AD-10).
+    [GeneratedRegex(@"OneNoteMcp[\\/]+(?:settings|approvals)\.json", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InOneNoteMcpFolder();
 
-    // .onenote-mcp\settings.json wherever it stands (AD-6; spike #253), quoted or not, as a whole segment.
-    [GeneratedRegex(@"(?<![\w.-])\.onenote-mcp[""']?[\\/]+[""']?settings\.json", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // .onenote-mcp\settings.json or .onenote-mcp\approvals.json wherever it stands (AD-6, AD-10; spike #253), quoted or not, as
+    // a whole segment.
+    [GeneratedRegex(@"(?<![\w.-])\.onenote-mcp[""']?[\\/]+[""']?(?:settings|approvals)\.json", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InSharedFolder();
 
     // A relative .onenote-mcp as a whole segment: its path starts at the prefix, which is empty or a relative folder ending

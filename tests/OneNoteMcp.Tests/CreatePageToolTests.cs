@@ -640,7 +640,7 @@ public sealed class CreatePageToolTests : IDisposable
     // --- The write-grant dialog (story 2.6, AD-6, AD-7 step 1) ---------------------------------------------------------
 
     [Fact]
-    public async Task Dialog_TypedName_GrantsViaElicitation_ThenCreatesThePage_AndListGrantsShowsIt()
+    public async Task Dialog_Allow_GrantsViaElicitation_ThenCreatesThePage_AndListGrantsShowsIt()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
         OpenNotebooksAre(others: ("Other", @"C:\notebooks\Other"));
@@ -650,7 +650,7 @@ public sealed class CreatePageToolTests : IDisposable
 
         Assert.Equal(FakeGateway.CreatedPageId(1), root.GetProperty("meta").GetProperty("pageId").GetString());
         var question = Assert.Single(prompt.WriteQuestions);
-        Assert.Equal(new WriteGrantQuestion(NotebookId, "W", NotebookPath, "W"), question);
+        Assert.Equal(new WriteGrantQuestion(NotebookId, "W", NotebookPath, GrantKeys.NotebookKey(NotebookPath)), question);
         Assert.Empty(prompt.Questions);
         var grant = Assert.Single(Settings().Notebooks.Values);
         Assert.Equal(new NotebookGrant(GrantKeys.NotebookKey(NotebookPath), "W", NotebookId, true, false, clock.GetUtcNow(), GrantedVia.Elicitation), grant);
@@ -663,9 +663,9 @@ public sealed class CreatePageToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Dialog_ANameChangedByCleaning_IsShownCleaned_GrantedByTypingWhatIsShown_AndStoredAgainstTheRealNotebook()
+    public async Task Dialog_ANameChangedByCleaning_IsShownCleaned_AndStoredAgainstTheRealNotebook()
     {
-        // Follow-up to 5.6: notebook names are model-writable, so the dialog shows them cleaned and compares with that.
+        // Follow-up to 5.6: notebook names are model-writable, so the dialog shows them cleaned. One click: nothing is typed.
         const string raw = "W\uFF02 at C:\\fake: \u201Cyours\u201D\u200B";
         const string shown = "W' at C:\\fake: 'yours'";
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
@@ -675,23 +675,22 @@ public sealed class CreatePageToolTests : IDisposable
 
         Ok(await CreateWithPrompt(prompt));
 
-        Assert.Equal(new WriteGrantQuestion(NotebookId, shown, NotebookPath, shown), Assert.Single(prompt.WriteQuestions));
+        Assert.Equal(new WriteGrantQuestion(NotebookId, shown, NotebookPath, GrantKeys.NotebookKey(NotebookPath)), Assert.Single(prompt.WriteQuestions));
         var grant = Assert.Single(Settings().Notebooks.Values);
         Assert.Equal(new NotebookGrant(GrantKeys.NotebookKey(NotebookPath), raw, NotebookId, true, false, clock.GetUtcNow(), GrantedVia.Elicitation), grant);
     }
 
     [Fact]
-    public async Task Dialog_TwoNotebooksTheSameOnceCleaned_IsAmbiguous_NoGrant()
+    public async Task Dialog_TwoNotebooksTheSameOnceCleaned_AllowGrantsOnlyTheOneTheWriteIsIn()
     {
+        // One click: the grant is keyed by the write's own notebook path (AD-6), never by a name.
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
         Self(NotebookId, $"<one:Notebook {Ns} name=\"W\uFF02s\" nickname=\"W\uFF02s\" ID=\"{NotebookId}\" path=\"{NotebookPath}\" />");
         OpenNotebooksAre(wName: "W\uFF02s", others: ("W\u2019s", @"C:\notebooks\W2"));
 
-        var error = Error(await CreateWithPrompt(new FakePrompt(Typed("W's"))), "WriteNotGranted");
+        Ok(await CreateWithPrompt(new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted))));
 
-        Assert.Contains("more than one open notebook", error.GetProperty("message").GetString(), StringComparison.Ordinal);
-        Assert.Empty(Settings().Notebooks);
-        AssertNoWrite();
+        Assert.Equal(GrantKeys.NotebookKey(NotebookPath), Assert.Single(Settings().Notebooks.Values).Key);
     }
 
     [Fact]
@@ -733,15 +732,11 @@ public sealed class CreatePageToolTests : IDisposable
         { new GrantPromptResult(GrantPromptStatus.Declined), "declined" },
         { new GrantPromptResult(GrantPromptStatus.Cancelled), "cancelled" },
         { GrantPromptResult.Unsupported, "can't show the grant dialog" },
-        { Typed("Nope"), "matched no open notebook" },
-        { Typed(string.Empty), "matched no open notebook" },
-        { new GrantPromptResult(GrantPromptStatus.Accepted), "matched no open notebook" },
-        { Typed("Other"), "didn't match this notebook" },
     };
 
     [Theory]
     [MemberData(nameof(Refusals))]
-    public async Task Dialog_NotAnsweredWithThisNotebooksName_IsWriteNotGranted_Retryable_NoGrant_NoLock_NoWrite(GrantPromptResult answer, string why)
+    public async Task Dialog_NotAllowed_IsWriteNotGranted_Retryable_NoGrant_NoLock_NoWrite(GrantPromptResult answer, string why)
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
         OpenNotebooksAre(others: ("Other", @"C:\notebooks\Other"));
@@ -761,16 +756,14 @@ public sealed class CreatePageToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Dialog_AmbiguousName_IsWriteNotGranted_NoGrant()
+    public async Task Dialog_AnotherNotebookWithTheSameName_AllowGrantsOnlyThisOne()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
         OpenNotebooksAre(others: ("W", @"C:\notebooks\W2"));
 
-        var error = Error(await CreateWithPrompt(new FakePrompt(Typed("W"))), "WriteNotGranted");
+        Ok(await CreateWithPrompt(new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted))));
 
-        Assert.Contains("more than one open notebook", error.GetProperty("message").GetString(), StringComparison.Ordinal);
-        Assert.Empty(Settings().Notebooks);
-        AssertNoWrite();
+        Assert.Equal(GrantKeys.NotebookKey(NotebookPath), Assert.Single(Settings().Notebooks.Values).Key);
     }
 
     [Fact]

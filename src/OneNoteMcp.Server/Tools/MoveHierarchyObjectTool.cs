@@ -48,5 +48,5 @@ public sealed class MoveHierarchyObjectTool(ToolRunner runner, MoveHierarchyObje
             useCase,
             (context, ct) => useCase.MoveAsync(context, objectId ?? string.Empty, parentId ?? string.Empty, position, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

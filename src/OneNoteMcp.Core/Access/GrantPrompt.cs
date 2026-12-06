@@ -53,16 +53,22 @@ public static class GrantedVia
 
     /// <summary>A write grant made automatically for a notebook the server created (AD-6, AD-7 <c>Create</c>). Never a read grant.</summary>
     public const string Created = "created";
+
+    /// <summary>
+    /// The value of a grant's optional <c>prompt</c> member when the user gave it in the in-chat permission form (AD-6 Form
+    /// route). Such a grant's <c>grantedVia</c> stays <see cref="Elicitation"/>, so every released reader accepts it.
+    /// </summary>
+    public const string FormPrompt = "form";
 }
 
 /// <summary>
 /// What the grant dialog shows the user (AD-21): the section, its section groups and its notebook, by name, and the
-/// <c>once</c> window in minutes; plus <see cref="ExpectedText"/>, what the user must type: the section's name as shown.
-/// Every name is already made safe to show (<see cref="DialogText.Shown"/>), and
-/// <see cref="ExpectedText"/> comes from the same text as <see cref="SectionName"/>. The names go to the user's client
-/// only, never into a tool result.
+/// <c>once</c> window in minutes. One click: nothing is typed (Phill, Inbox, 2026-12-06). Every name is already made safe
+/// to show (<see cref="DialogText.Shown"/>). The names go to the user's client only, never into a tool result.
+/// <see cref="Key"/> (the section's <c>SectionKey</c>) and <see cref="NotebookPath"/> are for the in-chat form's request
+/// (AD-6 Form route), never shown by the dialog.
 /// </summary>
-public sealed record GrantQuestion(string SectionId, string SectionName, string NotebookName, IReadOnlyList<string> SectionGroups, string ExpectedText, int OnceMinutes = 5);
+public sealed record GrantQuestion(string SectionId, string SectionName, string NotebookName, IReadOnlyList<string> SectionGroups, int OnceMinutes = 5, string Key = "", string NotebookPath = "");
 
 /// <summary>How the dialog ended.</summary>
 public enum GrantPromptStatus
@@ -76,27 +82,42 @@ public enum GrantPromptStatus
     /// <summary>The user dismissed the dialog, or the client cancelled it (headless runs do).</summary>
     Cancelled,
 
-    /// <summary>The user submitted the form. The typed name still has to match (AD-21).</summary>
+    /// <summary>The user allowed it. For a permanent delete the typed name still has to match (AD-6).</summary>
     Accepted,
+
+    /// <summary>
+    /// The in-chat permission form route (AD-6 Form route): a request is pending, identified by
+    /// <see cref="GrantPromptResult.PermissionRequestId"/>; the call fails with it, and the model shows the form.
+    /// </summary>
+    Pending,
 }
 
 /// <summary>
-/// The dialog's outcome. With <see cref="GrantPromptStatus.Accepted"/>, the typed text and, for a read grant, the chosen
-/// lifetime.
+/// The dialog's outcome. With <see cref="GrantPromptStatus.Accepted"/>, for a read grant the chosen lifetime, and for a
+/// permanent delete the typed text. With <see cref="GrantPromptStatus.Pending"/>, the form's request ID, and
+/// <see cref="FormNotShown"/> when the form was asked for but hasn't fetched the request within 30 seconds (AD-6 Approval
+/// lifecycle). A <see cref="GrantPromptStatus.Declined"/> with <see cref="InForm"/> is a Deny given in the form.
 /// </summary>
-public sealed record GrantPromptResult(GrantPromptStatus Status, string? TypedName = null, ReadGrantLifetime? Lifetime = null, int? Hours = null)
+public sealed record GrantPromptResult(
+    GrantPromptStatus Status,
+    string? TypedName = null,
+    ReadGrantLifetime? Lifetime = null,
+    int? Hours = null,
+    string? PermissionRequestId = null,
+    bool FormNotShown = false,
+    bool InForm = false)
 {
     public static GrantPromptResult Unsupported { get; } = new(GrantPromptStatus.Unsupported);
 }
 
 /// <summary>
 /// What the write-grant dialog shows the user (AD-6): the notebook by its displayed name (<c>nickname</c>, else
-/// <c>name</c>) and its live path, both already made safe to show (<see cref="DialogText.Shown"/>),
-/// and <see cref="ExpectedText"/>, what the user must type: the name as shown, without an ellipsis. The name and path go
-/// to the user's client only, never into a tool result (AD-9).
-/// Write grants have no lifetime (AD-10): the dialog says the grant lasts until revoked.
+/// <c>name</c>) and its live path, both already made safe to show (<see cref="DialogText.Shown"/>). One click, Allow or
+/// Deny: nothing is typed (Phill, Inbox, 2026-12-06). The name and path go to the user's client only, never into a tool
+/// result (AD-9). Write grants have no lifetime (AD-10): the dialog says the grant lasts until revoked. <see cref="Key"/>
+/// (the notebook's <c>NotebookKey</c>) is for the in-chat form's request (AD-6 Form route), never shown.
 /// </summary>
-public sealed record WriteGrantQuestion(string NotebookId, string NotebookName, string NotebookPath, string ExpectedText);
+public sealed record WriteGrantQuestion(string NotebookId, string NotebookName, string NotebookPath, string Key = "");
 
 /// <summary>
 /// The port through which the server asks the user for a grant: a read grant for a target-scoped read (AD-21), or a
@@ -108,8 +129,8 @@ public interface IGrantPrompt
     Task<GrantPromptResult> AskAsync(GrantQuestion question, CancellationToken ct);
 
     /// <summary>
-    /// Asks for a write grant on a notebook (AD-6). An <see cref="GrantPromptStatus.Accepted"/> result carries only the
-    /// typed name: <see cref="GrantPromptResult.Lifetime"/> is null, since write grants last until revoked.
+    /// Asks for a write grant on a notebook (AD-6). An <see cref="GrantPromptStatus.Accepted"/> result means Allow:
+    /// <see cref="GrantPromptResult.Lifetime"/> is null, since write grants last until revoked.
     /// </summary>
     Task<GrantPromptResult> AskWriteAsync(WriteGrantQuestion question, CancellationToken ct);
 

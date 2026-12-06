@@ -60,6 +60,11 @@ public sealed class SettingsWriter
                 entry["expiresAt"] = Format(expires);
             }
 
+            if (grant.Prompt is { } prompt)
+            {
+                entry["prompt"] = prompt;
+            }
+
             sections[grant.Key] = entry;
             return true;
         });
@@ -141,7 +146,7 @@ public sealed class SettingsWriter
                 .Where(p => Access.GrantKeys.Comparer.Equals(p.Key, grant.Key))
                 .Any(p => p.Value is JsonObject old && IsTrue(old, "write") && IsTrue(old, "permanentDelete"));
             RemoveKey(notebooks, grant.Key);
-            notebooks[grant.Key] = new JsonObject
+            var entry = new JsonObject
             {
                 ["name"] = grant.Name,
                 ["idAtGrant"] = grant.IdAtGrant,
@@ -150,6 +155,12 @@ public sealed class SettingsWriter
                 ["grantedAt"] = Format(grant.GrantedAt),
                 ["grantedVia"] = grant.GrantedVia,
             };
+            if (grant.Prompt is { } prompt)
+            {
+                entry["prompt"] = prompt;
+            }
+
+            notebooks[grant.Key] = entry;
             return true;
         });
     }

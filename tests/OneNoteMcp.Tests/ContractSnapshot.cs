@@ -7,6 +7,8 @@ namespace OneNoteMcp.Tests;
 /// that output schema once, as <c>{contractVersion, envelope: {outputSchema}, tools}</c>: a tool whose
 /// <c>outputSchema</c> deep-equals <c>envelope.outputSchema</c> stores <c>"envelope"</c>, any other its full schema.
 /// <see cref="Compact"/> writes that layout and <see cref="Expand"/> reads it back, so readers see each tool whole.
+/// <c>roles</c> keeps one tool list per connection role (AD-14, AD-6 Form route): <c>elicitation</c>, <c>asker</c>,
+/// <c>answerer</c> and <c>neither</c>, each the names <c>tools/list</c> shows that kind of client.
 /// </summary>
 internal static class ContractSnapshot
 {
@@ -23,6 +25,10 @@ internal static class ContractSnapshot
 
     /// <summary>The expanded tools, ordered by name as the file keeps them.</summary>
     public static JsonArray Tools() => Load()["tools"]!.AsArray();
+
+    /// <summary>The tool names the snapshot lists for <paramref name="role"/> (<c>elicitation</c>, <c>asker</c>, <c>answerer</c> or <c>neither</c>).</summary>
+    public static IReadOnlyList<string> RoleTools(string role) =>
+        [.. ReadCompact()["roles"]![role]!.AsArray().Select(n => n!.GetValue<string>())];
 
     /// <summary>
     /// The compact form of an expanded snapshot. The envelope is the most common non-null output schema; on a tie, the
@@ -63,6 +69,7 @@ internal static class ContractSnapshot
         return new JsonObject
         {
             ["contractVersion"] = expanded["contractVersion"]?.DeepClone(),
+            ["roles"] = expanded["roles"]?.DeepClone(),
             ["envelope"] = new JsonObject { ["outputSchema"] = envelope?.DeepClone() },
             ["tools"] = compactTools,
         };
@@ -87,6 +94,6 @@ internal static class ContractSnapshot
             tools.Add(copy);
         }
 
-        return new JsonObject { ["contractVersion"] = compact["contractVersion"]?.DeepClone(), ["tools"] = tools };
+        return new JsonObject { ["contractVersion"] = compact["contractVersion"]?.DeepClone(), ["roles"] = compact["roles"]?.DeepClone(), ["tools"] = tools };
     }
 }
