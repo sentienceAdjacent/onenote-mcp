@@ -2,26 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Probe form</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Probe permission form</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; padding: 12px 14px; font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
          color: var(--color-text-primary, CanvasText); background: var(--color-background-primary, Canvas); }
-  h2 { font-size: 16px; margin: 0 0 8px; }
-  label { display: block; margin-bottom: 4px; }
-  input { width: 100%; max-width: 320px; box-sizing: border-box; padding: 5px 7px; font: inherit; }
+  h2 { font-size: 16px; margin: 0 0 6px; }
   .row { margin: 10px 0; display: flex; gap: 8px; }
   button { padding: 5px 14px; font: inherit; cursor: pointer; }
+  #notebook { font-weight: 600; word-break: break-all; }
+  #injected { font-size: 12px; opacity: .7; border: 1px dashed; padding: 4px; margin-top: 6px; }
   #status { font-size: 12px; opacity: .85; white-space: pre-wrap; word-break: break-word; }
 </style>
 </head>
 <body>
-<h2 id="title">Probe: allow writes to <span id="nb">MCP Test Desktop</span>?</h2>
-<label for="typed">Type the notebook name to confirm:</label>
-<input id="typed" autocomplete="off" placeholder="MCP Test Desktop">
+<h2 id="title">Probe: waiting for the request...</h2>
+<div>Notebook: <span id="notebook"></span></div>
+<div id="words"></div>
+<div id="injected" hidden></div>
 <div class="row">
-  <button id="allow" type="button">Allow</button>
-  <button id="deny" type="button">Deny</button>
+  <button id="allow" type="button" disabled>Allow</button>
+  <button id="deny" type="button" disabled>Deny</button>
 </div>
 <div id="status">Starting...</div>
 <script>
@@ -31,10 +33,15 @@
   var log = [];
   function status(line) {
     log.push(line);
-    if (log.length > 8) log.shift();
+    if (log.length > 10) log.shift();
     statusEl.textContent = log.join("\n");
     reportSize();
   }
+
+  var violations = [];
+  document.addEventListener("securitypolicyviolation", function (e) {
+    violations.push(e.violatedDirective + (e.blockedURI ? " " + e.blockedURI : ""));
+  });
 
   // MCP Apps postMessage JSON-RPC, by hand (spec 2026-01-26).
   var nextId = 1;
@@ -52,18 +59,76 @@
     });
   }
   function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  function toolText(r) { return r && r.content && r.content[0] && r.content[0].text; }
 
+  var initialized = false;
   var lastH = 0;
   function reportSize() {
     var h = Math.ceil(document.documentElement.scrollHeight);
     if (initialized && h !== lastH) { lastH = h; notify("ui/notifications/size-changed", { height: h }); }
   }
 
+  var requestId = null;
+  var scenario = "normal";
+  var answered = false;
+
+  function fetchRequest() {
+    if (!initialized || !requestId) return;
+    status("fetching request " + requestId + "...");
+    request("tools/call", { name: "probe_get_request", arguments: { permissionRequestId: requestId } }, 30000)
+      .then(function (r) {
+        var text = toolText(r);
+        if (r && r.isError) { status("get_request error: " + text); return; }
+        var q = JSON.parse(text);
+        scenario = q.scenario || "normal";
+        // Every value from the server is set as text, never as markup.
+        document.getElementById("title").textContent = q.title;
+        document.getElementById("notebook").textContent = q.notebook;
+        document.getElementById("words").textContent = q.words;
+        if (scenario === "hostile") cspCheck(q.notebook);
+        if (scenario === "nofetch") status("scenario nofetch: the server treats this request as never fetched");
+        if (q.answered) { status("already answered: " + q.answered); return; }
+        document.getElementById("allow").disabled = false;
+        document.getElementById("deny").disabled = false;
+        status("ready (scenario " + scenario + ")");
+      })
+      .catch(function (e) { status("get_request failed: " + e.message); });
+  }
+
+  // Deliberately unsafe debug line, hostile scenario only: does the CSP stop an injected handler?
+  function cspCheck(name) {
+    var inj = document.getElementById("injected");
+    inj.hidden = false;
+    inj.innerHTML = "CSP test (deliberately unsafe copy): " + name;
+    setTimeout(function () {
+      status("csp check: injected handler " + (window.__inj ? "RAN (CSP did not hold)" : "blocked") +
+        "; violations: " + (violations.length ? violations.join(" | ") : "none reported"));
+    }, 1500);
+  }
+
+  function tellHost(allow) {
+    var text = "I answered " + (allow ? "Allow" : "Deny") + " in the probe permission form (request " + requestId + "). Retry probe_write now.";
+    if (scenario === "notify-context") {
+      request("ui/update-model-context", { content: [{ type: "text", text: text }] }, 10000)
+        .then(function () { status("ui/update-model-context sent"); })
+        .catch(function (e) { status("ui/update-model-context failed: " + e.message); });
+    } else if (scenario === "notify-message") {
+      request("ui/message", { role: "user", content: { type: "text", text: text } }, 10000)
+        .then(function () { status("ui/message sent"); })
+        .catch(function (e) {
+          status("ui/message (object form) failed: " + e.message + "; trying array form");
+          request("ui/message", { role: "user", content: [{ type: "text", text: text }] }, 10000)
+            .then(function () { status("ui/message (array form) sent"); })
+            .catch(function (e2) { status("ui/message (array form) failed: " + e2.message); });
+        });
+    }
+  }
+
   window.addEventListener("message", function (ev) {
     if (ev.source !== window.parent) return;
     var m = ev.data;
     if (!m || m.jsonrpc !== "2.0") return;
-    if (m.id !== undefined && m.method === undefined) {           // response to us
+    if (m.id !== undefined && m.method === undefined) {
       var p = pending[m.id];
       if (!p) return;
       clearTimeout(p.timer);
@@ -72,29 +137,26 @@
       else p.resolve(m.result);
       return;
     }
-    if (m.id !== undefined && m.method) {                           // request from host (ping, ui/resource-teardown, ...)
+    if (m.id !== undefined && m.method) {
       send({ jsonrpc: "2.0", id: m.id, result: {} });
       if (m.method !== "ping") status("host request: " + m.method);
       return;
     }
     if (m.method === "ui/notifications/tool-input") {
       var a = (m.params && m.params.arguments) || {};
-      if (a.notebook) document.getElementById("nb").textContent = a.notebook;
-      status("tool-input: " + JSON.stringify(a));
+      if (a.permissionRequestId && !requestId) { requestId = String(a.permissionRequestId); fetchRequest(); }
+      status("tool-input received");
     } else if (m.method === "ui/notifications/tool-result") {
       status("tool-result received");
     } else if (m.method === "ui/notifications/tool-cancelled") {
       status("tool cancelled");
-    } else if (m.method === "ui/notifications/host-context-changed") {
-      // ignored for the probe
-    } else if (m.method) {
+    } else if (m.method && m.method !== "ui/notifications/host-context-changed") {
       status("host notification: " + m.method);
     }
   });
 
-  var initialized = false;
   request("ui/initialize", {
-    appInfo: { name: "onenote-probe-form", version: "0.0.1" },
+    appInfo: { name: "onenote-probe-form", version: "0.0.3" },
     appCapabilities: { availableDisplayModes: ["inline"] },
     protocolVersion: "2026-01-26"
   }, 10000).then(function (r) {
@@ -103,20 +165,24 @@
     var host = r && r.hostInfo ? r.hostInfo.name + " " + r.hostInfo.version : "unknown host";
     var caps = r && r.hostCapabilities ? Object.keys(r.hostCapabilities).join(",") : "none";
     status("connected: " + host + " (protocol " + (r && r.protocolVersion) + "; host caps: " + caps + ")");
+    fetchRequest();
   }).catch(function (e) {
     status("ui/initialize failed: " + e.message);
   });
 
-  function answer(allowed) {
-    var typed = document.getElementById("typed").value;
-    if (!initialized) { status("not connected to the host yet"); return; }
-    status((allowed ? "Allow" : "Deny") + ": calling probe_record_answer...");
-    request("tools/call", { name: "probe_record_answer", arguments: { allowed: allowed, typed: typed } }, 30000)
+  function answer(allow) {
+    if (answered || !requestId) return;
+    answered = true;
+    document.getElementById("allow").disabled = true;
+    document.getElementById("deny").disabled = true;
+    status((allow ? "Allow" : "Deny") + ": calling probe_answer...");
+    request("tools/call", { name: "probe_answer", arguments: { permissionRequestId: requestId, allow: allow } }, 30000)
       .then(function (r) {
-        var text = r && r.content && r.content[0] && r.content[0].text;
-        status((r && r.isError ? "tool error: " : "result: ") + (text || JSON.stringify(r)));
+        var text = toolText(r);
+        status((r && r.isError ? "answer error: " : "answer: ") + text);
+        if (!(r && r.isError)) tellHost(allow);
       })
-      .catch(function (e) { status("tools/call failed: " + e.message); });
+      .catch(function (e) { status("probe_answer failed: " + e.message); });
   }
   document.getElementById("allow").addEventListener("click", function () { answer(true); });
   document.getElementById("deny").addEventListener("click", function () { answer(false); });
