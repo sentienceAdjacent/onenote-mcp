@@ -179,3 +179,16 @@ Answered by Phill (plan approved, 2026-12-06): 1 (a), done as #260 and merged be
 1. Where does the `%USERPROFILE%\.onenote-mcp` move go? (a) its own story, before this one (recommended: it touches about a dozen files outside the form route, settings path, journal second source, opened copies, pending writes, dark-mode marker, logs, guard path forms, purge, two new warnings, and is a full build session alone); (b) inside this story (one session can't hold both); (c) its own story after this one (the desktop form would first ship grants that Claude Code can't see).
 2. Keep the one-click dialogs in this story? (a) keep (recommended: same two dialog classes change for the form anyway, about 100 lines); (b) split to a small story.
 3. Version if entry 3's release candidate is tagged while this is in review: (a) take the next minor after the highest tag at merge time (recommended, AD-14's rule); (b) fix 0.13.0-rc.1 now.
+
+## Live check results (2026-12-06, Phill; desktop app with the hand-built 0.13.0-rc.1 .mcpb, Claude Code with onenote-dev on the same build)
+
+1. Desktop write form: passed. MCP Test Desktop (no grant) showed the write form once; Allow saved the grant and the page was made after the line was sent (owner screenshots).
+2. Desktop read form: passed. Allow for 5 minutes and for 1 hour both let the read through; Deny refused and Claude reported it (owner screenshots).
+3. Claude Code dialogs: passed. The write dialog was one click; the read dialog was Allow/Deny plus the lifetime list, with no name to type (Phill, Inbox).
+4. Cross-app: passed. The desktop form's read grant listed in Claude Code with `prompt: "form"` (list_grants); a write grant made in Claude Code let the desktop chat write to that notebook with no form.
+5. `Local\` mutex sharing: passed. Sysinternals handle shows the desktop-run servers and Claude Code's servers all use `\Sessions\1\BaseNamedObjects` (no AppContainer namespace), so `Local\OneNoteMcp.Settings` and the write lock name one object across both apps.
+6. In-place schemaVersion raise: passed. The first desktop-run start logged "settings.json copied from the old AppData folder to the profile folder; the old file's schemaVersion was raised", and no OneNoteMcp folder appeared under the package's LocalCache.
+7. #239 large results: passed. A full page listing of a large test notebook came back through `meta.result` and Claude worked through it; no lower `results.inlineMaxChars` is needed for the .mcpb.
+8. #239 removal: removing the extension deletes its exe folder and its settings entry; `%USERPROFILE%\.onenote-mcp` (settings.json, approvals.json, journal, logs, pending-writes) stays, and `uninstall --purge` covers it (UninstallCommand, default shared folder). Purge was not run.
+
+Found on the way: the desktop host stages the form's `ui/message` line in the message box under a "Use caution" note; the user presses Enter, then Claude retries (README and spine AD-6 updated). The guard now refuses any shell command that starts the server (Phill's pick after the security review).
