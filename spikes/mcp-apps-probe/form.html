@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe form</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 12px 14px; font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
+         color: var(--color-text-primary, CanvasText); background: var(--color-background-primary, Canvas); }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  label { display: block; margin-bottom: 4px; }
+  input { width: 100%; max-width: 320px; box-sizing: border-box; padding: 5px 7px; font: inherit; }
+  .row { margin: 10px 0; display: flex; gap: 8px; }
+  button { padding: 5px 14px; font: inherit; cursor: pointer; }
+  #status { font-size: 12px; opacity: .85; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<h2 id="title">Probe: allow writes to <span id="nb">MCP Test Desktop</span>?</h2>
+<label for="typed">Type the notebook name to confirm:</label>
+<input id="typed" autocomplete="off" placeholder="MCP Test Desktop">
+<div class="row">
+  <button id="allow" type="button">Allow</button>
+  <button id="deny" type="button">Deny</button>
+</div>
+<div id="status">Starting...</div>
+<script>
+(function () {
+  "use strict";
+  var statusEl = document.getElementById("status");
+  var log = [];
+  function status(line) {
+    log.push(line);
+    if (log.length > 8) log.shift();
+    statusEl.textContent = log.join("\n");
+    reportSize();
+  }
+
+  // MCP Apps postMessage JSON-RPC, by hand (spec 2026-01-26).
+  var nextId = 1;
+  var pending = {};
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params, timeoutMs) {
+    var id = nextId++;
+    send({ jsonrpc: "2.0", id: id, method: method, params: params });
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () {
+        delete pending[id];
+        reject(new Error("no reply to " + method + " after " + (timeoutMs / 1000) + " s"));
+      }, timeoutMs);
+      pending[id] = { resolve: resolve, reject: reject, timer: t };
+    });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
+
+  var lastH = 0;
+  function reportSize() {
+    var h = Math.ceil(document.documentElement.scrollHeight);
+    if (initialized && h !== lastH) { lastH = h; notify("ui/notifications/size-changed", { height: h }); }
+  }
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    var m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id !== undefined && m.method === undefined) {           // response to us
+      var p = pending[m.id];
+      if (!p) return;
+      clearTimeout(p.timer);
+      delete pending[m.id];
+      if (m.error) p.reject(new Error((m.error.code !== undefined ? m.error.code + " " : "") + (m.error.message || JSON.stringify(m.error))));
+      else p.resolve(m.result);
+      return;
+    }
+    if (m.id !== undefined && m.method) {                           // request from host (ping, ui/resource-teardown, ...)
+      send({ jsonrpc: "2.0", id: m.id, result: {} });
+      if (m.method !== "ping") status("host request: " + m.method);
+      return;
+    }
+    if (m.method === "ui/notifications/tool-input") {
+      var a = (m.params && m.params.arguments) || {};
+      if (a.notebook) document.getElementById("nb").textContent = a.notebook;
+      status("tool-input: " + JSON.stringify(a));
+    } else if (m.method === "ui/notifications/tool-result") {
+      status("tool-result received");
+    } else if (m.method === "ui/notifications/tool-cancelled") {
+      status("tool cancelled");
+    } else if (m.method === "ui/notifications/host-context-changed") {
+      // ignored for the probe
+    } else if (m.method) {
+      status("host notification: " + m.method);
+    }
+  });
+
+  var initialized = false;
+  request("ui/initialize", {
+    appInfo: { name: "onenote-probe-form", version: "0.0.1" },
+    appCapabilities: { availableDisplayModes: ["inline"] },
+    protocolVersion: "2026-01-26"
+  }, 10000).then(function (r) {
+    initialized = true;
+    notify("ui/notifications/initialized", {});
+    var host = r && r.hostInfo ? r.hostInfo.name + " " + r.hostInfo.version : "unknown host";
+    var caps = r && r.hostCapabilities ? Object.keys(r.hostCapabilities).join(",") : "none";
+    status("connected: " + host + " (protocol " + (r && r.protocolVersion) + "; host caps: " + caps + ")");
+  }).catch(function (e) {
+    status("ui/initialize failed: " + e.message);
+  });
+
+  function answer(allowed) {
+    var typed = document.getElementById("typed").value;
+    if (!initialized) { status("not connected to the host yet"); return; }
+    status((allowed ? "Allow" : "Deny") + ": calling probe_record_answer...");
+    request("tools/call", { name: "probe_record_answer", arguments: { allowed: allowed, typed: typed } }, 30000)
+      .then(function (r) {
+        var text = r && r.content && r.content[0] && r.content[0].text;
+        status((r && r.isError ? "tool error: " : "result: ") + (text || JSON.stringify(r)));
+      })
+      .catch(function (e) { status("tools/call failed: " + e.message); });
+  }
+  document.getElementById("allow").addEventListener("click", function () { answer(true); });
+  document.getElementById("deny").addEventListener("click", function () { answer(false); });
+  window.addEventListener("error", function (e) { status("script error: " + e.message); });
+})();
+</script>
+</body>
+</html>
