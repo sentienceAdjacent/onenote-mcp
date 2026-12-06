@@ -738,7 +738,7 @@ public sealed class UninstallCommandTests : IDisposable
         var resolved = UninstallPaths.Resolve(name =>
             name == SettingsStore.PathOverrideVariable ? SettingsPath
             : name == FileLog.DirectoryOverrideVariable ? LogFolder
-            : null);
+            : null, FakeSpecialFolder);
         var command = new UninstallCommand(new StringReader(string.Empty), output, interactive: false, resolved with { SystemFolders = [] }, () => [], RecordingLock);
 
         var code = command.Run(["--purge", "--yes"]);
@@ -766,7 +766,7 @@ public sealed class UninstallCommandTests : IDisposable
             () => [],
             RecordingLock,
             () => openNotebooks,
-            marker);
+            _ => marker());
 
     private DarkModeSwitch MarkerSwitch(FakeDarkModeRegistry registry, FakeLiveness liveness, FakeClock clock) =>
         new(registry, liveness, new DarkModeMarkerFile(LocalFolder), clock);
@@ -838,7 +838,7 @@ public sealed class UninstallCommandTests : IDisposable
             () => [],
             RecordingLock,
             () => openNotebooks,
-            () => throw new InvalidOperationException("not asked: nothing is removed after a no"));
+            _ => throw new InvalidOperationException("not asked: nothing is removed after a no"));
 
         Assert.Equal(1, command.Run(["--purge"]));
         Assert.Contains(MarkerPath, output.ToString(), StringComparison.Ordinal);
@@ -853,5 +853,134 @@ public sealed class UninstallCommandTests : IDisposable
         var resolved = UninstallPaths.Resolve(name => name == DarkModeMarkerFile.DirectoryOverrideVariable ? folder : null);
 
         Assert.Equal(Path.Combine(folder, DarkModeMarkerFile.FileName), resolved.DarkModeMarkerPath);
+    }
+
+    // --- Story #260 (AD-10, AD-19): the shared folder and the old folders -----------------------------------------------
+
+    /// <summary>Made-up Windows folders under the temp folder: no test reaches the real profile or AppData.</summary>
+    private string FakeSpecialFolder(Environment.SpecialFolder folder) => folder switch
+    {
+        Environment.SpecialFolder.UserProfile => temp.Combine("Profile"),
+        Environment.SpecialFolder.ApplicationData => temp.Combine("Roaming"),
+        Environment.SpecialFolder.LocalApplicationData => temp.Combine("Local"),
+        _ => temp.Combine(Path.Combine("Other", folder.ToString())),
+    };
+
+    private string SharedFolder => temp.Combine(Path.Combine("Profile", ".onenote-mcp"));
+
+    /// <summary>The new layout: everything in the shared folder, with the old Roaming and Local folders as the extras.</summary>
+    private UninstallCommand SharedCommand(Func<string, DarkModeRecovery>? marker = null) =>
+        new(
+            new StringReader(string.Empty),
+            output,
+            interactive: false,
+            new UninstallPaths(
+                Path.Combine(SharedFolder, "settings.json"),
+                Path.Combine(SharedFolder, "logs"),
+                Path.Combine(SharedFolder, "journal"),
+                [],
+                Path.Combine(SharedFolder, "opened"),
+                Path.Combine(SharedFolder, "pending-writes"),
+                Path.Combine(SharedFolder, DarkModeMarkerFile.FileName),
+                PurgeFolders.From(FakeSpecialFolder)),
+            () => [],
+            RecordingLock,
+            () => openNotebooks,
+            marker);
+
+    [Fact]
+    public void Purge_ClearsTheSharedFolder_AndBothOldFolders()
+    {
+        var files = new[]
+        {
+            Touch(SharedFolder, "settings.json"),
+            Touch(Path.Combine(SharedFolder, "journal"), JournalName),
+            Touch(Path.Combine(SharedFolder, "logs"), "onenote-mcp-20261206.log"),
+            Touch(SettingsFolder, "settings.json"),
+            Touch(SettingsFolder, ".settings.1.0123456789abcdef0123456789abcdef.tmp"),
+            Touch(JournalFolder, JournalNameD),
+            Touch(Path.Combine(JournalFolder, "backups"), JournalName[..^".json.gz".Length] + ".one"),
+            Touch(LogFolder, "onenote-mcp-20261101.log"),
+            Touch(PendingFolder, PendingName),
+        };
+        var oldCopy = OpenedCopy("Old 20261101-100000");
+
+        var code = SharedCommand().Run(["--purge", "--yes"]);
+
+        Assert.Equal(0, code);
+        Assert.All(files, f => Assert.False(File.Exists(f), f));
+        Assert.False(Directory.Exists(oldCopy));
+        Assert.False(Directory.Exists(SharedFolder), "the emptied .onenote-mcp folder goes");
+        Assert.False(Directory.Exists(SettingsFolder), "the emptied old Roaming folder goes");
+        Assert.False(Directory.Exists(LocalFolder), "the emptied old Local folder goes");
+        Assert.True(Directory.Exists(temp.Combine("Profile")), "the profile itself stays");
+        Assert.True(Directory.Exists(temp.Combine("Roaming")));
+        Assert.True(Directory.Exists(temp.Combine("Local")));
+        Assert.Contains(Path.Combine(SettingsFolder, "settings.json"), seenUnderLock);
+    }
+
+    [Fact]
+    public void Purge_BeforeAnyCopy_AlsoClearsTheJournalTheOldSettingsName()
+    {
+        var custom = temp.Combine("CustomJournal");
+        WriteSettings(custom); // the old %APPDATA%\OneNoteMcp\settings.json
+        var entry = Touch(custom, JournalName);
+
+        Assert.Equal(0, SharedCommand().Run(["--purge", "--yes"]));
+
+        Assert.False(File.Exists(entry));
+    }
+
+    [Fact]
+    public void Purge_KeepsForeignFiles_InTheOldFolders()
+    {
+        var foreign = Touch(LocalFolder, "mine.txt");
+        Touch(LogFolder, "onenote-mcp-20261101.log");
+
+        Assert.Equal(0, SharedCommand().Run(["--purge", "--yes"]));
+
+        Assert.True(File.Exists(foreign));
+        Assert.Contains("Kept " + LocalFolder, output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Purge_SendsTheOldFoldersMarker_ThroughTheMarkerStep_WithItsOwnPath()
+    {
+        var oldMarker = Touch(LocalFolder, DarkModeMarkerFile.FileName);
+        var newMarker = Touch(SharedFolder, DarkModeMarkerFile.FileName);
+        var asked = new List<string>();
+
+        var code = SharedCommand(path =>
+        {
+            asked.Add(path);
+            File.Delete(path);
+            return DarkModeRecovery.NoMarker;
+        }).Run(["--purge", "--yes"]);
+
+        Assert.Equal(0, code);
+        Assert.Equal(new[] { newMarker, oldMarker }.Order(StringComparer.OrdinalIgnoreCase), asked.Order(StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Resolve_WithTheSettingsOverride_StillNamesTheDefaultAndOldFolders()
+    {
+        var resolved = UninstallPaths.Resolve(name => name == SettingsStore.PathOverrideVariable ? SettingsPath : null, FakeSpecialFolder);
+
+        Assert.Equal(SettingsPath, resolved.SettingsPath);
+        Assert.Equal(new PurgeFolders(SharedFolder, SettingsFolder, LocalFolder), resolved.OtherFolders);
+    }
+
+    [Fact]
+    public void Resolve_DefaultsAreInTheSharedFolder()
+    {
+        var resolved = UninstallPaths.Resolve(_ => null);
+        var shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp");
+
+        Assert.Equal(Path.Combine(shared, "settings.json"), resolved.SettingsPath);
+        Assert.Equal(Path.Combine(shared, "journal"), resolved.DefaultJournalPath);
+        Assert.Equal(Path.Combine(shared, "logs"), resolved.LogDirectory);
+        Assert.Equal(Path.Combine(shared, "opened"), resolved.OpenedCopiesPath);
+        Assert.Equal(Path.Combine(shared, "pending-writes"), resolved.PendingWritesPath);
+        Assert.Equal(Path.Combine(shared, DarkModeMarkerFile.FileName), resolved.DarkModeMarkerPath);
     }
 }

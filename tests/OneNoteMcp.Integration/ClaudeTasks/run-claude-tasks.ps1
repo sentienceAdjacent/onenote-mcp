@@ -62,7 +62,7 @@ $cwd = Join-Path $runDir 'cwd'
 $Zip = (Resolve-Path $Zip).Path
 if (-not $Zip.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { throw '-Zip must be the plugin zip from scripts/pack-plugin.ps1.' }
 $SettingsPath = (Resolve-Path $SettingsPath).Path
-$liveSettings = Join-Path $env:APPDATA 'OneNoteMcp\settings.json' # SettingsStore's default (SpecialFolder.ApplicationData)
+$liveSettings = Join-Path $env:USERPROFILE '.onenote-mcp\settings.json' # SettingsStore's default (AD-10: %USERPROFILE%\.onenote-mcp)
 if ([string]::Equals([IO.Path]::GetFullPath($SettingsPath), [IO.Path]::GetFullPath($liveSettings), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Refusing: -SettingsPath is the real settings file. Use a scratch settings.json (plan, Claude part).'
 }

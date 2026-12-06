@@ -70,7 +70,7 @@ public sealed class JournalTests : IDisposable
     }
 
     [Fact]
-    public void DefaultFolder_JournalOverrideWins_ThenBesideTheSettingsOverride_ThenLocalAppData()
+    public void DefaultFolder_JournalOverrideWins_ThenBesideTheSettingsOverride_ThenTheSharedFolder()
     {
         var journalDir = temp.Combine("j");
         var settingsFile = temp.Combine(Path.Combine("s", "settings.json"));
@@ -78,7 +78,7 @@ public sealed class JournalTests : IDisposable
         Assert.Equal(journalDir, JournalFiles.DefaultFolder(Env((JournalFiles.DirectoryOverrideVariable, journalDir), (SettingsStore.PathOverrideVariable, settingsFile))));
         Assert.Equal(temp.Combine(Path.Combine("s", "journal")), JournalFiles.DefaultFolder(Env((SettingsStore.PathOverrideVariable, settingsFile))));
         Assert.Equal(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", "journal"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp", "journal"),
             JournalFiles.DefaultFolder(Env((JournalFiles.DirectoryOverrideVariable, "  "))));
     }
 

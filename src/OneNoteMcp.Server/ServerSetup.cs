@@ -74,7 +74,7 @@ public static class ServerSetup
                 problem => PendingWritesLog.Problem(logger, problem));
         });
         // AD-7 Colours kept on a dark page background (backlog 59): the switch of OneNote's page background around each
-        // UpdatePageContent call, its crash marker in %LOCALAPPDATA%\OneNoteMcp, logged with registry values only (AD-13).
+        // UpdatePageContent call, its crash marker in %USERPROFILE%\.onenote-mcp (AD-10), logged with registry values only (AD-13).
         services.AddSingleton(sp =>
         {
             var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("OneNoteMcp.Server.DarkMode");

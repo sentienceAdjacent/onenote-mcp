@@ -22,7 +22,8 @@ public static class OpenedCopies
     /// <summary>
     /// The opened-copies folder: <see cref="DirectoryOverrideVariable"/> when set; else an <c>opened</c> folder beside the
     /// file <see cref="SettingsStore.PathOverrideVariable"/> names, when that is set; else
-    /// <c>%LOCALAPPDATA%\OneNoteMcp\opened</c>. The same rule as the journal's default folder, so a test that overrides
+    /// <c>%USERPROFILE%\.onenote-mcp\opened</c> (AD-10; it was <c>%LOCALAPPDATA%\OneNoteMcp\opened</c>, still swept and
+    /// protected). The same rule as the journal's default folder, so a test that overrides
     /// the settings path never touches the user's copies.
     /// </summary>
     public static string DefaultFolder(Func<string, string?> getEnvironmentVariable)
@@ -41,7 +42,7 @@ public static class OpenedCopies
             return Path.Combine(settingsFolder, FolderName);
         }
 
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", FolderName);
+        return Path.Combine(SharedFolders.Default(), FolderName);
     }
 
     /// <summary>
@@ -129,16 +130,34 @@ public static class OpenedCopySweep
         SweepAsync(gateway, folder, now, DeleteEntry, ct);
 
     /// <summary>
+    /// Deletes the expired copies in each of <paramref name="folders"/> by the same rule, with one read of OneNote's open
+    /// notebooks: the opened-copies folder and the old <c>%LOCALAPPDATA%\OneNoteMcp\opened</c>, kept after the move (AD-7, AD-10).
+    /// </summary>
+    public static Task<int> SweepAsync(IOneNoteGateway gateway, IReadOnlyList<string> folders, DateTimeOffset now, CancellationToken ct) =>
+        SweepAsync(gateway, folders, now, DeleteEntry, ct);
+
+    /// <summary>
     /// <see cref="SweepAsync(IOneNoteGateway, string, DateTimeOffset, CancellationToken)"/> with
     /// <paramref name="deleteEntry"/> standing in for <see cref="DeleteEntry"/> (D186's test seam). It is given each entry
     /// of a copy, then the marker, then the copy's own (by then empty) folder.
     /// </summary>
-    internal static async Task<int> SweepAsync(IOneNoteGateway gateway, string folder, DateTimeOffset now, Action<string> deleteEntry, CancellationToken ct)
+    internal static Task<int> SweepAsync(IOneNoteGateway gateway, string folder, DateTimeOffset now, Action<string> deleteEntry, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        return SweepAsync(gateway, [folder], now, deleteEntry, ct);
+    }
+
+    internal static async Task<int> SweepAsync(IOneNoteGateway gateway, IReadOnlyList<string> folders, DateTimeOffset now, Action<string> deleteEntry, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(deleteEntry);
         ArgumentNullException.ThrowIfNull(gateway);
-        ArgumentNullException.ThrowIfNull(folder);
-        var old = OpenedCopies.MarkedCopies(folder).Where(c => IsOld(c, now)).ToList();
+        ArgumentNullException.ThrowIfNull(folders);
+        var old = folders
+            .Where(f => !string.IsNullOrEmpty(f))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(OpenedCopies.MarkedCopies)
+            .Where(c => IsOld(c, now))
+            .ToList();
         if (old.Count == 0)
         {
             return 0;

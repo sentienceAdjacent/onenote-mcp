@@ -270,6 +270,31 @@ public sealed class SettingsSnapshot
     public string OpenedCopies { get; internal set; } = Writes.OpenedCopies.DefaultFolder(Environment.GetEnvironmentVariable);
 
     /// <summary>
+    /// The folders used before the move (AD-10 Where the files live), set by the store; null when the store has none
+    /// (an overridden settings path, tests). Their old journal's <c>backups</c> folder and old opened-copies folder stay
+    /// protected roots (AD-21).
+    /// </summary>
+    public LegacyLocations? Legacy { get; internal set; }
+
+    /// <summary>
+    /// The old default journal (<c>%LOCALAPPDATA%\OneNoteMcp\journal</c>), read in place as a second, read-only source (AD-8,
+    /// AD-10): set only when that folder exists and isn't <see cref="Journal"/>'s own folder. New entries never go there.
+    /// </summary>
+    public string? OldJournalPath { get; internal set; }
+
+    /// <summary>
+    /// The journal folders to read, newest entries first across both: <see cref="Journal"/>'s folder, then
+    /// <see cref="OldJournalPath"/> when set.
+    /// </summary>
+    public IReadOnlyList<string> JournalSources => OldJournalPath is { } old ? [Journal.Path, old] : [Journal.Path];
+
+    /// <summary>
+    /// AD-10's location warnings, carried by every read whose access check carries protection warnings and by
+    /// <c>list_journal</c> and <c>list_grants</c>: <c>oldSettingsNotCopied</c> and <c>journalPathInAppData</c>. Empty when none applies.
+    /// </summary>
+    public IReadOnlyList<Results.ToolWarning> LocationWarnings { get; internal set; } = [];
+
+    /// <summary>
     /// The stored read grants by <c>SectionKey</c>, compared ignoring case (AD-21). Empty unless the status is
     /// <see cref="SettingsStatus.Ok"/>: an invalid or newer file's grants count as absent.
     /// </summary>

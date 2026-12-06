@@ -83,7 +83,11 @@ public sealed class DarkModeSwitch
 
     /// <summary>The real switch: the current user's registry, this PC's processes and the marker in <see cref="DarkModeMarkerFile.DefaultFolder"/>.</summary>
     public static DarkModeSwitch ForThisUser(Func<string, string?> getEnvironmentVariable, Action<string>? log = null) =>
-        new(new DarkModeRegistry(), new ProcessLiveness(), new DarkModeMarkerFile(DarkModeMarkerFile.DefaultFolder(getEnvironmentVariable)), TimeProvider.System, log);
+        ForThisUser(DarkModeMarkerFile.DefaultFolder(getEnvironmentVariable), log);
+
+    /// <summary>The real switch with the marker in <paramref name="markerFolder"/>, as <c>uninstall --purge</c> uses it for an old folder's marker (AD-19).</summary>
+    public static DarkModeSwitch ForThisUser(string markerFolder, Action<string>? log = null) =>
+        new(new DarkModeRegistry(), new ProcessLiveness(), new DarkModeMarkerFile(markerFolder), TimeProvider.System, log);
 
     /// <summary>The marker file this switch uses.</summary>
     public DarkModeMarkerFile Marker => marker;

@@ -51,6 +51,36 @@ public static partial class StartupLog
     [LoggerMessage(Level = LogLevel.Information, Message = "server started version={Version} pid={ProcessId} settingsStatus={SettingsStatus} settingsPath={SettingsPath} settingsReason={SettingsReason} logFile={LogFile}")]
     private static partial void ServerStarted(ILogger logger, string version, int processId, string settingsStatus, string settingsPath, string settingsReason, string logFile);
 
+    /// <summary>
+    /// The first-start copy of the old settings.json (AD-10 Where the files live): its outcome only, never a path (the folders
+    /// are named by kind: old AppData folder, new profile folder).
+    /// </summary>
+    public static void SettingsMoved(ILogger logger, SettingsMoveOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        switch (outcome)
+        {
+            case SettingsMoveOutcome.Copied:
+                Moved(logger, "settings.json copied from the old AppData folder to the profile folder; the old file's schemaVersion was raised");
+                break;
+            case SettingsMoveOutcome.CopiedNotRaised:
+                MoveProblem(logger, "settings.json copied from the old AppData folder to the profile folder, but the old file's schemaVersion couldn't be raised, so an older server still running may write it");
+                break;
+            case SettingsMoveOutcome.OldNotCopied:
+                MoveProblem(logger, "the old settings.json in the AppData folder is invalid or newer, so it wasn't copied; reads warn oldSettingsNotCopied");
+                break;
+            case SettingsMoveOutcome.Failed:
+                MoveProblem(logger, "the old settings.json couldn't be copied to the profile folder (lock busy, or the folder isn't writable); the next start tries again");
+                break;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "settings move: {Line}")]
+    private static partial void Moved(ILogger logger, string line);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "settings move: {Line}")]
+    private static partial void MoveProblem(ILogger logger, string line);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "setting from the environment ignored reason={Reason}")]
     private static partial void EnvironmentIgnored(ILogger logger, string reason);
 

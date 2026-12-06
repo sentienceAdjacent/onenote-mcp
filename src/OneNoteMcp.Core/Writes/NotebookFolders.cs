@@ -43,8 +43,9 @@ public static class NotebookFolders
 
     /// <summary>
     /// The folders OneNoteMcp keeps for itself, which no notebook may be created in: the folder of the settings file
-    /// <paramref name="settings"/> was read from, the journal folder it names, the default <c>%APPDATA%\OneNoteMcp</c>
-    /// (guarded even when the settings path is overridden, AD-6) and <c>%LOCALAPPDATA%\OneNoteMcp</c>. Each is given as
+    /// <paramref name="settings"/> was read from, the journal folder it names, the default <c>%USERPROFILE%\.onenote-mcp</c>
+    /// (guarded even when the settings path is overridden, AD-6), and the old <c>%APPDATA%\OneNoteMcp</c> and
+    /// <c>%LOCALAPPDATA%\OneNoteMcp</c>, which stay after the move (AD-10). Each is given as
     /// written and, when it resolves, in its canonical form (links followed), so a link to one counts too.
     /// </summary>
     public static IReadOnlyList<string> OwnFolders(SettingsSnapshot settings)
@@ -58,6 +59,11 @@ public static class NotebookFolders
 
         folders.Add(settings.Journal.Path);
         folders.Add(JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable));
+        if (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 })
+        {
+            folders.Add(SharedFolders.Default());
+        }
+
         foreach (var special in new[] { Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData })
         {
             if (Environment.GetFolderPath(special) is { Length: > 0 } root)

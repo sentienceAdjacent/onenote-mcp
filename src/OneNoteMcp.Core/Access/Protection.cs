@@ -82,11 +82,31 @@ public sealed class Protection
     /// <summary>Copies this rule with <paramref name="warnings"/> in place of its own.</summary>
     public Protection WithWarnings(IReadOnlyList<ToolWarning> warnings) => new(Roots, warnings, OneDrive);
 
-    /// <summary>The roots <paramref name="settings"/> names: its export roots, its journal's <c>backups</c> folder, and the opened-copies folder (story 3.8 Q3).</summary>
+    /// <summary>
+    /// The roots <paramref name="settings"/> names: its export roots, its journal's <c>backups</c> folder, and the opened-copies
+    /// folder (story 3.8 Q3); then the old locations kept after the move (AD-10, AD-21; <see cref="LegacyRoots"/>).
+    /// </summary>
     public static IReadOnlyList<string> RootsOf(SettingsSnapshot settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return [.. settings.ExportRoots.Paths, Path.Combine(settings.Journal.Path, JournalFiles.BackupsFolderName), settings.OpenedCopies];
+        return [.. settings.ExportRoots.Paths, Path.Combine(settings.Journal.Path, JournalFiles.BackupsFolderName), settings.OpenedCopies, .. LegacyRoots(settings)];
+    }
+
+    /// <summary>
+    /// The old locations that stay protected after the move (AD-21; spike #253): the old default journal's <c>backups</c>
+    /// folder, which stays a read-only journal source, and the old opened-copies folder. None when the snapshot has no old
+    /// locations (an overridden settings path).
+    /// </summary>
+    public static IReadOnlyList<string> LegacyRoots(SettingsSnapshot settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (settings.Legacy is not { } legacy)
+        {
+            return [];
+        }
+
+        var oldJournal = settings.OldJournalPath ?? legacy.JournalFolder;
+        return [.. oldJournal is null ? [] : new[] { Path.Combine(oldJournal, JournalFiles.BackupsFolderName) }, legacy.OpenedFolder];
     }
 
     /// <summary>The rule on <paramref name="settings"/>'s roots and the OneDrive folders <paramref name="oneDrive"/>, as the grant CLI and other one-off readers build it.</summary>

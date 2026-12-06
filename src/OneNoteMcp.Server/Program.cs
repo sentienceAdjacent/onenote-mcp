@@ -38,6 +38,10 @@ if (args.Length > 0 && args[0] == "hook")
 if (args.Length > 0 && args[0] == "grant")
 {
     var store = new SettingsStore();
+
+    // AD-10: copy the old settings.json first, else a grant made here before the first server start would create the new
+    // file and the old grants would never be copied.
+    SettingsMove.Run(store);
     using var gateway = new ComGateway(new ProcessProbe(), store);
     var command = new GrantCommand(
         Console.In,
@@ -64,7 +68,7 @@ if (args.Length > 0 && args[0] == "uninstall")
         UninstallCommand.OtherServerProcesses,
         UninstallCommand.SettingsLock(Path.GetFullPath(uninstallPaths.SettingsPath)),
         UninstallCommand.OpenNotebooksIfOneNoteRuns,
-        UninstallCommand.DarkModeMarker(Environment.GetEnvironmentVariable)).Run(args[1..]);
+        UninstallCommand.DarkModeMarker()).Run(args[1..]);
 }
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -84,7 +88,11 @@ builder.Services.AddOpenedCopiesSweep();
 var host = builder.Build();
 
 var startupLogger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OneNoteMcp.Startup");
-var settings = host.Services.GetRequiredService<SettingsStore>().Read();
+
+// AD-10 Where the files live: the first-start copy of the old settings.json, before the first read. It never fails start-up.
+var settingsStore = host.Services.GetRequiredService<SettingsStore>();
+StartupLog.SettingsMoved(startupLogger, SettingsMove.Run(settingsStore));
+var settings = settingsStore.Read();
 StartupLog.Started(startupLogger, ServerSetup.Version, Environment.ProcessId, settings, fileLog);
 
 // Integrity at startup (AD-3): levels and process IDs only. Every activation checks again before COM is called.

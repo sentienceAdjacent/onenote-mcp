@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using OneNoteMcp.Core.Settings;
 
 namespace OneNoteMcp.Server.Hooks;
 
@@ -7,8 +8,9 @@ namespace OneNoteMcp.Server.Hooks;
 /// AD-6's plugin guard: "the plugin blocks the model from editing <c>settings.json</c>", where the user's grants live.
 /// The plugin's <c>PreToolUse</c> hook runs <c>OneNoteMcp.exe hook guard-settings</c> with Claude Code's hook JSON on
 /// stdin. It denies a file write (<c>Edit</c>, <c>Write</c>, <c>MultiEdit</c>, <c>NotebookEdit</c>) whose path is the
-/// server's <c>settings.json</c>, any <c>settings.json</c> in a folder named <c>OneNoteMcp</c>, or anything in a settings
-/// folder (the resolved settings path's folder, and <c>%APPDATA%\OneNoteMcp</c>), ignoring case, so a file written there
+/// server's <c>settings.json</c>, any <c>settings.json</c> in a folder named <c>OneNoteMcp</c> or <c>.onenote-mcp</c>, or anything
+/// in a settings folder (the resolved settings path's folder, the default <c>%USERPROFILE%\.onenote-mcp</c> and the old
+/// <c>%APPDATA%\OneNoteMcp</c>, which the first-start copy leaves in place: AD-10), ignoring case, so a file written there
 /// can't be renamed over <c>settings.json</c>; and a shell command (<c>Bash</c>, <c>PowerShell</c>) whose text names any
 /// of them, a settings folder also as <c>$APPDATA</c>, <c>$env:APPDATA</c> or <c>%APPDATA%</c> then <c>OneNoteMcp</c>,
 /// or any path ending <c>AppData\Roaming\OneNoteMcp</c>, with either slash. Everything else, reads and unreadable input
@@ -19,6 +21,12 @@ namespace OneNoteMcp.Server.Hooks;
 /// runs them. A bare <c>uninstall</c> only prints its usage, so denying it too costs nothing. Last, it denies what
 /// <see cref="JournalGuard"/> guards: the recovery journal (backlog 41). Best effort: an obfuscated shell command gets
 /// past it (AD-6 Limits; the README says so).
+/// <para>The new folder is recognised however a command writes it (spike #253): <c>%USERPROFILE%</c>, <c>~</c>, <c>$HOME</c>,
+/// <c>$env:USERPROFILE</c>, <c>%HOMEDRIVE%%HOMEPATH%</c> (through <see cref="CommandText"/>), <c>.onenote-mcp\settings.json</c>
+/// anywhere, and a relative <c>.onenote-mcp</c> that resolves to it from the hook's working directory, or after the command
+/// names the bare profile. It matches by whole path segment, so <c>.onenote-mcp-other</c> doesn't trip it. The journal's
+/// default folder now lies inside the settings folder, so the one allowed copy of a backup out of it (AD-6, AD-8) is checked
+/// before the settings rule.</para>
 /// </summary>
 public static partial class SettingsGuard
 {
@@ -58,11 +66,12 @@ public static partial class SettingsGuard
                 return null;
             }
 
+            folders ??= GuardFolders.ForThisUser();
             var tool = nameElement.GetString()!;
             if (FileTools.Contains(tool))
             {
                 string?[] paths = [String(input, "file_path"), String(input, "notebook_path")];
-                return paths.Any(p => IsSettingsPath(p, settingsPath)) ? Reason
+                return paths.Any(p => IsSettingsPath(p, settingsPath, folders)) ? Reason
                     : JournalGuard.Create(journalPath, settingsPath, folders) is var files && paths.Any(files.DeniesFile) ? JournalGuard.Reason
                     : null;
             }
@@ -70,7 +79,17 @@ public static partial class SettingsGuard
             if (ShellTools.Contains(tool))
             {
                 var command = String(input, "command");
-                return NamesSettings(command, settingsPath) ? Reason
+
+                // The default journal lies inside the settings folder: its one allowed copy out wins (AD-6; spike #253 Fable
+                // review). The journal setting is read only for a command shaped like that copy, so the settings checks
+                // below never depend on it.
+                if (BackupCopy.TryParse(tool, command ?? string.Empty, out _, out _)
+                    && JournalGuard.Create(journalPath, settingsPath, folders).AllowsBackupCopyOut(tool, command))
+                {
+                    return null;
+                }
+
+                return NamesSettings(command, settingsPath, folders, String(root, "cwd")) ? Reason
                     : RunsGrant(command) ? GrantReason
                     : RunsPurge(command) ? PurgeReason
                     : JournalGuard.Create(journalPath, settingsPath, folders).DeniesCommand(tool, command) ? JournalGuard.Reason
@@ -97,30 +116,34 @@ public static partial class SettingsGuard
     });
 
     /// <summary>
-    /// True when <paramref name="path"/> resolves to <paramref name="settingsPath"/>, to a settings.json in a OneNoteMcp
-    /// folder, or to anything in a settings folder (<see cref="SettingsFolders"/>).
+    /// True when <paramref name="path"/> resolves to <paramref name="settingsPath"/>, to a settings.json in a OneNoteMcp or
+    /// .onenote-mcp folder, or to anything in a settings folder (<see cref="SettingsFolders"/>). A leading <c>~</c> is the
+    /// profile folder. <paramref name="folders"/> null is this user's.
     /// </summary>
-    public static bool IsSettingsPath(string? path, string settingsPath)
+    public static bool IsSettingsPath(string? path, string settingsPath, GuardFolders? folders = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             return false;
         }
 
-        var full = ToolPath(path);
+        folders ??= GuardFolders.ForThisUser();
+        var full = ToolPath(path, folders.UserProfile);
 
         if (string.Equals(full, Full(settingsPath), StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        if (SettingsFolders(settingsPath).Any(folder => IsIn(full, folder)))
+        if (SettingsFolders(settingsPath, folders).Any(folder => IsIn(full, folder)))
         {
             return true;
         }
 
         return string.Equals(Path.GetFileName(full), "settings.json", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(Path.GetFileName(Path.GetDirectoryName(full)), "OneNoteMcp", StringComparison.OrdinalIgnoreCase);
+            && Path.GetFileName(Path.GetDirectoryName(full)) is { } parent
+            && (string.Equals(parent, "OneNoteMcp", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parent, SharedFolders.FolderName, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -128,40 +151,151 @@ public static partial class SettingsGuard
     /// <c>OneNoteMcp\settings.json</c>, a settings folder's full path, or <c>$APPDATA</c>, <c>${APPDATA}</c>,
     /// <c>$env:APPDATA</c> or <c>%APPDATA%</c> then <c>OneNoteMcp</c>; ignoring case, with either slash.
     /// </summary>
-    public static bool NamesSettings(string? command, string settingsPath) =>
-        !string.IsNullOrEmpty(command)
-        && (command.Contains(Full(settingsPath), StringComparison.OrdinalIgnoreCase)
-            || command.Contains(Full(settingsPath).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
-            || InOneNoteMcpFolder().IsMatch(command)
-            || AppDataOneNoteMcp().IsMatch(command)
-            || SettingsFolders(settingsPath).Any(folder => NamesFolder(command, folder)));
-
-    /// <summary>
-    /// The folders whose files only the user changes: the resolved settings path's folder, and <c>%APPDATA%\OneNoteMcp</c>
-    /// (the default settings folder, even when the path is overridden). Full paths, without a trailing separator.
+    /// The command is read as it is and as <see cref="CommandText"/> rewrites it, so the profile written as <c>~</c>,
+    /// <c>$HOME</c>, <c>$env:USERPROFILE</c>, <c>%USERPROFILE%</c> or <c>%HOMEDRIVE%%HOMEPATH%</c> counts; so do
+    /// <c>.onenote-mcp\settings.json</c> anywhere, and a relative <c>.onenote-mcp</c> that resolves to the default folder from
+    /// <paramref name="cwd"/> (the hook's working directory; null is this process's), or any relative one once the command
+    /// names the bare profile (<c>cd ~</c>, a bare <c>cd</c>). <paramref name="folders"/> null is this user's.
     /// </summary>
-    public static IReadOnlyList<string> SettingsFolders(string settingsPath)
+    public static bool NamesSettings(string? command, string settingsPath, GuardFolders? folders = null, string? cwd = null)
     {
-        var folders = new List<string>();
-        if (Path.GetDirectoryName(Full(settingsPath)) is { Length: > 0 } own)
+        if (string.IsNullOrEmpty(command))
         {
-            folders.Add(Path.TrimEndingDirectorySeparator(own));
+            return false;
         }
 
-        if (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } appData)
+        folders ??= GuardFolders.ForThisUser();
+        var settingsFolders = SettingsFolders(settingsPath, folders);
+        if (Names(command))
         {
-            folders.Add(Path.TrimEndingDirectorySeparator(Full(Path.Combine(appData, "OneNoteMcp"))));
+            return true;
         }
 
-        return folders;
+        string[] readings;
+        try
+        {
+            readings = CommandText.Plain(command, folders);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true; // Not checked in time, so denied.
+        }
+
+        return readings.Any(Names) || NamesSharedFolderRelatively(command, readings, folders, cwd);
+
+        bool Names(string text) =>
+            text.Contains(Full(settingsPath), StringComparison.OrdinalIgnoreCase)
+            || text.Contains(Full(settingsPath).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
+            || InOneNoteMcpFolder().IsMatch(text)
+            || InSharedFolder().IsMatch(text)
+            || AppDataOneNoteMcp().IsMatch(text)
+            || settingsFolders.Any(folder => NamesFolder(text, folder));
     }
 
-    /// <summary>A file tool's path as a full path: environment variables expanded, the path itself when it can't be resolved.</summary>
-    internal static string ToolPath(string path)
+    /// <summary>
+    /// True when a relative <c>.onenote-mcp</c> in the command (a whole segment, in a path with no drive and no leading slash)
+    /// resolves to the profile's shared folder from <paramref name="cwd"/>, or, once the command names the bare profile, any
+    /// relative one. So <c>repo/.onenote-mcp</c> counts only when it resolves there, and a repo outside the profile that
+    /// merely mentions the name isn't blocked (AD-6; spike #253 Fable review).
+    /// </summary>
+    private static bool NamesSharedFolderRelatively(string command, IReadOnlyList<string> readings, GuardFolders folders, string? cwd)
+    {
+        if (string.IsNullOrEmpty(folders.UserProfile))
+        {
+            return false;
+        }
+
+        var bareProfile = BareProfileOrCd().IsMatch(command) || readings.Any(r => NamesBareFolder(r, folders.UserProfile));
+        var from = string.IsNullOrWhiteSpace(cwd) ? CurrentDirectory() : cwd;
+        foreach (var text in readings.Prepend(command))
+        {
+            foreach (Match match in RelativeShared().Matches(text))
+            {
+                if (bareProfile || (from is not null && ResolvesTo(from, match.Groups["prefix"].Value, folders.UserProfile)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string? CurrentDirectory()
     {
         try
         {
-            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
+            return Environment.CurrentDirectory;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>True when the relative folder <paramref name="prefix"/> (empty for <paramref name="from"/> itself) is <paramref name="profile"/>.</summary>
+    private static bool ResolvesTo(string from, string prefix, string profile)
+    {
+        try
+        {
+            var folder = Path.GetFullPath(Path.Combine(from, prefix.Length == 0 ? "." : prefix));
+            return string.Equals(Path.TrimEndingDirectorySeparator(folder), Path.TrimEndingDirectorySeparator(Full(profile)), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return true; // Can't tell, so denied.
+        }
+    }
+
+    /// <summary>True when <paramref name="text"/> names <paramref name="folder"/> itself, with nothing but slashes after it.</summary>
+    private static bool NamesBareFolder(string text, string folder)
+    {
+        var pattern = string.Join(@"[\\/]+", folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"[\\/]*(?=$|[\s;|&()<>,""'])";
+        return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
+    /// The folders whose files only the user changes: the resolved settings path's folder, the default
+    /// <c>%USERPROFILE%\.onenote-mcp</c> and the old <c>%APPDATA%\OneNoteMcp</c> (each even when the path is overridden:
+    /// AD-6, AD-10). Full paths, without a trailing separator. <paramref name="folders"/> null is this user's.
+    /// </summary>
+    public static IReadOnlyList<string> SettingsFolders(string settingsPath, GuardFolders? folders = null)
+    {
+        folders ??= GuardFolders.ForThisUser();
+        var list = new List<string>();
+        if (Path.GetDirectoryName(Full(settingsPath)) is { Length: > 0 } own)
+        {
+            list.Add(Path.TrimEndingDirectorySeparator(own));
+        }
+
+        if (!string.IsNullOrEmpty(folders.UserProfile))
+        {
+            list.Add(Path.TrimEndingDirectorySeparator(Full(SharedFolders.In(folders.UserProfile))));
+        }
+
+        if (!string.IsNullOrEmpty(folders.AppData))
+        {
+            list.Add(Path.TrimEndingDirectorySeparator(Full(Path.Combine(folders.AppData, "OneNoteMcp"))));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// A file tool's path as a full path: environment variables expanded, a leading <c>~</c> as <paramref name="userProfile"/>
+    /// when given, the path itself when it can't be resolved.
+    /// </summary>
+    internal static string ToolPath(string path, string? userProfile = null)
+    {
+        try
+        {
+            var text = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+            if (!string.IsNullOrEmpty(userProfile) && (text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith(@"~\", StringComparison.Ordinal)))
+            {
+                text = userProfile + text[1..];
+            }
+
+            return Path.GetFullPath(text);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -174,10 +308,15 @@ public static partial class SettingsGuard
         || full.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
         || full.StartsWith(folder + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>True when <paramref name="command"/> holds <paramref name="folder"/>, with either slash, and not as the start of a longer name.</summary>
+    /// <summary>
+    /// True when <paramref name="command"/> holds <paramref name="folder"/>, with either slash, and not as the start of a longer
+    /// name; a drive also as <c>/c</c>, <c>/mnt/c</c> or <c>/cygdrive/c</c> (Git Bash, WSL), as the journal guard reads it.
+    /// </summary>
     private static bool NamesFolder(string command, string folder)
     {
-        var pattern = string.Join(@"[\\/]+", folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"(?![\w.-])";
+        var parts = folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var first = parts.Length > 0 && parts[0] is [var drive, ':'] ? $@"(?:{drive}:|(?<![\w.])/(?:mnt/|cygdrive/)?{drive})" : Regex.Escape(parts.FirstOrDefault() ?? string.Empty);
+        var pattern = string.Join(@"[\\/]+", parts.Skip(1).Select(Regex.Escape).Prepend(first)) + @"(?![\w.-])";
         return Regex.IsMatch(command, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 
@@ -211,6 +350,19 @@ public static partial class SettingsGuard
 
     [GeneratedRegex(@"OneNoteMcp[\\/]+settings\.json", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InOneNoteMcpFolder();
+
+    // .onenote-mcp\settings.json wherever it stands (AD-6; spike #253), quoted or not, as a whole segment.
+    [GeneratedRegex(@"(?<![\w.-])\.onenote-mcp[""']?[\\/]+[""']?settings\.json", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex InSharedFolder();
+
+    // A relative .onenote-mcp as a whole segment: its path starts at the prefix, which is empty or a relative folder ending
+    // in a slash (no drive, no leading slash).
+    [GeneratedRegex(@"(?<![^\s""'=;|&(>,])(?<prefix>(?:[^\s""'=;|&(>,:\\/][^\s""'=;|&(>,:]*[\\/])?)\.onenote-mcp(?![\w.-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RelativeShared();
+
+    // The bare profile: ~ alone, or a bash cd with no argument (which goes home).
+    [GeneratedRegex(@"(?<![^\s=:;|&(>""'])~[\\/]?(?=$|[\s;|&)""'])|(?:^|[;&|(]\s*)cd\s*(?=$|[;&|)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BareProfileOrCd();
 
     // $APPDATA, ${APPDATA}, $env:APPDATA or %APPDATA%, then OneNoteMcp; or any path ending AppData\Roaming\OneNoteMcp
     // (~, $HOME, $env:USERPROFILE, %USERPROFILE%, /c/Users/<name>); either way not as the start of a longer name.

@@ -7,7 +7,7 @@ type: story
 title: "Permission form in the desktop chat: write and read grants"
 parent: epic-docs-site-and-desktop-install
 covers: [D6]
-after: [11]
+after: [11, 15]
 hitl: true
 risk: high
 ---

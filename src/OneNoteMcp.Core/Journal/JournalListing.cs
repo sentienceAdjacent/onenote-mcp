@@ -29,14 +29,29 @@ public sealed class JournalListing
     /// <summary>How long one file may take before it counts as unreadable, so one hostile file can't use up the budget.</summary>
     public static readonly TimeSpan FileBudget = TimeSpan.FromSeconds(5);
 
-    private readonly string folder;
+    private readonly IReadOnlyList<string> folders;
     private readonly TimeProvider clock;
 
     public JournalListing(string folder, TimeProvider clock)
+        : this([folder], clock)
     {
-        ArgumentException.ThrowIfNullOrEmpty(folder);
+    }
+
+    /// <summary>
+    /// A listing over several journal folders, merged newest first (AD-10 Where the files live): the journal's folder first,
+    /// then the old default journal, read in place as a second, read-only source. Only the first folder's failure to be
+    /// listed fails the call; a later one that can't be listed is passed over, as if empty.
+    /// </summary>
+    public JournalListing(IReadOnlyList<string> folders, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(folders);
         ArgumentNullException.ThrowIfNull(clock);
-        this.folder = folder;
+        if (folders.Count == 0 || folders.Any(string.IsNullOrEmpty))
+        {
+            throw new ArgumentException("At least one journal folder, none empty, is needed.", nameof(folders));
+        }
+
+        this.folders = folders;
         this.clock = clock;
     }
 
@@ -123,11 +138,31 @@ public sealed class JournalListing
     private List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc, bool IsLink)> Files(JournalFilter filter, long start, CancellationToken ct)
     {
         var files = new List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc, bool IsLink)>();
+        for (var i = 0; i < folders.Count; i++)
+        {
+            try
+            {
+                AddFiles(folders[i], filter, start, files, ct);
+            }
+            catch (OneNoteException ex) when (i > 0 && ex.Code == ErrorCode.JournalFailed)
+            {
+                // The old journal is a second, read-only source: one that can't be listed doesn't fail the call.
+            }
+        }
+
+        files.Sort((a, b) => a.TakenAtUtc != b.TakenAtUtc
+            ? b.TakenAtUtc.CompareTo(a.TakenAtUtc)
+            : string.CompareOrdinal(b.Name, a.Name));
+        return files;
+    }
+
+    private void AddFiles(string folder, JournalFilter filter, long start, List<(string Path, string Name, Guid EntryId, DateTime TakenAtUtc, bool IsLink)> files, CancellationToken ct)
+    {
         try
         {
             if (!Directory.Exists(folder))
             {
-                return files;
+                return;
             }
 
             foreach (var info in new DirectoryInfo(folder).EnumerateFiles("*" + JournalFiles.Extension, SearchOption.TopDirectoryOnly))
@@ -158,10 +193,5 @@ public sealed class JournalListing
         {
             throw new OneNoteException(ErrorCode.JournalFailed, $"The journal folder couldn't be listed ({ex.GetType().Name}).", innerException: ex);
         }
-
-        files.Sort((a, b) => a.TakenAtUtc != b.TakenAtUtc
-            ? b.TakenAtUtc.CompareTo(a.TakenAtUtc)
-            : string.CompareOrdinal(b.Name, a.Name));
-        return files;
     }
 }
