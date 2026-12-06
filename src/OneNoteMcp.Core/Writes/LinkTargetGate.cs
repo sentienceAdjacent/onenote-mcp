@@ -115,11 +115,18 @@ public static class LinkTargetGate
 
     /// <summary>
     /// <paramref name="links"/> with every drive root not known to be local also read as a network drive, so <see cref="FilePathGate.Canonical(string, FilePathGate.ILinkReader, out FilePathRefusal)"/>
-    /// refuses a hop to such a drive before touching it (fails closed).
+    /// refuses a hop to such a drive before touching it (fails closed). A reparse point the reader can't name a target for
+    /// (a cloud-files placeholder, an app execution alias, an unknown tag; .NET's link target reads only links and
+    /// junctions) is reported as a device target, which Canonical refuses there, so nothing below it is read (fails closed).
     /// </summary>
     private sealed class LocalOnly(FilePathGate.ILinkReader links, Func<string, bool> isNotLocalDrive) : FilePathGate.ILinkReader
     {
-        public string? ImmediateTarget(string path) => links.ImmediateTarget(path);
+        /// <summary>A target <see cref="FilePathGate"/> classifies as a device path, standing in for a reparse point with no readable target.</summary>
+        private const string Unreadable = @"\\?\unreadable-reparse-point";
+
+        public string? ImmediateTarget(string path) => links.ImmediateTarget(path) ?? (links.IsReparsePoint(path) ? Unreadable : null);
+
+        public bool IsReparsePoint(string path) => links.IsReparsePoint(path);
 
         public bool IsNetworkDrive(string root) => isNotLocalDrive(root) || links.IsNetworkDrive(root);
     }

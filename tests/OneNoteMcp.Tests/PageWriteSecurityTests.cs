@@ -746,6 +746,7 @@ public sealed class PageWriteSecurityTests : IDisposable
     [Theory]
     [InlineData(@"\\host\share")]
     [InlineData(@"\??\UNC\host\share")]
+    [InlineData(@"\\?\UNC\host\share")]
     [InlineData("//host/share")]
     public void LinkTargetGate_ALinkToAShare_Asks_AndIsMarked_WithoutTouchingTheShare(string share)
     {
@@ -843,6 +844,43 @@ public sealed class PageWriteSecurityTests : IDisposable
 
         Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, Links()));
         Assert.Equal(@"link to a OneNote notebook: C:\n\a|b.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, Links()));
+    }
+
+    [Fact]
+    public void LinkTargetGate_AReparsePointWithNoReadableTarget_Asks_AndIsMarked_WithoutReadingBelowIt()
+    {
+        // A cloud-files placeholder, an app execution alias or an unknown tag: .NET reads no link target for it (measured 2026-12-06).
+        var links = Links();
+        links.OtherReparsePoints.Add(@"C:\p");
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\p\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\p\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, links));
+        Assert.DoesNotContain(links.Asked, p => p.StartsWith(@"C:\p\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void LinkTargetGate_AReparsePointOnTheRealFileSystem_IsSeen_AndAPlainFolderIsNot()
+    {
+        var folder = Directory.CreateDirectory(temp.Combine("plain-folder")).FullName;
+
+        Assert.False(FilePathGate.FileSystem.IsReparsePoint(folder));
+        Assert.False(FilePathGate.FileSystem.IsReparsePoint(temp.Combine("missing")));
+        var link = temp.Combine("rp-junction");
+        using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{folder}\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!)
+        {
+            mklink.WaitForExit();
+            Assert.Equal(0, mklink.ExitCode);
+        }
+
+        try
+        {
+            Assert.True(FilePathGate.FileSystem.IsReparsePoint(link));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
     }
 
     [Fact]
@@ -957,6 +995,11 @@ public sealed class PageWriteSecurityTests : IDisposable
         public Func<string, bool> NetworkDrive { get; init; } = _ => false;
 
         public bool IsNetworkDrive(string root) => NetworkDrive(root);
+
+        /// <summary>Paths that are reparse points with no target the reader can name (a cloud-files placeholder, an unknown tag).</summary>
+        public HashSet<string> OtherReparsePoints { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool IsReparsePoint(string path) => OtherReparsePoints.Contains(path) || links.ContainsKey(path);
 
         public string? ImmediateTarget(string path)
         {
