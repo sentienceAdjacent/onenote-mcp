@@ -34,17 +34,21 @@ public sealed class PermissionTools(
     [Description(
         "Shows the user a permission form in the chat for a pending permission request. Call it when a OneNote tool fails with error.permissionRequestId, "
         + "passing that ID; then wait for the user's answer in the form and retry the same call with the same arguments. "
-        + "It grants nothing itself: only the user's Allow in the form does, and you can't answer the form. "
+        + "To remove a permission the user wants gone, call it instead with kind revoke, grantKind and grantKey from a list_grants row (kind and key): the form asks the user, and nothing needs retrying; call list_grants afterwards to see the result. "
+        + "It grants nothing itself: only the user's answer in the form does, and you can't answer the form. "
         + "Success: {ok:true, meta:{correlationId, permissionRequest:{permissionRequestId, kind, status (pending, allowed or denied), expiresAt}}, warnings:[]}. "
         + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
     public Task<CallToolResult> RequestPermission(
-        [Description("The permissionRequestId from the failed call's error.")] string permissionRequestId,
+        [Description("The permissionRequestId from the failed call's error. Leave it out with kind revoke.")] string? permissionRequestId = null,
+        [Description("Only to remove a permission: revoke. Then pass grantKind and grantKey, and no permissionRequestId.")] string? kind = null,
+        [Description("With kind revoke: the list_grants row's kind (writeNotebook, permanentDeleteNotebook or readSection).")] string? grantKind = null,
+        [Description("With kind revoke: the list_grants row's key.")] string? grantKey = null,
         CancellationToken cancellationToken = default,
         McpServer? server = null) =>
         runner.RunAsync(
             FormRoute.RequestPermission,
             request,
-            (context, ct) => request.ExecuteAsync(context, permissionRequestId ?? string.Empty, server is null ? ConnectionRole.None : GrantPrompts.RoleOf(server)),
+            (context, ct) => request.ExecuteAsync(context, permissionRequestId, kind, grantKind, grantKey, server is null ? ConnectionRole.None : GrantPrompts.RoleOf(server)),
             cancellationToken);
 
     [McpServerTool(
@@ -62,12 +66,14 @@ public sealed class PermissionTools(
         + "Success: {ok:true, meta:{correlationId, permissionRequest}, warnings:[]}. "
         + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
     public Task<CallToolResult> GetPermissionRequest(
-        [Description("The request's ID.")] string permissionRequestId,
+        [Description("The request's ID.")] string? permissionRequestId = null,
+        [Description("For a revoke request whose ID the form didn't get: the grant's kind.")] string? grantKind = null,
+        [Description("For a revoke request whose ID the form didn't get: the grant's key.")] string? grantKey = null,
         CancellationToken cancellationToken = default) =>
         runner.RunAsync(
             FormRoute.GetPermissionRequest,
             get,
-            (context, ct) => get.ExecuteAsync(context, permissionRequestId ?? string.Empty),
+            (context, ct) => get.ExecuteAsync(context, permissionRequestId, grantKind, grantKey),
             cancellationToken);
 
     [McpServerTool(
@@ -88,10 +94,13 @@ public sealed class PermissionTools(
         [Description("The request's ID.")] string permissionRequestId,
         [Description("allow or deny.")] string answer,
         [Description("For a read request with answer allow: one of the lifetimes the request offers.")] string? lifetime = null,
+        [Description("For a permanent-delete request with answer allow: the name the user typed.")] string? typedName = null,
+        [Description("For a new-notebook request with answer allow: local, or the index of a OneDrive folder the request offers.")] string? location = null,
+        [Description("For a new-notebook request with location local: the folder the user entered.")] string? folder = null,
         CancellationToken cancellationToken = default) =>
         runner.RunAsync(
             FormRoute.AnswerPermission,
             answerUseCase,
-            (context, ct) => answerUseCase.ExecuteAsync(context, permissionRequestId ?? string.Empty, answer ?? string.Empty, lifetime, ct),
+            (context, ct) => answerUseCase.ExecuteAsync(context, permissionRequestId ?? string.Empty, answer ?? string.Empty, lifetime, typedName, location, folder, ct),
             cancellationToken);
 }

@@ -96,7 +96,8 @@ public enum GrantPromptStatus
 /// The dialog's outcome. With <see cref="GrantPromptStatus.Accepted"/>, for a read grant the chosen lifetime, and for a
 /// permanent delete the typed text. With <see cref="GrantPromptStatus.Pending"/>, the form's request ID, and
 /// <see cref="FormNotShown"/> when the form was asked for but hasn't fetched the request within 30 seconds (AD-6 Approval
-/// lifecycle). A <see cref="GrantPromptStatus.Declined"/> with <see cref="InForm"/> is a Deny given in the form.
+/// lifecycle). A <see cref="GrantPromptStatus.Declined"/> with <see cref="InForm"/> is a Deny given in the form, and with
+/// <see cref="Mismatched"/> a permanent-delete name typed in the form that didn't match.
 /// </summary>
 public sealed record GrantPromptResult(
     GrantPromptStatus Status,
@@ -105,7 +106,8 @@ public sealed record GrantPromptResult(
     int? Hours = null,
     string? PermissionRequestId = null,
     bool FormNotShown = false,
-    bool InForm = false)
+    bool InForm = false,
+    bool Mismatched = false)
 {
     public static GrantPromptResult Unsupported { get; } = new(GrantPromptStatus.Unsupported);
 }
@@ -170,7 +172,8 @@ public sealed record PermanentDeleteQuestion(
     string NotebookPath = "",
     string? SectionName = null,
     int? PageCount = null,
-    string? LastModified = null);
+    string? LastModified = null,
+    string NotebookKey = "");
 
 /// <summary>
 /// What the file-path dialog shows the user (AD-7): the page's ID and each new path, canonical (links and junctions
@@ -178,4 +181,4 @@ public sealed record PermanentDeleteQuestion(
 /// empty when there is none). The paths and targets go to the user's client only, never into a tool result or a log
 /// (AD-9, AD-13).
 /// </summary>
-public sealed record FilePathQuestion(string PageId, IReadOnlyList<string> Paths, IReadOnlyList<string>? Links = null);
+public sealed record FilePathQuestion(string PageId, IReadOnlyList<string> Paths, IReadOnlyList<string>? Links = null, string NotebookKey = "");

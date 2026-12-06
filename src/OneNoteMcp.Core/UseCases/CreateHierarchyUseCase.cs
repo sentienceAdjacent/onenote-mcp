@@ -172,7 +172,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
 
         var prefill = folder ?? await DefaultFolderAsync(ct).ConfigureAwait(false);
         var oneDrive = await OneDriveFoldersAsync(ct).ConfigureAwait(false);
-        var answer = await prompt.AskAsync(new NotebookLocationQuestion(name, prefill, [.. oneDrive.Select(f => f.Label)]), ct).ConfigureAwait(false);
+        var answer = await prompt.AskAsync(new NotebookLocationQuestion(name, prefill, [.. oneDrive.Select(f => f.Label)], folder), ct).ConfigureAwait(false);
         EnsureAccepted(answer);
         if (answer.Location == NotebookLocation.OneDrive)
         {
@@ -214,6 +214,34 @@ public sealed class CreateHierarchyUseCase : IUseCase
     }
 
     /// <summary>
+    /// The location checks of a place the user chose in the in-chat form, run again when the form's answer arrives (AD-6
+    /// Approval lifecycle, AD-7 <c>Create</c>): <c>settings.json</c> writable; a local folder as <see cref="ChosenFolder"/>
+    /// checks it; a OneDrive choice only while the OneDrive folders offered now are the ones the form offered. Throws as the
+    /// create would; the checks under the lock run again on the retry.
+    /// </summary>
+    public async Task CheckLocationAsync(FolderAnswerCheck answer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        settings().EnsureWritable();
+        if (answer.Location == NotebookLocation.Local)
+        {
+            _ = ChosenFolder(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, answer.Folder));
+            return;
+        }
+
+        var offered = await OneDriveFoldersAsync(ct).ConfigureAwait(false);
+        if (!offered.Select(f => f.Label).SequenceEqual(answer.OfferedOneDriveFolders, StringComparer.Ordinal)
+            || answer.OneDriveIndex is not { } index || index < 0 || index >= offered.Count)
+        {
+            throw new OneNoteException(
+                ErrorCode.InvalidArgument,
+                "The OneDrive folders on offer changed since Claude asked, so nothing was allowed.",
+                userAction: "Choose Cancel; if Claude still needs the notebook, its retry asks again.",
+                retryable: false);
+        }
+    }
+
+    /// <summary>
     /// The OneDrive folders the dialog offers; none without a personal account, or when the open notebooks can't be read (the
     /// dialog is then as it is without OneDrive).
     /// </summary>
@@ -251,6 +279,20 @@ public sealed class CreateHierarchyUseCase : IUseCase
                 break;
             case GrantPromptStatus.Unsupported:
                 throw NoDialog();
+            case GrantPromptStatus.Pending:
+                // AD-7 Create, AD-6 Form route: the user chooses the place in the in-chat form; the retry creates there.
+                throw new OneNoteException(
+                    ErrorCode.WriteNotGranted,
+                    $"create_notebook needs the user to choose where the notebook goes: permission request {answer.PermissionRequestId} is waiting for the user's answer, so no notebook was created yet.",
+                    userAction: WriteGrantDialog.FormUserActionWith(answer.PermissionRequestId!, answer.FormNotShown, "If no permission form appeared in the chat, ask the user to create the notebook in OneNote (File > New)."),
+                    retryable: true,
+                    permissionRequestId: answer.PermissionRequestId);
+            case GrantPromptStatus.Declined when answer.InForm:
+                throw new OneNoteException(
+                    ErrorCode.Cancelled,
+                    "The user cancelled choosing a location in the permission form, so no notebook was created.",
+                    userAction: DeclinedUserAction,
+                    retryable: false);
             default:
                 throw new OneNoteException(
                     ErrorCode.Cancelled,

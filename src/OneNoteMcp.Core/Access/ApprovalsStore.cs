@@ -5,11 +5,26 @@ using OneNoteMcp.Core.Settings;
 
 namespace OneNoteMcp.Core.Access;
 
-/// <summary>The kinds of permission request this release makes (AD-6 Form route); deletes, files, folders and revoke come later.</summary>
+/// <summary>The kinds of permission request the form asks about (AD-6 Form route, Approval lifecycle).</summary>
 public static class PermissionKinds
 {
     public const string Write = "write";
     public const string Read = "read";
+
+    /// <summary>A one-call permanent-delete confirmation (the typed name stays).</summary>
+    public const string Delete = "delete";
+
+    /// <summary>A one-call acceptance of new file paths and new links to files or network shares (AD-7 <c>PageWrite</c>).</summary>
+    public const string Files = "files";
+
+    /// <summary>A one-call choice of where <c>create_notebook</c> puts a new notebook (AD-7 <c>Create</c>).</summary>
+    public const string Folder = "folder";
+
+    /// <summary>Removing a stored grant, made by <c>request_permission</c> (AD-6 Removing a permission).</summary>
+    public const string Revoke = "revoke";
+
+    /// <summary>The kinds whose Allow is a one-call approval, consumed by the first matching retry.</summary>
+    public static bool IsOneCall(string kind) => kind is Delete or Files or Folder;
 }
 
 /// <summary>The answers the form gives (AD-6 Approval lifecycle).</summary>
@@ -79,11 +94,54 @@ public sealed record PermissionRequest
 
     public int? Hours { get; init; }
 
-    /// <summary>A read <c>once</c> Allow's window end: the approval the asker uses until then.</summary>
+    /// <summary>A read <c>once</c> Allow's window end, or a one-call approval's: the approval the asker uses until then.</summary>
     public DateTimeOffset? WindowEndsAt { get; init; }
 
-    /// <summary>True once the asker's retry used a Deny (a one-shot record).</summary>
+    /// <summary>True once the asker's retry used a Deny (a one-shot record), or a one-call approval.</summary>
     public bool Consumed { get; init; }
+
+    /// <summary>A delete: the object's ID, its kind (page, section, section group) and shown name.</summary>
+    public string? ObjectId { get; init; }
+
+    public string? ObjectKind { get; init; }
+
+    public string? ObjectName { get; init; }
+
+    /// <summary>A delete: what the user must type (the cleaned name, or <c>delete</c>).</summary>
+    public string? ExpectedText { get; init; }
+
+    /// <summary>A delete of a section: its page count, as the dialog shows it.</summary>
+    public int? PageCount { get; init; }
+
+    /// <summary>A delete of a page whose name another page shares: its last-modified date, as shown.</summary>
+    public string? LastModified { get; init; }
+
+    /// <summary>True when a delete's Deny came from a typed name that didn't match (Phill, 2026-12-06, decision 1).</summary>
+    public bool Mismatch { get; init; }
+
+    /// <summary>Files: the page and the canonical paths and link targets the form lists.</summary>
+    public string? PageId { get; init; }
+
+    public IReadOnlyList<string>? Paths { get; init; }
+
+    public IReadOnlyList<string>? Links { get; init; }
+
+    /// <summary>A folder: the <c>folder</c> argument (null when none), the prefill shown, and the OneDrive labels offered.</summary>
+    public string? Folder { get; init; }
+
+    public string? Prefill { get; init; }
+
+    public IReadOnlyList<string>? OneDriveLabels { get; init; }
+
+    /// <summary>A folder Allow: <c>local</c> with <see cref="ChosenFolder"/>, or a OneDrive folder by <see cref="OneDriveIndex"/>.</summary>
+    public string? Location { get; init; }
+
+    public string? ChosenFolder { get; init; }
+
+    public int? OneDriveIndex { get; init; }
+
+    /// <summary>A revoke: the grant's kind as <c>list_grants</c> shows it (<c>writeNotebook</c>, <c>permanentDeleteNotebook</c>, <c>readSection</c>).</summary>
+    public string? GrantKind { get; init; }
 
     [JsonIgnore]
     public bool Pending => Answer is null;

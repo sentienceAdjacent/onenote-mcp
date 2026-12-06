@@ -111,7 +111,8 @@ public static class ServerSetup
                 TimeProvider.System,
                 sp.GetRequiredService<IOneNoteGateway>(),
                 sp.GetRequiredService<SettingsWriter>(),
-                sp.GetRequiredService<FormConnection>());
+                sp.GetRequiredService<FormConnection>(),
+                FolderCheck(sp));
         });
         services.AddSingleton<RequestPermissionUseCase>();
         services.AddSingleton<GetPermissionRequestUseCase>();
@@ -125,7 +126,7 @@ public static class ServerSetup
         });
         services.AddSingleton(sp => sp.GetRequiredService<ReadAccess>().Results);
         services.AddSingleton<ResultDelivery>();
-        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>()));
+        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>(), sp.GetRequiredService<FormConnection>()));
         services.AddSingleton<GetHierarchyUseCase>();
         services.AddSingleton<ListProtectedPagesUseCase>();
         services.AddSingleton<GetHierarchyParentUseCase>();
@@ -457,6 +458,13 @@ public static class ServerSetup
             TimeProvider.System,
             sp.GetRequiredService<ILogger<OpenedCopiesSweepService>>()));
     }
+
+    /// <summary>
+    /// <c>create_notebook</c>'s location checks for a folder request's answer (AD-6 Approval lifecycle), resolved at the
+    /// answer, so Core's access layer never references its use cases. Public for the tests' own registrations.
+    /// </summary>
+    public static Func<FolderAnswerCheck, CancellationToken, Task> FolderCheck(IServiceProvider services) =>
+        (answer, ct) => services.GetRequiredService<CreateHierarchyUseCase>().CheckLocationAsync(answer, ct);
 
     /// <summary>
     /// Adds <c>"additionalProperties": false</c> to the input schema of every registered tool, so <c>tools/list</c>, the

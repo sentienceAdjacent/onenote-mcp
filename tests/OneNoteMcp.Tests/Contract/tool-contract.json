@@ -983,6 +983,85 @@
                     "null"
                   ],
                   "default": null
+                },
+                "objectKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "objectName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "needsTypedName": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "paths": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "links": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "prefill": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "oneDriveFolders": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "grantKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "allowLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "denyLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
                 }
               },
               "required": [
@@ -1045,6 +1124,27 @@
             "type": "string"
           },
           "lifetime": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "typedName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "folder": {
             "type": [
               "string",
               "null"
@@ -1571,12 +1671,27 @@
         "type": "object",
         "properties": {
           "permissionRequestId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
-        "required": [
-          "permissionRequestId"
-        ],
         "additionalProperties": false
       },
       "outputSchema": "envelope",
@@ -2361,12 +2476,34 @@
         "type": "object",
         "properties": {
           "permissionRequestId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
-        "required": [
-          "permissionRequestId"
-        ],
         "additionalProperties": false
       },
       "outputSchema": "envelope",

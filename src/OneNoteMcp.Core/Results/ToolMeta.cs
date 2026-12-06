@@ -96,7 +96,17 @@ public sealed record PermissionRequestView(
     string? SectionName = null,
     IReadOnlyList<string>? SectionGroups = null,
     IReadOnlyList<LifetimeChoice>? Lifetimes = null,
-    string? Lifetime = null);
+    string? Lifetime = null,
+    string? ObjectKind = null,
+    string? ObjectName = null,
+    bool? NeedsTypedName = null,
+    IReadOnlyList<string>? Paths = null,
+    IReadOnlyList<string>? Links = null,
+    string? Prefill = null,
+    IReadOnlyList<string>? OneDriveFolders = null,
+    string? GrantKind = null,
+    string? AllowLabel = null,
+    string? DenyLabel = null);
 
 /// <summary>One lifetime a read request offers: the value the form sends back and the title it shows.</summary>
 public sealed record LifetimeChoice(string Value, string Title);

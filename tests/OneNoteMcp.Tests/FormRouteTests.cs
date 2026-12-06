@@ -293,6 +293,180 @@ public sealed class FormRouteTests : IAsyncDisposable
         Assert.False(File.Exists(temp.Combine(ApprovalsStore.FileName)));
     }
 
+    // --- Entry 13: removing a permission, a new notebook's folder, the asker's userActions ------------------------------------
+
+    [Fact]
+    public async Task Revoke_InTheDesktopChat_TheFormRemovesTheGrant_AndListGrantsNoLongerShowsIt()
+    {
+        var key = GrantKeys.NotebookKey(V.NotebookPath);
+        var store = new SettingsStore(temp.Combine("settings.json"), temp.Combine("journal"));
+        new SettingsWriter(store, TimeProvider.System).SaveWriteGrant(new NotebookGrant(key, "Notebook A", V.NotebookId, Write: true, PermanentDelete: false, DateTimeOffset.UtcNow, GrantedVia.Cli));
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(5301, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(5302, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
+
+        var row = Assert.Single((await asker.CallToolAsync("list_grants", cancellationToken: Ct)).StructuredContent!.Value.GetProperty("meta").GetProperty("grants").EnumerateArray());
+        var asked = await asker.CallToolAsync(
+            FormRoute.RequestPermission,
+            new Dictionary<string, object?> { ["kind"] = "revoke", ["grantKind"] = row.GetProperty("kind").GetString(), ["grantKey"] = row.GetProperty("key").GetString() },
+            cancellationToken: Ct);
+        Assert.NotEqual(true, asked.IsError);
+        var bare = asked.StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest");
+        Assert.Equal(("revoke", "pending"), (bare.GetProperty("kind").GetString(), bare.GetProperty("status").GetString()));
+        Assert.DoesNotContain("Notebook A", asked.Content.OfType<TextContentBlock>().Single().Text, StringComparison.Ordinal);
+
+        // The form, with no ID (decision 2's fallback): by the grant.
+        var words = await answerer.CallToolAsync(FormRoute.GetPermissionRequest, new Dictionary<string, object?> { ["grantKind"] = "writeNotebook", ["grantKey"] = key }, cancellationToken: Ct);
+        var view = words.StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest");
+        Assert.Equal(bare.GetProperty("permissionRequestId").GetString(), view.GetProperty("permissionRequestId").GetString());
+        Assert.Equal("Remove", view.GetProperty("allowLabel").GetString());
+        var answer = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = view.GetProperty("permissionRequestId").GetString(), ["answer"] = "allow" }, cancellationToken: Ct);
+        Assert.NotEqual(true, answer.IsError);
+
+        Assert.Empty((await asker.CallToolAsync("list_grants", cancellationToken: Ct)).StructuredContent!.Value.GetProperty("meta").GetProperty("grants").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task RequestPermission_NeedsExactlyOneForm()
+    {
+        var asker = await ConnectAsync(FormClients.Asker(), new V(), new ProcessIdentity(5401, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+
+        var neither = ErrorOf(await asker.CallToolAsync(FormRoute.RequestPermission, new Dictionary<string, object?>(), cancellationToken: Ct));
+        var both = ErrorOf(await asker.CallToolAsync(FormRoute.RequestPermission, new Dictionary<string, object?> { ["permissionRequestId"] = "x", ["kind"] = "revoke", ["grantKind"] = "writeNotebook", ["grantKey"] = "k" }, cancellationToken: Ct));
+        var otherKind = ErrorOf(await asker.CallToolAsync(FormRoute.RequestPermission, new Dictionary<string, object?> { ["kind"] = "write", ["grantKind"] = "writeNotebook", ["grantKey"] = "k" }, cancellationToken: Ct));
+
+        Assert.All([neither, both, otherKind], e => Assert.Equal("InvalidArgument", e.GetProperty("code").GetString()));
+    }
+
+    [Fact]
+    public async Task CreateNotebook_InTheDesktopChat_IsWriteNotGranted_WithARequestId_AndTheFormOffersTheFolder()
+    {
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(5501, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(5502, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
+        var folder = temp.Combine("parent");
+        Directory.CreateDirectory(folder);
+        var args = new Dictionary<string, object?> { ["name"] = "Recipes", ["folder"] = folder };
+
+        var first = ErrorOf(await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct));
+        Assert.Equal("WriteNotGranted", first.GetProperty("code").GetString());
+        Assert.True(first.GetProperty("retryable").GetBoolean());
+        var id = first.GetProperty("permissionRequestId").GetString();
+        var view = (await answerer.CallToolAsync(FormRoute.GetPermissionRequest, new Dictionary<string, object?> { ["permissionRequestId"] = id }, cancellationToken: Ct))
+            .StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest");
+        Assert.Equal((folder, "Create here"), (view.GetProperty("prefill").GetString(), view.GetProperty("allowLabel").GetString()));
+
+        // A folder that fails create_notebook's checks refuses the answer.
+        var refused = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = temp.Combine("missing") }, cancellationToken: Ct);
+        Assert.Equal("InvalidArgument", ErrorOf(refused).GetProperty("code").GetString());
+
+        var allowed = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = folder }, cancellationToken: Ct);
+        Assert.NotEqual(true, allowed.IsError);
+
+        // The retry gets past the location (the scripted OneNote then can't create a notebook).
+        var retry = await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct);
+        if (retry.IsError == true)
+        {
+            Assert.NotEqual("WriteNotGranted", ErrorOf(retry).GetProperty("code").GetString());
+            Assert.NotEqual("Cancelled", ErrorOf(retry).GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task CreateNotebook_AFolderThatFailsItsChecksByTheRetry_IsInvalidArgument_AndNothingIsCreated()
+    {
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(5801, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(5802, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
+        var folder = temp.Combine("goes-away");
+        Directory.CreateDirectory(folder);
+        var args = new Dictionary<string, object?> { ["name"] = "Recipes" };
+        var id = ErrorOf(await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct)).GetProperty("permissionRequestId").GetString();
+        Assert.NotEqual(true, (await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = folder }, cancellationToken: Ct)).IsError);
+
+        Directory.Delete(folder);
+        var retry = ErrorOf(await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct));
+
+        Assert.Equal("InvalidArgument", retry.GetProperty("code").GetString());
+        Assert.DoesNotContain(gateway.Calls, c => c.StartsWith("CreateNotebook", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PermanentDelete_InTheDesktopChat_AsksInTheForm_TheRetryPassesTheConfirmation_Once()
+    {
+        var key = GrantKeys.NotebookKey(V.NotebookPath);
+        var store = new SettingsStore(temp.Combine("settings.json"), temp.Combine("journal"));
+        new SettingsWriter(store, TimeProvider.System).SaveWriteGrant(new NotebookGrant(key, "Notebook A", V.NotebookId, Write: true, PermanentDelete: false, DateTimeOffset.UtcNow, GrantedVia.Cli));
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(5901, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(5902, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
+        var args = new Dictionary<string, object?> { ["objectId"] = V.OpenPageId };
+
+        var first = ErrorOf(await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct));
+        Assert.Equal(("PermanentDeleteNotGranted", true), (first.GetProperty("code").GetString(), first.GetProperty("retryable").GetBoolean()));
+        var id = first.GetProperty("permissionRequestId").GetString();
+        var view = (await answerer.CallToolAsync(FormRoute.GetPermissionRequest, new Dictionary<string, object?> { ["permissionRequestId"] = id }, cancellationToken: Ct))
+            .StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest");
+        Assert.True(view.GetProperty("needsTypedName").GetBoolean());
+        Assert.NotEqual(true, (await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["typedName"] = "Open page" }, cancellationToken: Ct)).IsError);
+
+        // The retry gets past the confirmation (the scripted OneNote then can't delete); the next one asks again.
+        var retry = await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct);
+        if (retry.IsError == true)
+        {
+            Assert.NotEqual("PermanentDeleteNotGranted", ErrorOf(retry).GetProperty("code").GetString());
+        }
+
+        var again = ErrorOf(await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct));
+        Assert.Equal("PermanentDeleteNotGranted", again.GetProperty("code").GetString());
+        Assert.NotEqual(id, again.GetProperty("permissionRequestId").GetString());
+    }
+
+    [Fact]
+    public async Task CreateNotebook_NeitherRole_IsTodaysNotSupported_AndMakesNoRequest()
+    {
+        var client = await ConnectAsync(FormClients.Neither(), new V());
+
+        var error = ErrorOf(await client.CallToolAsync("create_notebook", new Dictionary<string, object?> { ["name"] = "Recipes" }, cancellationToken: Ct));
+
+        Assert.Equal("NotSupported", error.GetProperty("code").GetString());
+        Assert.False(error.TryGetProperty("permissionRequestId", out _));
+        Assert.False(File.Exists(temp.Combine(ApprovalsStore.FileName)));
+    }
+
+    [Fact]
+    public async Task CreateNotebook_DeniedInTheForm_IsCancelled_NotRetryable()
+    {
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(5601, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(5602, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
+        var args = new Dictionary<string, object?> { ["name"] = "Recipes" };
+        var id = ErrorOf(await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct)).GetProperty("permissionRequestId").GetString();
+
+        await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "deny" }, cancellationToken: Ct);
+        var denied = ErrorOf(await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct));
+
+        Assert.Equal(("Cancelled", false), (denied.GetProperty("code").GetString(), denied.GetProperty("retryable").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task TheAskersUserActions_PointToTheForm_AndTheOthersKeepTheCommand()
+    {
+        // A search started in a protected section is refused with the ReadNotGranted text that names the grant command:
+        // mapped to the form on the asker, kept elsewhere.
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(5701, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var neither = await ConnectAsync(FormClients.Neither(), gateway);
+        var onAsker = await asker.CallToolAsync("find_pages", new Dictionary<string, object?> { ["query"] = "x", ["startNodeId"] = V.VaultId }, cancellationToken: Ct);
+        var onNeither = await neither.CallToolAsync("find_pages", new Dictionary<string, object?> { ["query"] = "x", ["startNodeId"] = V.VaultId }, cancellationToken: Ct);
+
+        var askerText = onAsker.Content.OfType<TextContentBlock>().Single().Text;
+        var neitherText = onNeither.Content.OfType<TextContentBlock>().Single().Text;
+        Assert.DoesNotContain("OneNoteMcp grant", askerText, StringComparison.Ordinal);
+        Assert.Contains("OneNoteMcp grant", neitherText, StringComparison.Ordinal);
+        Assert.Contains("request_permission", askerText, StringComparison.Ordinal);
+    }
+
     // --- Helpers ---------------------------------------------------------------------------------------------------------------
 
     private async Task<McpClient> ConnectAsync(McpClientOptions options, IOneNoteGateway? gateway = null, ProcessIdentity? identity = null)
@@ -314,7 +488,8 @@ public sealed class FormRouteTests : IAsyncDisposable
                 TimeProvider.System,
                 sp.GetRequiredService<IOneNoteGateway>(),
                 sp.GetRequiredService<SettingsWriter>(),
-                sp.GetRequiredService<FormConnection>()));
+                sp.GetRequiredService<FormConnection>(),
+                ServerSetup.FolderCheck(sp)));
         }
 
         var host = builder.Build();

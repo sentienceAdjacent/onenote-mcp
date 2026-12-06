@@ -72,6 +72,20 @@ public static class PermanentDeleteDialog
 
         switch (answer.Status)
         {
+            case GrantPromptStatus.Pending:
+                throw new OneNoteException(
+                    ErrorCode.PermanentDeleteNotGranted,
+                    $"Notebook {unconfirmed.NotebookId} has no permanent-delete grant from the user, so {unconfirmed.Question.ObjectId} wasn't deleted: permission request {answer.PermissionRequestId} is waiting for the user to confirm it.",
+                    userAction: WriteGrantDialog.FormUserAction(answer.PermissionRequestId!, answer.FormNotShown, GrantCli.Run("--permanent-delete \"<notebook name>\"")),
+                    retryable: true,
+                    permissionRequestId: answer.PermissionRequestId);
+            case GrantPromptStatus.Declined when answer.InForm:
+                throw new OneNoteException(
+                    ErrorCode.PermanentDeleteNotGranted,
+                    $"Notebook {unconfirmed.NotebookId} has no permanent-delete grant from the user, so {unconfirmed.Question.ObjectId} wasn't deleted: "
+                        + (answer.Mismatched ? "the name typed in the permission form didn't match." : "the user cancelled it in the permission form."),
+                    userAction: "The user didn't confirm this delete in the permission form. Don't retry unless the user asks you to; a retry asks them again.",
+                    retryable: true);
             case GrantPromptStatus.Unsupported:
                 throw unconfirmed.Because("this client can't show the dialog in which the user confirms it");
             case GrantPromptStatus.Declined:

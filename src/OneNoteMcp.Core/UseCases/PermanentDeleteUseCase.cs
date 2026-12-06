@@ -277,7 +277,8 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
                 DialogText.Shown(access.Target.NotebookKey, out _, DialogText.MaxPathLength),
                 owner is null ? null : DialogText.Shown(owner.Name, out _),
                 pageCount,
-                sectionPages is not null && SharesItsShownName(sectionPages, name) ? ShownDate(found.LastModifiedTime) : null),
+                sectionPages is not null && SharesItsShownName(sectionPages, name) ? ShownDate(found.LastModifiedTime) : null,
+                access.Target.NotebookKey),
             access.Target.NotebookId,
             () => confirmed = true);
     }

@@ -27,7 +27,7 @@ public static class NotebookLocations
 /// caller's proposal, else OneNote's default notebook folder when that is local; null for a blank field), and the labels of the
 /// OneDrive folders to offer, if any (backlog 26; no address or account ID). The name, folder and labels go to the user's client only, never into a tool result or a log (AD-9, AD-13).
 /// </summary>
-public sealed record NotebookLocationQuestion(string NotebookName, string? Folder, IReadOnlyList<string> OneDriveFolders);
+public sealed record NotebookLocationQuestion(string NotebookName, string? Folder, IReadOnlyList<string> OneDriveFolders, string? ProposedFolder = null);
 
 /// <summary>
 /// How the location dialog ended. With <see cref="GrantPromptStatus.Accepted"/>, where the user chose and, for
@@ -35,7 +35,14 @@ public sealed record NotebookLocationQuestion(string NotebookName, string? Folde
 /// <see cref="NotebookLocation.OneDrive"/>, the index of the OneDrive folder in the question's list (null for an answer the
 /// dialog didn't offer, which Core refuses).
 /// </summary>
-public sealed record NotebookLocationResult(GrantPromptStatus Status, NotebookLocation Location = NotebookLocation.Local, string? Folder = null, int? OneDriveFolder = null)
+public sealed record NotebookLocationResult(
+    GrantPromptStatus Status,
+    NotebookLocation Location = NotebookLocation.Local,
+    string? Folder = null,
+    int? OneDriveFolder = null,
+    string? PermissionRequestId = null,
+    bool FormNotShown = false,
+    bool InForm = false)
 {
     public static NotebookLocationResult Unsupported { get; } = new(GrantPromptStatus.Unsupported);
 }

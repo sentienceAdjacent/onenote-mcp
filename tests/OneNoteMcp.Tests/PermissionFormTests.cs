@@ -72,9 +72,40 @@ public sealed class PermissionFormTests
         Assert.StartsWith("\"Permission form: you \"", line, StringComparison.Ordinal);
         Assert.DoesNotContain("view.", line, StringComparison.Ordinal);
         Assert.DoesNotContain("Name", line, StringComparison.Ordinal);
-        // ... and what it names is from the kind alone.
-        Assert.Equal("kind === \"read\" ? \"the read\" : \"the write\"", Regex.Match(PermissionForm.Script, @"var what = (?<w>[^;]+);").Groups["w"].Value);
+        // ... and what it names is from the kind alone: a fixed word per kind (entry 13), never a value from the request.
+        Assert.Equal("WHAT[kind] || \"the change\"", Regex.Match(PermissionForm.Script, @"var what = (?<w>[^;]+);").Groups["w"].Value);
+        var map = Regex.Match(PermissionForm.Script, @"var WHAT = \{(?<m>[^}]+)\};").Groups["m"].Value;
+        var entries = map.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(6, entries.Length);
+        Assert.All(entries, e => Assert.Matches("^\"?[a-z]+\"?: \"[a-z' ]+\"$", e));
         Assert.Contains("+ what +", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheForm_SendsEachKindsAnswer_AndTakesARevokesIdFromTheToolResult()
+    {
+        Assert.Contains("args.typedName = document.getElementById(\"typed\").value", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("args.location = checked(\"location\")", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("\"ui/notifications/tool-result\"", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("view.allowLabel", PermissionForm.Script, StringComparison.Ordinal);
+        // The buttons' labels and the OneDrive folders' labels are set as text too.
+        Assert.Contains(".textContent = view.allowLabel", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("createTextNode(\" \" + String(choices[i].title))", PermissionForm.Script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AHostilePathOrName_ReachesTheOtherKindsWordsAsPlainText()
+    {
+        var shown = DialogText.Shown("<b onmouseover=x>Page</b>", out _);
+        var delete = PermissionWords.PermanentDelete(new PermanentDeleteQuestion("{P}", "page", shown, shown, shown, @"C:\notebooks\A"), "Cancel");
+        var files = PermissionWords.Files(new FilePathQuestion("{P}", [@"C:\data\<script>.png"]), "Allow", "Deny");
+        var folder = PermissionWords.Folder(shown, offerOneDrive: false, "Cancel", form: true);
+
+        Assert.Contains("<b onmouseover=x>Page</b>", delete, StringComparison.Ordinal);
+        Assert.Contains(@"C:\data\<script>.png", files, StringComparison.Ordinal);
+        Assert.Contains("Cancel to create nothing.", folder, StringComparison.Ordinal);
+        Assert.Contains("\"" + shown + "\"", folder, StringComparison.Ordinal);
+        Assert.DoesNotContain("OneNoteMcp grant", folder, StringComparison.Ordinal);
     }
 
     [Fact]

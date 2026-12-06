@@ -70,16 +70,7 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
 
         return new ElicitRequestParams
         {
-            Message =
-                "Claude wants to create a new OneNote notebook. Choose where it goes: "
-                + (offerOneDrive ? "in one of the OneDrive folders listed, or in a folder on this PC, where " : string.Empty)
-                + "it is created in a new folder of its own inside the folder you enter, which must exist and must not be inside another notebook. "
-                // A placeholder, never the name: the model chose it, and $(...) would run in PowerShell inside double quotes.
-                + (offerOneDrive ? "If it is on this PC, " : string.Empty)
-                + "Claude will be able to write to this notebook until you revoke it with " + GrantCli.Run("--revoke --write \"<notebook name>\"") + ". "
-                + (offerOneDrive ? "If it is in OneDrive, it gets no automatic write access. " : string.Empty)
-                + "Decline to create nothing. Only you choose the location: the model can't. "
-                + $"The new notebook's name, which its folder also takes, is \"{name}\".",
+            Message = PermissionWords.Folder(name, offerOneDrive),
             RequestedSchema = new ElicitRequestParams.RequestSchema
             {
                 Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>
