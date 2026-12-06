@@ -422,7 +422,8 @@ public sealed class CreateHierarchyToolTests : IDisposable
         Assert.True(error.GetProperty("outcomeUnknown").GetBoolean());
         Assert.False(error.GetProperty("retryable").GetBoolean());
 
-        // An unknown outcome always gets ToolErrors' shared userAction (AD-9), so the message carries the warning.
+        // #233 (Phill, 2026-12-06): the write's own advice wins over ToolErrors' shared re-read text (AD-9).
+        Assert.Equal(CreateHierarchyUseCase.StandInKeptUserAction, error.GetProperty("userAction").GetString());
         Assert.Contains("don't call create_section_group again", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Contains(FakeGateway.CreatedGroupId(1), error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Single(gateway.UpdateHierarchyCalls);

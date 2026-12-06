@@ -89,6 +89,7 @@ Why not `UpdateHierarchy`-create (OneMore's `AddTopSectionGroupCommand` appends 
 
 - The dotted path lives in `CreateInParent` (`CreateHierarchyUseCase.cs`): step 3 also finds the owning notebook's path (the parent's own when it is a notebook, else `HierarchyWalk.OwningNotebookAsync`), step 4 refuses OneDrive and picks the stand-in after the existing-name checks, step 7 creates then sends `HierarchyUpdate.Rename` (schema-checked) through `CallNamingFailureNoteAsync`, and `AfterCallAsync` reads the group back at `self`. `FailureNote` names the new ID once it exists, so the pipeline's cancel and deadline messages carry it too.
 - `SectionFileNames.GroupStandIn` also skips a candidate that fails `NameProblem` ("CO.N" gives "CON 2") and cuts a long stem to fit the number within 128.
+- Follow-up (Phill, 2026-12-06, via team lead): a disconnect during the rename gave AD-9's shared outcome-unknown `userAction`, which invites a re-call. `OneNoteException.UserActionCoversUnknownOutcome` (opt-in, kept by `WritePipeline`'s rewrap) lets `StandInKeptUserAction` win; `ToolErrors.From` honours it. Opt-in so mapped HRESULT advice on other writes never replaces the re-read text. Spine l.346 and `.memlog.md` updated.
 - `tool-contract.json` needed no regeneration: the snapshot strips descriptions, and no schema changed.
 
 ## Plan Change Log

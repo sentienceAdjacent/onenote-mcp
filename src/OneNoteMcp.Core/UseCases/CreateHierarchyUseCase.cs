@@ -518,7 +518,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
             {
                 // Never retryable: calling create_section_group again would make a second group under the next stand-in,
                 // since alreadyExisted matches the asked name, not the stand-in (#233 review).
-                throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, StandInKeptUserAction, retryable: false);
+                throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, StandInKeptUserAction, retryable: false, userActionCoversUnknownOutcome: true);
             }
 
             return new ParentCreated(id, false, []);
