@@ -36,9 +36,9 @@ Read this before an export (`mcp__plugin_onenote_desktop__publish`) or before op
 
 `mcp__plugin_onenote_desktop__open_package` unpacks a `.onepkg` file into a new folder and opens that folder in OneNote as a separate notebook, a copy beside the original.
 
-**The call.** `package` is the full local path (`C:\…`) of the `.onepkg`, in any folder, such as an export's `meta.outputPath`. Leave `destination` out: the copy then goes into a new folder named after the package with the date and time, in OneNoteMcp's opened-copies folder, `%LOCALAPPDATA%\OneNoteMcp\opened`. A `destination` may only be a new folder name there (or a full path to a folder directly inside it); anything else is `ExportPathNotAllowed`.
+**The call.** `package` is the full local path (`C:\…`) of the `.onepkg`, in any folder, such as an export's `meta.outputPath`. Leave `destination` out: the copy then goes into a new folder named after the package with the date and time, in OneNoteMcp's opened-copies folder, `%USERPROFILE%\.onenote-mcp\opened`. A `destination` may only be a new folder name there (or a full path to a folder directly inside it); anything else is `ExportPathNotAllowed`.
 
-**Never OneDrive.** A destination inside a OneDrive folder is refused (`ExportPathNotAllowed`): OneDrive's sync client turns a notebook folder unpacked there into an online notebook while OneNote has it open, and OneNote then closes. If the opened-copies folder itself is inside OneDrive (a redirected AppData folder), the tool can't be used on this PC: relay `userAction`. The user can open the package in OneNote themselves (File > Open), which uploads it as an online notebook.
+**Never OneDrive.** A destination inside a OneDrive folder is refused (`ExportPathNotAllowed`): OneDrive's sync client turns a notebook folder unpacked there into an online notebook while OneNote has it open, and OneNote then closes. If the opened-copies folder itself is inside OneDrive (a redirected profile folder), the tool can't be used on this PC: relay `userAction`. The user can open the package in OneNote themselves (File > Open), which uploads it as an online notebook.
 
 **Tell the user:**
 

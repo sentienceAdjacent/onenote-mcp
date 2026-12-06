@@ -586,8 +586,8 @@ public sealed class JournalGuardTests : IDisposable
     {
         Assert.Equal(SettingsGuard.Reason, Shell("Bash", Fill("cp '{src}' 'C:\\Users\\someone\\AppData\\Roaming\\OneNoteMcp'")));
 
-        // A form the settings check's text match doesn't know.
-        Assert.Equal(JournalGuard.Reason, Shell("Bash", Fill("cp '{src}' /c/Data/Set/x.one"), settings: @"C:\Data\Set\settings.json"));
+        // A Git Bash drive form: the settings check reads it too since story #260.
+        Assert.Equal(SettingsGuard.Reason, Shell("Bash", Fill("cp '{src}' /c/Data/Set/x.one"), settings: @"C:\Data\Set\settings.json"));
     }
 
     [Fact]

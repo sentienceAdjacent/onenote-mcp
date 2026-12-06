@@ -90,7 +90,7 @@ public sealed class ReadAccess
                 lastValidExportRoots = snapshot.ExportRoots.Paths;
             }
 
-            return new Protection(roots, oneDrive: oneDrive());
+            return new Protection(roots, snapshot.LocationWarnings, oneDrive());
         }
 
         IReadOnlyList<string>? remembered;
@@ -99,17 +99,19 @@ public sealed class ReadAccess
             remembered = lastValidRoots;
         }
 
+        // The old locations (AD-10) stay protected whatever the file says.
         if (remembered is not null)
         {
-            return new Protection(remembered, oneDrive: oneDrive());
+            return new Protection([.. remembered.Concat(Access.Protection.LegacyRoots(snapshot)).Distinct(StringComparer.OrdinalIgnoreCase)], snapshot.LocationWarnings, oneDrive());
         }
 
         return new Protection(
-            Access.Protection.RootsOf(NoSettings()),
+            [.. Access.Protection.RootsOf(NoSettings()), .. Access.Protection.LegacyRoots(snapshot)],
             [new ToolWarning(
                 ToolWarnings.SettingsInvalid,
                 $"settings.json is unreadable ({snapshot.Reason}), so only the default export folder, the opened-copies folder and the journal's backups folder count as protected locations.",
-                "Fix settings.json, then retry.")],
+                "Fix settings.json, then retry."),
+            .. snapshot.LocationWarnings],
             oneDrive());
     }
 

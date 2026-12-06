@@ -24,8 +24,8 @@ public sealed record DarkModeMarkerRead(bool Exists, DarkModeMarker? Marker)
 }
 
 /// <summary>
-/// The marker file, <c>dark-mode-switch.json</c>, shared by every server process on this PC (AD-10): per PC, in
-/// <c>%LOCALAPPDATA%\OneNoteMcp</c>, because a process ID means something only where it was written. It is written whole to a
+/// The marker file, <c>dark-mode-switch.json</c>, shared by every server process on this PC (AD-10): in
+/// <c>%USERPROFILE%\.onenote-mcp</c>, which doesn't roam, because a process ID means something only where it was written. It is written whole to a
 /// temporary file and moved into place, so a reader never sees half of one.
 /// </summary>
 public sealed class DarkModeMarkerFile
@@ -55,7 +55,7 @@ public sealed class DarkModeMarkerFile
 
     /// <summary>
     /// The marker's folder: <see cref="DirectoryOverrideVariable"/> when set; else the folder of the file
-    /// <see cref="SettingsStore.PathOverrideVariable"/> names, when that is set; else <c>%LOCALAPPDATA%\OneNoteMcp</c>. The same
+    /// <see cref="SettingsStore.PathOverrideVariable"/> names, when that is set; else <c>%USERPROFILE%\.onenote-mcp</c> (AD-10). The same
     /// rule as the pending-write records' folder, which sits beside it.
     /// </summary>
     public static string DefaultFolder(Func<string, string?> getEnvironmentVariable)
@@ -74,7 +74,7 @@ public sealed class DarkModeMarkerFile
             return settingsFolder;
         }
 
-        return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp");
+        return SharedFolders.Default();
     }
 
     /// <summary>A value as the marker and the log write it: a number, or <c>missing</c>.</summary>

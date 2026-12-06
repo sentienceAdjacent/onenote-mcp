@@ -10,8 +10,8 @@ namespace OneNoteMcp.Tests;
 
 /// <summary>
 /// Points every default location the server resolves from its environment (settings, journal, pending-write records, logs) at a temporary folder
-/// for this test process, before any test runs, so no unit test can reach the user's real <c>%APPDATA%\OneNoteMcp</c> or
-/// <c>%LOCALAPPDATA%\OneNoteMcp</c> (2026-11-13: a <c>SettingsStore(path)</c> with no journal folder fell back to the real
+/// for this test process, before any test runs, so no unit test can reach the user's real <c>%USERPROFILE%\.onenote-mcp</c>, or the old
+/// <c>%APPDATA%\OneNoteMcp</c> and <c>%LOCALAPPDATA%\OneNoteMcp</c> (with the settings override set, the store has no old locations) (2026-11-13: a <c>SettingsStore(path)</c> with no journal folder fell back to the real
 /// journal and wrote test entries there). A test that needs a specific location still passes its own.
 /// </summary>
 internal static class TestEnvironment

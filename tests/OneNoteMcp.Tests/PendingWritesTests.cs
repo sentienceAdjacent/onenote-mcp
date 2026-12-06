@@ -121,9 +121,9 @@ public sealed class PendingWritesTests : IDisposable
     public void IsRecord_MatchesTheExactNameOnly(string? name, bool expected) => Assert.Equal(expected, PendingWrites.IsRecord(name!));
 
     [Fact]
-    public void TheDefaultFolder_FollowsItsOwnOverride_ThenTheSettingsOverride_ThenLocalAppData()
+    public void TheDefaultFolder_FollowsItsOwnOverride_ThenTheSettingsOverride_ThenTheSharedFolder()
     {
-        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", "pending-writes");
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp", "pending-writes");
 
         Assert.Equal(local, PendingWrites.DefaultFolder(_ => null));
         Assert.Equal(local, PendingWrites.DefaultFolder(v => v == PendingWrites.DirectoryOverrideVariable ? "  " : null));

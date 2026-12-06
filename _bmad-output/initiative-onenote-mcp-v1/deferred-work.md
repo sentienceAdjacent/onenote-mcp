@@ -689,3 +689,6 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-exporting-or-opening-a-package-of-a-notebook-with-no-exportable-section-opens-a-onenote-dialog-plan.md`
   summary: A notebook whose recycle bin holds a locked protected section fails a notebook package with `SectionLocked`, even when every live section could be packed; whether OneNote packs the recycle bin at all, and so whether that refusal is needed, is unprobed.
   evidence: Backlog 65 Q4 (Phill, 2026-12-04, Inbox): out of scope. `RefuseASectionThatWouldBlockThePackageAsync` reads every section with `HierarchyNode.Sections`, recycle bin included, and runs the locked check before the new nothing-to-pack check.
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-move-shared-files-to-a-folder-both-apps-can-see-plan.md`
+  summary: scripts/clean-install-check.ps1 still snapshots only %APPDATA%\OneNoteMcp and %LOCALAPPDATA%\OneNoteMcp; it should also check %USERPROFILE%\.onenote-mcp and its purge targets.
+  evidence: story #260 moved every shared file to %USERPROFILE%\.onenote-mcp; the script's $ownRoots and $purgeTargets (lines 51-60) name only the old folders, so a clean-machine check after this change would miss the new folder.

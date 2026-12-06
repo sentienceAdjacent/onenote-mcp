@@ -39,10 +39,10 @@ public sealed class FileLoggingTests : IDisposable
     }
 
     [Fact]
-    public void ResolveDirectory_WithoutOverride_IsUnderLocalAppData()
+    public void ResolveDirectory_WithoutOverride_IsInTheSharedFolder()
     {
         Assert.Equal(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", "logs"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp", "logs"),
             FileLog.ResolveDirectory(_ => null));
     }
 

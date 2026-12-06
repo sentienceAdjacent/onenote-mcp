@@ -107,7 +107,9 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
                     DuplicateKeyAdvice(snapshot) ?? "Ask the user to fix settings.json, or to update OneNoteMcp if a newer version wrote it."),
             ]
             : [];
-        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Grants: listed), warnings);
+
+        // AD-10 Where the files live: an old settings.json that wasn't copied, a journal.path under AppData.
+        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Grants: listed), [.. warnings, .. snapshot.LocationWarnings]);
     }
 
     /// <summary>

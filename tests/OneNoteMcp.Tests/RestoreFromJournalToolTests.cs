@@ -98,9 +98,33 @@ public sealed class RestoreFromJournalToolTests : IDisposable
 
     private string Folder => temp.Combine("journal");
 
-    private SettingsStore Store => new(temp.Combine("settings.json"), Folder);
+    /// <summary>The old folders (AD-10), made up under the temp folder; null unless a test sets them.</summary>
+    private LegacyLocations? legacy;
+
+    private SettingsStore Store => new(temp.Combine("settings.json"), Folder, legacy: legacy);
 
     public void Dispose() => temp.Dispose();
+
+    // --- Story #260 (AD-10): the old default journal, read in place as a second source ----------------------------------
+
+    [Fact]
+    public async Task AnEntryInTheOldDefaultJournal_IsRestored_AndTheOldFolderIsNotWritten()
+    {
+        var entryId = await EntryAsync(SectionId);
+        legacy = LegacyLocations.Under(temp.Combine("Roaming"), temp.Combine("Local"));
+        Directory.CreateDirectory(legacy.JournalFolder!);
+        var source = Assert.Single(Directory.GetFiles(Folder, "*" + JournalFiles.Extension));
+        var moved = Path.Combine(legacy.JournalFolder!, Path.GetFileName(source));
+        File.Move(source, moved);
+        var before = File.ReadAllBytes(moved);
+
+        Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Single(gateway.CreateCalls);
+        Assert.Equal(before, File.ReadAllBytes(moved));
+        Assert.Equal([Path.GetFileName(moved)], Directory.GetFiles(legacy.JournalFolder!).Select(Path.GetFileName));
+        Assert.Single(gateway.UpdateCalls);
+    }
 
     // --- The matrix ----------------------------------------------------------------------------------------------------
 

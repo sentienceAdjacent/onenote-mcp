@@ -43,6 +43,29 @@ public sealed class RestoreFromRecycleBinUseCase(
     public OperationClass Class => OperationClass.HierarchyWrite;
 
     /// <summary>
+    /// The soft-delete entries of every journal source (AD-10 Where the files live): the old default journal's first, as the
+    /// older, then the journal's. The old one is read only: an old folder that can't be listed is passed over, as if empty.
+    /// </summary>
+    private static IReadOnlyList<JournalEntry> LoadSources(IReadOnlyList<string> folders, Func<string, IReadOnlyList<JournalEntry>> load)
+    {
+        var entries = new List<JournalEntry>();
+        foreach (var old in folders.Skip(1))
+        {
+            try
+            {
+                entries.AddRange(load(old));
+            }
+            catch (OneNoteException ex) when (ex.Code == ErrorCode.JournalFailed)
+            {
+                // The second source is best effort; the journal itself still decides.
+            }
+        }
+
+        entries.AddRange(load(folders[0]));
+        return entries;
+    }
+
+    /// <summary>
     /// Restores <paramref name="objectId"/> (a page in Deleted Pages, or a section in the recycle bin) under
     /// <paramref name="parentId"/>, or its original parent when that is empty; <paramref name="entryId"/> picks its journal
     /// entry among several; <paramref name="position"/> is 1-based as for <c>move_hierarchy_object</c>, last when null.
@@ -56,7 +79,7 @@ public sealed class RestoreFromRecycleBinUseCase(
         var wait = settle ?? DelayAsync;
         var write = new RestoreFromRecycleBinWrite(
             services,
-            () => (loadEntries ?? SoftDeleteEntries.Load)(settings().Journal.Path),
+            () => LoadSources(settings().JournalSources, loadEntries ?? SoftDeleteEntries.Load),
             wait,
             context.CorrelationId,
             objectId ?? string.Empty,
