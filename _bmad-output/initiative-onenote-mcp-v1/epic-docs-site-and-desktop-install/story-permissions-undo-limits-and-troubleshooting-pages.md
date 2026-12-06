@@ -7,7 +7,7 @@ type: story
 title: "Permissions, undo, limits and troubleshooting pages"
 parent: epic-docs-site-and-desktop-install
 covers: [D2]
-after: [1, 2]
+after: [1, 2, 12, 13]
 hitl: false
 risk: low
 ---
@@ -16,7 +16,7 @@ risk: low
 
 ## Description
 
-Fills Permissions (drawn pictures from the dialogs' real text), Undo and recovery, Features and limits (with how the two apps differ, from entry 2's findings), and Troubleshooting, in simple English.
+Fills Permissions (drawn pictures from the dialogs' real text), Undo and recovery, Features and limits (with how the two apps differ, from entry 2's findings), and Troubleshooting, in simple English. Permissions shows the in-chat form (entries 12 and 13) and the one-click dialogs, and each feature names the apps it was tested in.
 
 ## Acceptance Criteria
 
