@@ -19,7 +19,9 @@ namespace OneNoteMcp.Server.Hooks;
 /// <c>OneNoteMcp.exe</c>, <c>OneNoteMcp.dll</c> or a path ending in one, quoted or not, or <c>dotnet run</c> of the
 /// <c>OneNoteMcp.Server</c> project then <c>--</c>, followed by <c>grant</c>), and one that runs
 /// <c>uninstall</c> the same way, whose <c>--purge</c> deletes <c>settings.json</c> and every grant in it: only the user
-/// runs them. A bare <c>uninstall</c> only prints its usage, so denying it too costs nothing. Last, it denies what
+/// runs them. A bare <c>uninstall</c> only prints its usage, so denying it too costs nothing. It denies any other shell
+/// command that starts the server's file the same ways, or by <c>start</c>, <c>Start-Process</c>, <c>cmd /c</c> or
+/// <c>dotnet</c>, so a copy started by hand can't pose as another client (<see cref="RunsServer"/>). Last, it denies what
 /// <see cref="JournalGuard"/> guards: the recovery journal (backlog 41). Best effort: an obfuscated shell command gets
 /// past it (AD-6 Limits; the README says so).
 /// <para>The new folder is recognised however a command writes it (spike #253): <c>%USERPROFILE%</c>, <c>~</c>, <c>$HOME</c>,
@@ -42,6 +44,10 @@ public static partial class SettingsGuard
     public const string PurgeReason =
         "Only the user runs OneNoteMcp uninstall, in their own terminal (AD-6, AD-19): --purge deletes settings.json and every grant in it. "
         + "Don't run it, in any form: tell the user the command to run instead.";
+
+    public const string StartReason =
+        "Only the MCP client starts OneNoteMcp (AD-6). Don't run it from a shell, in any form, not even to try a build or print its "
+        + "version: a copy started by hand could pose as another client. Tell the user what you wanted to run instead.";
 
     private static readonly HashSet<string> FileTools = new(StringComparer.Ordinal) { "Edit", "Write", "MultiEdit", "NotebookEdit" };
     private static readonly HashSet<string> ShellTools = new(StringComparer.Ordinal) { "Bash", "PowerShell" };
@@ -93,6 +99,7 @@ public static partial class SettingsGuard
                 return NamesSettings(command, settingsPath, folders, String(root, "cwd")) ? Reason
                     : RunsGrant(command) ? GrantReason
                     : RunsPurge(command) ? PurgeReason
+                    : RunsServer(command) ? StartReason
                     : JournalGuard.Create(journalPath, settingsPath, folders).DeniesCommand(tool, command) ? JournalGuard.Reason
                     : null;
             }
@@ -336,6 +343,33 @@ public static partial class SettingsGuard
     /// </summary>
     public static bool RunsPurge(string? command) => !string.IsNullOrEmpty(command) && PurgeInvocation().IsMatch(command);
 
+    /// <summary>
+    /// True when a shell command starts the server's own file in any other way (Phill, 2026-12-06): <c>OneNoteMcp</c>,
+    /// <c>OneNoteMcp.exe</c> or <c>OneNoteMcp.dll</c>, bare or at the end of a path, quoted or not, as the command word (at the
+    /// start, after <c>;</c>, <c>|</c>, <c>&amp;</c>, a newline, <c>$(</c> or a backtick, after <c>cmd /c</c> or a shell's <c>-c</c>/<c>-Command</c>, after
+    /// <c>exec</c>, <c>nohup</c>, <c>Invoke-Expression</c> and similar, or after an environment assignment), or launched by <c>start</c>,
+    /// <c>Start-Process</c>, <c>Invoke-Item</c> or <c>dotnet</c>; and <c>dotnet run</c> (or <c>dotnet watch</c>) naming the <c>OneNoteMcp.Server</c>
+    /// project, or run after a <c>cd</c> into it. A copy started by hand could pose as the desktop chat's asker or the form's
+    /// answerer and approve its own grant. A mention that doesn't run it (an argument to <c>ls</c>, <c>grep</c>, <c>git</c>, <c>cat</c>,
+    /// <c>taskkill</c>, <c>OneNoteMcp.exe.sha256</c>, <c>OneNoteMcp.Tests</c>) isn't. Best effort, like the rest (AD-6 Limits).
+    /// </summary>
+    public static bool RunsServer(string? command)
+    {
+        if (string.IsNullOrEmpty(command))
+        {
+            return false;
+        }
+
+        try
+        {
+            return ServerStart().IsMatch(command) || DotnetRunServer().IsMatch(command) || DotnetRunAfterCd().IsMatch(command);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true; // Not checked in time, so denied.
+        }
+    }
+
     internal static string Full(string path)
     {
         try
@@ -382,6 +416,35 @@ public static partial class SettingsGuard
 
     [GeneratedRegex(Invocation + @"grant\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GrantInvocation();
+
+    // Where a command word stands: the start, after ; | & (so && and || and PowerShell's call operator), a newline, $( or a
+    // backtick, or after cmd /c or /k and a shell's -c or -Command (with an optional opening quote); then any environment
+    // assignments and wrapper words; then at most one launcher (cmd's start, Start-Process, Invoke-Item, dotnet with its
+    // host options). Parentheses don't count, so prose in a commit message like "(OneNoteMcp.exe crash)" stays allowed.
+    private const string CommandWord =
+        @"(?:^|[\r\n;|&`]|\$\(|\b(?:cmd(?:\.exe)?\s+/[ck]|(?:pwsh|powershell|bash|sh|zsh)(?:\.exe)?(?:\s+-\w+)*?\s+-(?:c|command))\s+[""']?)\s*"
+        + @"(?:(?:\w+=[^\s;|&]*|exec|nohup|time|env|command|call|xargs|winpty|then|do|else|iex|Invoke-Expression|\.|!)\s+)*"
+        + @"(?:start(?:\s+(?:""""|''|/\w+))*\s+|(?:Start-Process|saps|Invoke-Item|ii)\b[^|;&\r\n]*?(?<=[\s:,])"
+        + @"|dotnet(?:\.exe)?\s+(?:exec\s+)?(?:--?[\w-]+(?:[\s=]+(?![-""'])[^\s|;&]+)?\s+)*)?";
+
+    // The server's file as that word: OneNoteMcp, OneNoteMcp.exe or OneNoteMcp.dll, bare or ending a path, quoted or not,
+    // and ending the word, so OneNoteMcp.exe.sha256, OneNoteMcp.Tests or a OneNoteMcp\ folder don't count. A quoted path may
+    // hold spaces after its first slash ("C:\Program Files\..."), not before it, so cmd /c "rd /s ...\OneNoteMcp" isn't a
+    // start; an unquoted one stops at a parenthesis, so PowerShell's "$($env:X)\OneNoteMcp" isn't either.
+    private const string ServerFile =
+        @"(?:""(?:[^""\s\\/]*[\\/](?:[^""\r\n]*[\\/])?)?OneNoteMcp(?:\.exe|\.dll)?""|'(?:[^'\s\\/]*[\\/](?:[^'\r\n]*[\\/])?)?OneNoteMcp(?:\.exe|\.dll)?'"
+        + @"|(?:[^\s""'|;&<>`()]*[\\/])?OneNoteMcp(?:\.exe|\.dll)?)(?![\w.\\/-])";
+
+    [GeneratedRegex(CommandWord + ServerFile, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex ServerStart();
+
+    // dotnet run (or dotnet watch, which runs) naming the OneNoteMcp.Server project, within one command.
+    [GeneratedRegex(@"\bdotnet(?:\.exe)?\s+(?:watch|run)\b[^|;&\r\n]*?(?<![\w.-])OneNoteMcp\.Server(?![\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex DotnetRunServer();
+
+    // A cd (cd, pushd, Set-Location, sl, chdir) into the OneNoteMcp.Server folder, then a dotnet run or watch later in the command.
+    [GeneratedRegex(@"\b(?:cd|pushd|Set-Location|sl|chdir)\s+[^|;&\r\n]*?(?<![\w.-])OneNoteMcp\.Server(?![\w.-])[\s\S]*?\bdotnet(?:\.exe)?\s+(?:watch|run)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex DotnetRunAfterCd();
 
     // The same invocation shapes as GrantInvocation, with uninstall.
     [GeneratedRegex(Invocation + @"uninstall\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

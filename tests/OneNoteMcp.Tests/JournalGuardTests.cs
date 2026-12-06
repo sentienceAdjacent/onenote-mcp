@@ -336,7 +336,7 @@ public sealed class JournalGuardTests : IDisposable
     [InlineData("ls $LOCALAPPDATA/OneNoteMcpOld/journal")]
     [InlineData("ls $LOCALAPPDATA/OneNoteMcp/journal-old")]
     [InlineData("ls $LOCALAPPDATA/OneNoteMcp/journal2")]
-    [InlineData("C:/Users/x/AppData/Local/OneNoteMcp/OneNoteMcp.exe --version")]
+    [InlineData("ls -l C:/Users/x/AppData/Local/OneNoteMcp/OneNoteMcp.exe")]
     [InlineData("ls C:/Data/Moved/journal-old C:/Data/Moved/journal2 C:/Data/Moved")]
     [InlineData("grep -rn journal src/OneNoteMcp.Core/Journal")]
     [InlineData("git commit -m \"the journal guard\"")]
