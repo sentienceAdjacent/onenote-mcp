@@ -409,9 +409,11 @@ public sealed class PendingWritesTests : IDisposable
             Assert.NotNull(processB.BlockedFor());
         }
 
-        // No further Begin, and the clock never moves: only the timed retry can free it.
-        Assert.True(await EventuallyAsync(() => processB.BlockedFor() is null));
-        Assert.False(File.Exists(path));
+        // No further Begin, and the clock never moves: only the timed retry can free it. Wait for the file itself: while
+        // something else holds it (a scanner), it can't be read, and then it can already read as not blocking although it
+        // is still there; its real last-write time is later than this fake clock's, for one (backlog 70).
+        Assert.True(await EventuallyAsync(() => !File.Exists(path)));
+        Assert.Null(processB.BlockedFor());
         Assert.Single(problems); // the failure is reported once, not at each retry
     }
 
