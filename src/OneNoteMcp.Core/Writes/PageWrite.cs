@@ -765,7 +765,8 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     /// <summary>
     /// The dialog lines for the new link targets not yet confirmed in this call (backlog 47; <see cref="LinkTargetGate"/>):
-    /// every new <c>file:</c> link and every new <c>onenote:</c> link to a network share. One whose target holds a control,
+    /// every new <c>file:</c> link and every new <c>onenote:</c> link to a network share, or to a local path whose links lead
+    /// off the local drives (backlog 67). One whose target holds a control,
     /// invisible or text-direction character is <see cref="ErrorCode.InvalidArgument"/>. Counts only in messages.
     /// </summary>
     private List<string> UnconfirmedLinks(string? readXml)

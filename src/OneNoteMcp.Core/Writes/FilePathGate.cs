@@ -202,6 +202,9 @@ public static class FilePathGate
     /// <summary>The most link hops one path may take; more, a cycle included, is <see cref="FilePathRefusal.TooManyLinks"/>.</summary>
     public const int MaxLinkHops = 8;
 
+    /// <summary>The real file system's link reader, for other gates that resolve a path as <see cref="Canonical(string, out FilePathRefusal)"/> does (<see cref="LinkTargetGate"/>).</summary>
+    internal static ILinkReader FileSystem => FileSystemLinks.Instance;
+
     /// <summary>Reads a link's immediate target, for <see cref="Canonical(string, ILinkReader, out FilePathRefusal)"/>; a seam for tests.</summary>
     internal interface ILinkReader
     {
