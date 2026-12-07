@@ -104,6 +104,16 @@ Quick lens, iteration 0 (2026-12-07). Verdicts checked against the code by the b
 | 5 | `/report/*` in `run_worker_first` makes report page views count toward the Worker's request limit, unlike the design's sentence | low | 100,000 requests a day against a handful of report views; the fix (an assets rewrite rule) is not a direct correction | rejected (low, unlikely to matter); noted for Phill |
 | 6 | (build lead) `docs/site-setup.md`: a local interactive `wrangler deploy` writes the provisioned namespace ID into `wrangler.jsonc` | low | wrangler 4.171.0 `provisionBindings` writes IDs back when not CI | patch: one line telling the owner to discard that change |
 
+Security review (coordinator, 2026-12-07, PR open). Verdict: medium, real: a report that became not found kept its KV last-good copy, so a later GitHub failure could serve its deleted content as stale.
+
+| # | Finding | Verdict | Evidence | Route |
+|---|---------|---------|----------|-------|
+| S1 | `cache.ts` `cached()`: a not-found load leaves `cache:<key>` in KV | medium | the null branch only wrote the Cache API; the next upstream failure read KV and returned the old report | patch: a not-found result deletes the KV copy; tests in `live.test.ts` (cached() and an ok, gone, down report sequence) |
+| S2 | A stored copy had no age limit | medium | `readStored` returned any v1 copy however old | patch: `STALE_MAX_MS` = 7 days; an older copy is deleted and not served; boundary test |
+| S3 | Reports fell back to stale on any upstream failure, 4xx included | medium | 401/403/429 from the token mint or the issue read meant the copy was served after access or visibility changed | patch: `CacheDeps.staleOn`; reports pass `isOutage` (GitHub 5xx or network `GitHubError(0)` only); lists keep the wider rule; tests for 401/403/404/429 vs 0/500/503 |
+
+Checks after the patch: `npm test` in `worker/` 96/96, `npx tsc --noEmit` clean.
+
 ## Design Notes
 
 - **Replies "only from Phill and the bot":** kept as a rule, not a login: a `User` with `author_association` `OWNER` or `MEMBER`, or a comment whose `performed_via_github_app.id` equals `GITHUB_APP_ID`. No personal login is committed. Risk: GitHub can show a private org member as `CONTRIBUTOR`; the Verify run checks it on the live preview.

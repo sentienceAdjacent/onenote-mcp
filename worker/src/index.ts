@@ -1,5 +1,5 @@
 import type { Env } from './env';
-import { cached, defaultCache, MissingCredentialsError, type CacheDeps } from './cache';
+import { cached, defaultCache, isOutage, MissingCredentialsError, type CacheDeps } from './cache';
 import { GitHubError, getInstallationToken } from './github-app';
 import { backlogRows, bugsRows, getReport, listOpenIssues } from './issues';
 
@@ -93,7 +93,8 @@ async function report(url: URL, env: Env): Promise<Response> {
     'report:' + number,
     async () => getReport(env.GITHUB_REPO, await token(env), number, env.GITHUB_APP_ID ?? '', env.SITE_KV),
     (data) => ({ ...data }),
-    deps(url, env),
+    // A 4xx can mean the report's access or visibility changed: never show its old content then.
+    { ...deps(url, env), staleOn: isOutage },
   );
 }
 

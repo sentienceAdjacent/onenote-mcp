@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Env } from '../src/env';
-import { cached, FRESH_SECONDS, KV_REWRITE_MS, kvCacheKey } from '../src/cache';
+import { cached, FRESH_SECONDS, isOutage, KV_REWRITE_MS, kvCacheKey, STALE_MAX_MS } from '../src/cache';
 import { GitHubError, resetTokenCache } from '../src/github-app';
 import { backlogRows, bugsRows, isShownReply, MAX_PAGES, nextLink, plainStatus, type GitHubIssue } from '../src/issues';
 import { readReportRecord, reportRecordKey, writeReportRecord } from '../src/reports';
@@ -35,6 +35,11 @@ class FakeKV {
     if (this.failPut) throw new Error('kv put down');
     this.puts.push(key);
     this.store.set(key, value);
+  }
+  deletes: string[] = [];
+  async delete(key: string): Promise<void> {
+    this.deletes.push(key);
+    this.store.delete(key);
   }
 }
 
@@ -402,6 +407,42 @@ describe('cached()', () => {
     ).rejects.toBeInstanceOf(GitHubError);
   });
 
+  it('a not-found result deletes the stored copy, so a later failure is not answered with it', async () => {
+    const kv = new FakeKV();
+    kv.store.set('cache:k', JSON.stringify({ v: 1, saved: '2026-12-06T00:00:00Z', data: 'old' }));
+    const now = Date.parse('2026-12-07T00:00:00Z');
+    expect(await cached('k', async () => null, { kv: kv as unknown as KVNamespace, origin, now: () => now })).toEqual({ found: false });
+    expect(kv.store.has('cache:k')).toBe(false);
+    await expect(
+      cached('k', async () => { throw new GitHubError(503); }, { kv: kv as unknown as KVNamespace, origin, now: () => now }),
+    ).rejects.toBeInstanceOf(GitHubError);
+  });
+
+  it('serves a stored copy up to 7 days old, and drops an older one', async () => {
+    const kv = new FakeKV();
+    const saved = Date.parse('2026-12-01T00:00:00Z');
+    kv.store.set('cache:k', JSON.stringify({ v: 1, saved: new Date(saved).toISOString(), data: 'old' }));
+    const fail = async () => { throw new GitHubError(503); };
+    const at = (now: number) => cached('k', fail, { kv: kv as unknown as KVNamespace, origin, now: () => now });
+    expect(await at(saved + STALE_MAX_MS)).toMatchObject({ found: true, data: 'old', stale: true });
+    expect(kv.deletes).toEqual([]);
+    await expect(at(saved + STALE_MAX_MS + 1)).rejects.toBeInstanceOf(GitHubError);
+    expect(kv.deletes).toEqual(['cache:k']);
+    expect(kv.store.has('cache:k')).toBe(false);
+  });
+
+  it('staleOn narrows which failures may use the stored copy', async () => {
+    const kv = new FakeKV();
+    kv.store.set('cache:k', JSON.stringify({ v: 1, saved: '2026-12-06T00:00:00Z', data: 'old' }));
+    const deps = { kv: kv as unknown as KVNamespace, origin, now: () => Date.parse('2026-12-07T00:00:00Z'), staleOn: isOutage };
+    for (const status of [401, 403, 404, 429]) {
+      await expect(cached('k', async () => { throw new GitHubError(status); }, deps)).rejects.toBeInstanceOf(GitHubError);
+    }
+    for (const status of [0, 500, 503]) {
+      expect(await cached('k', async () => { throw new GitHubError(status); }, deps)).toMatchObject({ stale: true });
+    }
+  });
+
   it('a not-found result is cached in the Cache API only', async () => {
     const kv = new FakeKV();
     const load = vi.fn(async () => null);
@@ -542,5 +583,40 @@ describe('GET /api/report/<n>', () => {
     const stale = (await (await call('/api/report/12', makeEnv(kv))).json()) as Record<string, unknown>;
     expect(stale).toEqual({ ...good, stale: true });
     expect((await call('/api/report/12', makeEnv())).status).toBe(502);
+  });
+
+  it.each([401, 403, 429])('GitHub %s on a report gives 502, never the stored copy', async (status) => {
+    const kv = new FakeKV();
+    let refused = false;
+    mockGitHub(routes(() => (refused ? new Response('no', { status }) : Response.json(issue(12, ['from-site'])))));
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(200);
+    cache.store.clear();
+    refused = true;
+    const response = await call('/api/report/12', makeEnv(kv));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: 'unavailable' });
+  });
+
+  it('a report that became not found is not served stale on a later outage', async () => {
+    const kv = new FakeKV();
+    let phase: 'ok' | 'gone' | 'down' = 'ok';
+    mockGitHub(
+      routes(() =>
+        phase === 'ok'
+          ? Response.json(issue(12, ['from-site']))
+          : phase === 'gone'
+            ? new Response('gone', { status: 404 })
+            : new Response('down', { status: 503 }),
+      ),
+    );
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(200);
+    expect(kv.store.has('cache:report:12')).toBe(true);
+    cache.store.clear();
+    phase = 'gone';
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(404);
+    expect(kv.store.has('cache:report:12')).toBe(false);
+    cache.store.clear();
+    phase = 'down';
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(502);
   });
 });
