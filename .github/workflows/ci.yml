@@ -46,3 +46,7 @@ jobs:
 
       - name: Validate staged plugin
         run: claude plugin validate --strict dist/stage/onenote-com-mcp
+
+      # The guide-only plugin the desktop app installs from the marketplace (#278), checked in as generated.
+      - name: Validate guide plugin
+        run: claude plugin validate --strict guide-plugin

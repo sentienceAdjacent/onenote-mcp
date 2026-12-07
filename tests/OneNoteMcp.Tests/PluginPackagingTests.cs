@@ -234,6 +234,7 @@ public sealed class PluginPackagingTests
             "dotnet test tests/OneNoteMcp.Tests --no-build -c Release",
             "dotnet test tests/OneNoteMcp.Integration --no-build -c Release",
             "pwsh -NoProfile -File scripts/pack-plugin.ps1",
+            "claude plugin validate --strict guide-plugin",
         })
         {
             Assert.Contains(line, ci, StringComparison.Ordinal);

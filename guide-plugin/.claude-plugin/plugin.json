@@ -1,0 +1,12 @@
+{
+  "name": "onenote-com-mcp-guide",
+  "displayName": "OneNote MCP guide",
+  "description": "The OneNote MCP guide for the Claude desktop app's chat: how to use the onenote-com-mcp desktop extension's tools safely. Claude Code users don't need it: the onenote-com-mcp plugin carries the guide.",
+  "author": {
+    "name": "sentienceAdjacent",
+    "url": "https://github.com/sentienceAdjacent"
+  },
+  "homepage": "https://github.com/sentienceAdjacent/onenote-mcp",
+  "repository": "https://github.com/sentienceAdjacent/onenote-mcp",
+  "version": "0.13.0-rc.1"
+}

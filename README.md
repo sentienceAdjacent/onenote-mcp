@@ -252,7 +252,7 @@ Only preview builds (`0.x` prereleases) exist so far.
 
 If you added `sentienceAdjacent/onenote-mcp` as a marketplace before, first run `/plugin uninstall onenote-mcp@onenote-mcp` and `/plugin marketplace remove onenote-mcp`. If you have the plugin under its earlier name, `onenote`, see [Moving from `onenote`](#moving-from-onenote) first.
 
-This installs the MCP server and fetches the matching pre-built `OneNoteMcp.exe` from GitHub Releases, pinned by SHA-256. No .NET SDK is needed. Updates come from `/plugin marketplace update sentienceadjacent`. The catalog lives in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins), and its tools appear as `mcp__plugin_onenote-com-mcp_desktop__*`.
+This installs the MCP server and fetches the matching pre-built `OneNoteMcp.exe` from GitHub Releases, pinned by SHA-256. No .NET SDK is needed. Updates come from `/plugin marketplace update sentienceadjacent`. The catalog lives in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins), and its tools appear as `mcp__plugin_onenote-com-mcp_desktop__*`. The same marketplace lists `onenote-com-mcp-guide`, the guide alone for the Claude desktop app's chat: don't install it in Claude Code, where the plugin already carries the guide.
 
 ### Claude desktop app
 
@@ -270,7 +270,13 @@ The Claude desktop app installs the server as an extension, `onenote-com-mcp.mcp
 
 Its **Configure** page has the "Keep colours on a dark page background" switch (on unless you turn it off; see [How it works](#how-it-works)). For this extension the switch is the setting: `keepColoursInDarkMode` in `settings.json` is ignored. The same page lists the tools under "Tool permissions", where the app may ask you to approve each call; that is the app's own check. Writing to a notebook also needs your write grant, which the [permission form](#write-grants) asks for in the chat.
 
-The desktop app's chat doesn't load the plugin's `guide` skill or the one the server serves (see [Other MCP clients](#other-mcp-clients)). Instead, new releases carry the guide as a skill you upload yourself: download `onenote-com-mcp-guide.zip` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases) and add it under Customize > Skills, with code execution turned on. Don't unzip it.
+The desktop app's chat doesn't load the Claude Code plugin's `guide` skill or the one the server serves (see [Other MCP clients](#other-mcp-clients)). It gets the guide from its own small plugin, `onenote-com-mcp-guide`, which updates itself with each release:
+
+1. In the app, open **Customize > Plugins**, choose **Add > Add marketplace** and enter `sentienceAdjacent/plugins`.
+2. Add the **onenote-com-mcp-guide** plugin from that marketplace.
+3. After a new release, open the marketplace's **⋯** menu and choose **Check for updates** to get the new guide. (The app offers **Sync automatically** only for repositories the Claude GitHub App can reach, which a marketplace you don't own isn't.)
+
+If the app says that 1 plugin failed validation, that is expected: the marketplace also lists `onenote-com-mcp`, the Claude Code plugin, which the desktop chat can't use. The guide still installs. If you uploaded `onenote-com-mcp-guide.zip` under Customize > Skills before, remove that skill, so the guide doesn't show twice. Claude Code users skip all this: their plugin carries the guide. Releases still carry `onenote-com-mcp-guide.zip`, the same guide as a skill to upload, for other clients that take skill uploads.
 
 ### Moving from `onenote`
 
@@ -414,7 +420,7 @@ Follow these steps in order, and stop to report to the user if any check fails. 
    Then check the hash: `(Get-FileHash (Join-Path $folder '<file>') -Algorithm SHA256).Hash -eq (Get-Content (Join-Path $folder '<file>.sha256')).Split(' ')[0]` must print `True`.
    If the user already has the plugin or the desktop extension under its earlier name, `onenote`, remove that first and never purge it ([Moving from `onenote`](https://github.com/sentienceAdjacent/onenote-mcp#moving-from-onenote)): run `claude plugin uninstall onenote@sentienceadjacent`, or ask the user to remove the old "OneNote MCP" extension in **Settings > Desktop app > Extensions**. Otherwise both stay installed side by side.
    - **Claude Code plugin:** run `claude plugin marketplace add sentienceAdjacent/plugins` and then `claude plugin install onenote-com-mcp@sentienceadjacent` in a shell (the user can type `/plugin marketplace add sentienceAdjacent/plugins` and `/plugin install onenote-com-mcp@sentienceadjacent` in Claude Code instead). Ask the user to restart Claude Code so the tools load.
-   - **Claude desktop app:** download and check `onenote-com-mcp.mcpb` and `onenote-com-mcp.mcpb.sha256` as above. You can't install it yourself: open the folder for the user (`explorer.exe $folder`) and ask them to open **Settings > Desktop app > Extensions** in the Claude desktop app, drag `onenote-com-mcp.mcpb` onto that page (double-clicking the file doesn't work), accept the warning that the extension isn't signed, and then quit the app fully and start it again.
+   - **Claude desktop app:** download and check `onenote-com-mcp.mcpb` and `onenote-com-mcp.mcpb.sha256` as above. You can't install it yourself: open the folder for the user (`explorer.exe $folder`) and ask them to open **Settings > Desktop app > Extensions** in the Claude desktop app, drag `onenote-com-mcp.mcpb` onto that page (double-clicking the file doesn't work), accept the warning that the extension isn't signed, and then quit the app fully and start it again. Then ask them to add the guide: **Customize > Plugins**, **Add > Add marketplace** `sentienceAdjacent/plugins`, add **onenote-com-mcp-guide**, and after each new release choose **Check for updates** in that marketplace's menu ([Claude desktop app](https://github.com/sentienceAdjacent/onenote-mcp#claude-desktop-app)).
    - **Other MCP clients, or Claude Code without the plugin:** download and check `OneNoteMcp.exe` and `OneNoteMcp.exe.sha256` as above. Then register it: `claude mcp add --scope user onenote -- "<folder>\OneNoteMcp.exe"` in Claude Code, or for another client a stdio server entry such as `{ "mcpServers": { "onenote": { "command": "<folder>\\OneNoteMcp.exe" } } }` in its MCP config. Ask the user to restart the client.
    - **From source:** check that `dotnet --list-sdks` lists a 10.0 SDK, then run `git clone https://github.com/sentienceAdjacent/onenote-mcp`, `cd onenote-mcp` and `dotnet publish src/OneNoteMcp.Server -c Release -r win-x64 -o publish`, register `publish\OneNoteMcp.exe` as in the previous route, and ask the user to restart the client.
 4. Verify, after the user has restarted the client: call `get_hierarchy` through the client's own tools (the default scope is `notebooks`). It should list the user's notebooks. For the Claude desktop app, ask the user to type "list my OneNote notebooks" in a new chat there. Don't start `OneNoteMcp.exe` yourself to check it: the test is that the client loads it.
@@ -462,7 +468,7 @@ Issues and pull requests are welcome. Every pull request needs the contributor a
 
 ## Cutting a release (maintainers)
 
-1. **Bump `<Version>`** in `Directory.Build.props`, in a PR. Use a new string every time, with a prerelease suffix for candidates (`0.4.0-rc.1`, `0.4.0-rc.2`, then `0.4.0`). Never reuse one: users who already have a version never download it again, even when it was rebuilt.
+1. **Bump `<Version>`** in `Directory.Build.props`, in a PR, and in the same PR run `pwsh -File scripts/pack-guide.ps1 -Plugin` so `guide-plugin/.claude-plugin/plugin.json` carries the new version (a unit test fails until it does). Use a new string every time, with a prerelease suffix for candidates (`0.4.0-rc.1`, `0.4.0-rc.2`, then `0.4.0`). Never reuse one: users who already have a version never download it again, even when it was rebuilt.
 2. **Merge** the PR to `main`.
 3. **Tag** the merge commit `v<Version>` and push the tag:
 
@@ -474,7 +480,7 @@ Issues and pull requests are welcome. Every pull request needs the contributor a
 `.github/workflows/release.yml` then:
 
 - refuses the tag unless it is exactly `v<Version>` and its commit is on `main`, before building anything. It also refuses a version that already has a release;
-- reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing), and packs the desktop guide skill with `scripts/pack-guide.ps1`;
+- reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin and on `guide-plugin`, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing), and packs the desktop guide skill with `scripts/pack-guide.ps1`;
 - publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote-com-mcp.mcpb`, the guide skill `onenote-com-mcp-guide.zip`, and a `.sha256` for each. It downloads them back and checks the hashes.
 
 **Then pin the catalog:** run the `sync` workflow in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins) with `gh workflow run sync -R sentienceAdjacent/plugins`. Its daily run is only a backstop: GitHub pauses scheduled workflows in a public repo after 60 days without activity (re-enable it from the Actions tab). It checks the new zip against its `.sha256` and commits the pin to that repo's `main`. The pin only moves forward by semver, so an older release never replaces a newer one.
