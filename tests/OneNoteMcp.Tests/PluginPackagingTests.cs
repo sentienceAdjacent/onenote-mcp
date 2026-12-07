@@ -98,9 +98,16 @@ public sealed class PluginPackagingTests
         Assert.False(option.TryGetProperty("required", out _), "keep_colours_in_dark_mode must not be required.");
 
         var env = ReadJson(McpConfig).GetProperty("mcpServers").GetProperty("desktop").GetProperty("env");
-        var entry = Assert.Single(env.EnumerateObject());
-        Assert.Equal(Core.Settings.SettingsStore.KeepColoursVariable, entry.Name);
-        Assert.Equal("${user_config.keep_colours_in_dark_mode}", entry.Value.GetString());
+        Assert.Equal("${user_config.keep_colours_in_dark_mode}", env.GetProperty(Core.Settings.SettingsStore.KeepColoursVariable).GetString());
+    }
+
+    [Fact]
+    public void McpConfig_TellsTheServerItRunsInThePlugin_SoItServesNoSecondGuide()
+    {
+        // AD-15: the plugin ships its own guide skill, so its server must not serve the guide over MCP too.
+        var env = ReadJson(McpConfig).GetProperty("mcpServers").GetProperty("desktop").GetProperty("env");
+        Assert.Equal("1", env.GetProperty(Server.GuideSkill.PluginVariable).GetString());
+        Assert.Equal(["ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE", "ONENOTE_MCP_PLUGIN"], env.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
     }
 
     [Fact]
@@ -292,6 +299,14 @@ public sealed class PluginPackagingTests
         var description = Assert.Single(lines[1..Array.IndexOf(lines, "---", 1)], l => l.StartsWith("description:", StringComparison.Ordinal));
         var text = description["description:".Length..].Trim();
         Assert.True(text.Length <= 1024, $"{GuideSkill}'s description is {text.Length} characters; the limit is 1,024.");
+    }
+
+    [Fact]
+    public void GuideSkill_SaysNoDialogAsksForATypedName()
+    {
+        // #254 and #255 made the write and permanent-delete confirmations one click, in the dialogs and the form (entry 14).
+        var stale = new Regex(@"type (its|the object's|the notebook's) name|typed another name", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        Assert.All(GuideSkillTexts(), text => Assert.DoesNotMatch(stale, text));
     }
 
     [Fact]

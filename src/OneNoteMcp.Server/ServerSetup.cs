@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Extensions.Apps;
+using ModelContextProtocol.Extensions.Skills;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OneNoteMcp.Com;
@@ -58,8 +59,13 @@ public static class ServerSetup
         return logging;
     }
 
-    public static IMcpServerBuilder AddOneNoteMcp(this IServiceCollection services)
+    /// <param name="services">The service collection.</param>
+    /// <param name="environment">Reads <see cref="GuideSkill.PluginVariable"/> only (AD-15), so tests can pick whether the
+    /// guide is served; <see cref="Environment.GetEnvironmentVariable(string)"/> when null. The other environment reads here
+    /// still use the process environment.</param>
+    public static IMcpServerBuilder AddOneNoteMcp(this IServiceCollection services, Func<string, string?>? environment = null)
     {
+        environment ??= Environment.GetEnvironmentVariable;
         // Read side of settings.json (AD-10): every Read() re-reads the file, so one instance serves the process.
         // Backlog 13: the OneDrive folders, read from the registry and environment at most every 30 s, for the protected-by-path
         // rule (reads, writes, snapshots) and the export-root guard (which also refuses a root too close to a OneDrive folder).
@@ -343,7 +349,12 @@ public static class ServerSetup
             oneDrive: sp.GetRequiredService<OneDriveAccounts>().Current));
 
         var builder = services
-            .AddMcpServer(o => o.ServerInfo = new Implementation { Name = ServerName, Version = Version })
+            .AddMcpServer(o =>
+            {
+                o.ServerInfo = new Implementation { Name = ServerName, Version = Version };
+                // AD-15: the guide's must-know rules, on every connection.
+                o.ServerInstructions = ServerInstructions.Text;
+            })
             .WithTools<GetHierarchyTool>(EnvelopeJson.Options)
             .WithTools<GetHierarchyParentTool>(EnvelopeJson.Options)
             .WithTools<GetSpecialLocationTool>(EnvelopeJson.Options)
@@ -385,6 +396,12 @@ public static class ServerSetup
             .WithTools<PermissionTools>(EnvelopeJson.Options)
             .WithResources([PermissionForm.Resource()])
             .WithMcpApps();
+
+        // AD-15: the guide as an MCP skill, unless the plugin serves its own (ONENOTE_MCP_PLUGIN=1).
+        if (GuideSkill.Serves(environment))
+        {
+            builder = builder.WithSkillPackages([GuideSkill.Package()]);
+        }
 
         // Story 2.14 (AD-9): every input schema says up front that undeclared names are refused, and every call's
         // arguments are checked against its tool's schema before the SDK binds them.
