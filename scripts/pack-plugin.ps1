@@ -1,18 +1,18 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Builds the Claude Code plugin zip: dist/onenote-<ver>-win-x64.zip.
+  Builds the Claude Code plugin zip: dist/onenote-com-mcp-<ver>-win-x64.zip.
 
 .DESCRIPTION
   Publishes OneNoteMcp.exe (self-contained, single-file, win-x64), stages it with plugin/,
   writes <Version> from Directory.Build.props into the staged plugin.json, and zips the
-  staged plugin root. Writes the zip's SHA-256 beside it as dist/onenote-<ver>-win-x64.zip.sha256
+  staged plugin root. Writes the zip's SHA-256 beside it as dist/onenote-com-mcp-<ver>-win-x64.zip.sha256
   (sha256sum format: "<hex>  <file name>"), and prints the zip path and the hash. The release
   workflow (.github/workflows/release.yml) runs it and uploads exactly these bytes.
 
   <Version> is semver, optionally with a prerelease suffix (0.4.0-rc.1). No build metadata.
 
-  Validate the staged plugin with: claude plugin validate --strict dist/stage/onenote
+  Validate the staged plugin with: claude plugin validate --strict dist/stage/onenote-com-mcp
 #>
 [CmdletBinding()]
 param(
@@ -26,7 +26,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'src/OneNoteMcp.Server/OneNoteMcp.Server.csproj'
 $dist = Join-Path $root 'dist'
 $publishDir = Join-Path $dist 'publish'
-$stageDir = Join-Path $dist 'stage/onenote'
+$stageDir = Join-Path $dist 'stage/onenote-com-mcp'
 
 function Invoke-Native([string]$what, [scriptblock]$call) {
     $output = & $call
@@ -43,7 +43,7 @@ $version = "$version".Trim()
 $versionPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$'
 if ($version -cnotmatch $versionPattern) { throw "Unexpected <Version> '$version': expected semver, optionally with a prerelease suffix." }
 
-$zipName = "onenote-$version-win-x64.zip"
+$zipName = "onenote-com-mcp-$version-win-x64.zip"
 $zip = Join-Path $dist $zipName
 $shaFile = "$zip.sha256"
 

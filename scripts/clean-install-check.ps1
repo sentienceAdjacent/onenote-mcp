@@ -13,7 +13,7 @@
   Each phase snapshots:
     - every file and folder under %APPDATA%\OneNoteMcp and %LOCALAPPDATA%\OneNoteMcp (recursively);
     - the top-level listing of %APPDATA% and %LOCALAPPDATA% (their parents);
-    - every file under the plugin's install folder, %USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote,
+    - every file under the plugin's install folder, %USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp,
       which purge must leave alone.
 
   After compares the two snapshots and prints counts and PASS or FAIL only: never a path, a file name or any file
@@ -40,7 +40,7 @@ param(
     # The pending-write records do the same without ONENOTE_MCP_PENDING_WRITES_DIR (a 'pending-writes' folder).
     [string]$AppDataRoot = [Environment]::GetFolderPath('ApplicationData'),
     [string]$LocalAppDataRoot = [Environment]::GetFolderPath('LocalApplicationData'),
-    [string]$PluginRoot = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude\plugins\cache\sentienceadjacent\onenote')
+    [string]$PluginRoot = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude\plugins\cache\sentienceadjacent\onenote-com-mcp')
 )
 
 $ErrorActionPreference = 'Stop'

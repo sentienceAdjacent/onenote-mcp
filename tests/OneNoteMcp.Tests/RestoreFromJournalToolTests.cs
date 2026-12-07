@@ -498,6 +498,19 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     }
 
     [Fact]
+    public async Task APermanentDeletesPageEntry_UnderTheToolsOldName_StillRestores()
+    {
+        // #275 renamed permanently_delete_hierarchy_object to permanently_delete_object. Entries written before keep the
+        // old name in operation, which restore never reads.
+        var entryId = WriteEntry(Plain() with { Operation = "permanently_delete_hierarchy_object", OperationClass = nameof(OperationClass.PermanentDelete) });
+
+        var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(SectionId, Assert.Single(gateway.CreateCalls).SectionId);
+        Assert.Equal(NewId, restored.GetProperty("meta").GetProperty("pageId").GetString());
+    }
+
+    [Fact]
     public async Task AnExistingRecovered_IsUsedAsFound_AndOneInAGroupDoesntCount()
     {
         var entryId = await EntryAsync(SectionId);
@@ -2112,7 +2125,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         gateway.Parents[PageId] = sectionId;
         gateway.Pages[PageId] = xml;
         var written = await new PageSnapshot(gateway, new JournalStore(Store.Read), clock, copies)
-            .TakeAsync(new PageSnapshotRequest("snapshot", "permanently_delete_hierarchy_object", OperationClass.PermanentDelete, PageId, xml, new Protection([]), CopyFiles: true), Ct);
+            .TakeAsync(new PageSnapshotRequest("snapshot", "permanently_delete_object", OperationClass.PermanentDelete, PageId, xml, new Protection([]), CopyFiles: true), Ct);
         gateway.Calls.Clear();
         gateway.PageCalls.Clear();
         return written.EntryId.ToString("D");

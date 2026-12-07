@@ -64,6 +64,20 @@ public sealed class ListJournalToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AnEntryUnderThePermanentDeleteToolsOldName_IsListedAsWritten()
+    {
+        // #275 renamed permanently_delete_hierarchy_object to permanently_delete_object; entries written before keep the
+        // old name in operation, and the listing shows what the entry says.
+        var old = Write(Plain(1) with { Operation = "permanently_delete_hierarchy_object", OperationClass = "PermanentDelete" });
+
+        var entry = Assert.Single(Entries(Grants.Ok(await h.ListJournal())));
+
+        Assert.Equal(old.EntryId, Id(entry));
+        Assert.Equal("permanently_delete_hierarchy_object", entry.GetProperty("operation").GetString());
+        Assert.Equal("page", entry.GetProperty("snapshotKind").GetString());
+    }
+
+    [Fact]
     public async Task AnEntryWithoutTheOptionalMembers_HasEveryMemberTheOutputSchemaRequires()
     {
         // Nulls are omitted on the wire, so a required null member would make a validating client refuse the result.

@@ -28,7 +28,7 @@
       "navigate_to_url",
       "open_notebook",
       "open_package",
-      "permanently_delete_hierarchy_object",
+      "permanently_delete_object",
       "publish",
       "quick_filing",
       "read_result",
@@ -67,7 +67,7 @@
       "navigate_to_url",
       "open_notebook",
       "open_package",
-      "permanently_delete_hierarchy_object",
+      "permanently_delete_object",
       "publish",
       "quick_filing",
       "read_result",
@@ -109,7 +109,7 @@
       "navigate_to_url",
       "open_notebook",
       "open_package",
-      "permanently_delete_hierarchy_object",
+      "permanently_delete_object",
       "publish",
       "quick_filing",
       "read_result",
@@ -149,7 +149,7 @@
       "navigate_to_url",
       "open_notebook",
       "open_package",
-      "permanently_delete_hierarchy_object",
+      "permanently_delete_object",
       "publish",
       "quick_filing",
       "read_result",
@@ -2138,7 +2138,7 @@
       }
     },
     {
-      "name": "permanently_delete_hierarchy_object",
+      "name": "permanently_delete_object",
       "inputSchema": {
         "type": "object",
         "properties": {

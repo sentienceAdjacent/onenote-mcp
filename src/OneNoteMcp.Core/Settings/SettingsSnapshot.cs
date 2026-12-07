@@ -347,7 +347,7 @@ public sealed class SettingsSnapshot
     /// </summary>
     public const string NewerSchemaUserAction =
         "A newer version of OneNoteMcp wrote settings.json, so this server can't write. Ask the user to update OneNoteMcp "
-        + "(the onenote plugin) and restart the client. Don't edit settings.json.";
+        + "(the onenote-com-mcp plugin) and restart the client. Don't edit settings.json.";
 
     /// <summary>
     /// Throws <see cref="ErrorCode.SettingsInvalid"/> when the file is invalid or newer than this server (AD-10). A newer

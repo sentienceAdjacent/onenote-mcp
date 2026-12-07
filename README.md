@@ -56,7 +56,7 @@ A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the
 | `rename_hierarchy_object` | renames a section, section group or notebook (for a notebook, the name OneNote shows; its folder keeps its name), with `create_section`'s name rules. A name another section or section group under the same parent already uses, or another open notebook's name, is refused. A page is renamed by editing its title. Locked sections, and section groups in a notebook stored on OneDrive (whose rename never reached OneDrive in testing), are refused: rename those in OneNote. Each rename first saves the node's hierarchy to the recovery journal, then re-reads it. Renaming a password-protected section ends its read grant, so you're asked again. Renaming a section group that holds one ends it too. A rename that would move a section onto a location where you hold a read grant (for example where a granted section was before it was renamed) is refused, so a rename can never hand one section's grant to another. Claude calls it only when you ask to rename something. It needs the same write grant as `create_page`. |
 | `reorder_hierarchy_children` | puts the sections and section groups of a notebook or section group, or the pages of a section, in a new order. Claude must list every child once, so nothing is left out or moved to another parent; sections stay before section groups, and a page moves with its subpages. The notebook list itself can't be reordered. Each reorder first saves the parent's hierarchy to the recovery journal, then re-reads it. Claude calls it only when you ask to reorder or sort. It needs the same write grant as `create_page`. |
 | `delete_hierarchy_object` | moves a page, section or section group to its notebook's recycle bin, where you can restore it in OneNote. A page goes to Deleted Pages under a new ID (returned as `meta.recycleBinId`; the warning `recycleBinIdMissing` means it couldn't be told apart, and the delete still happened); a section keeps its ID; a section group dissolves, its sections going to the recycle bin one by one. It needs the notebook's write grant, and saves a recovery-journal entry first: a page's can be restored as a new copy with `restore_from_journal`, while a section's or group's only records its layout. A notebook, a page in a password-protected section (delete it permanently instead: here, which needs your read grant for the section, or in OneNote), a page with subpages (delete those first), a locked section or a group holding one, and anything already in the recycle bin are refused. |
-| `permanently_delete_hierarchy_object` | deletes a page, a section or an empty section group for good, skipping the recycle bin, checked against the version Claude last read (`StaleWrite` otherwise). Besides the notebook's write grant it needs your confirmation: a dialog (in the Claude desktop app's chat, the [permission form](#write-grants)) names what will go and asks you to confirm that one delete with one click, unless you've given the notebook a [permanent-delete grant](#permanent-delete-grants). A copy is kept first: a page in the recovery journal; a section as a OneNote [backup](#backups) file plus each of its pages in the journal (each restorable as a new page with `restore_from_journal`); an empty group as a journal record. If the backup can't be made, nothing is deleted; OneNote can't back up an empty section, so one is refused (delete it to the recycle bin instead). A section already in the recycle bin can be deleted this way. Notebooks, password-protected sections, groups that hold anything, a page in the recycle bin and Deleted Pages (empty the recycle bin in OneNote), and a page with subpages are refused. A page in a password-protected section also needs your read grant for that section, given before the call (Claude reads the page first, which asks): without it nothing is deleted and no dialog is shown, even with a permanent-delete grant. Claude calls it only when you explicitly ask to delete something permanently. |
+| `permanently_delete_object` | deletes a page, a section or an empty section group for good, skipping the recycle bin, checked against the version Claude last read (`StaleWrite` otherwise). Besides the notebook's write grant it needs your confirmation: a dialog (in the Claude desktop app's chat, the [permission form](#write-grants)) names what will go and asks you to confirm that one delete with one click, unless you've given the notebook a [permanent-delete grant](#permanent-delete-grants). A copy is kept first: a page in the recovery journal; a section as a OneNote [backup](#backups) file plus each of its pages in the journal (each restorable as a new page with `restore_from_journal`); an empty group as a journal record. If the backup can't be made, nothing is deleted; OneNote can't back up an empty section, so one is refused (delete it to the recycle bin instead). A section already in the recycle bin can be deleted this way. Notebooks, password-protected sections, groups that hold anything, a page in the recycle bin and Deleted Pages (empty the recycle bin in OneNote), and a page with subpages are refused. A page in a password-protected section also needs your read grant for that section, given before the call (Claude reads the page first, which asks): without it nothing is deleted and no dialog is shown, even with a permanent-delete grant. Claude calls it only when you explicitly ask to delete something permanently. |
 | `move_hierarchy_object` | moves a page to another section, or a section or section group to another notebook or section group, checked against the version Claude last read. It needs the write grant of every notebook it touches. A page gets a new ID and moves without its subpages, which stay behind as top-level pages. Nothing leaves a password-protected section this way: such a page, section, or a group holding one, is refused (move it in OneNote). A section or group can't go from a cloud (OneDrive or SharePoint) notebook into another notebook's section group in one step: move it to that notebook's root first. Both places are saved to the recovery journal first, as a record. Claude calls it only when you ask to move something. |
 | `merge_sections` | copies every page of one section to the end of another, in the same notebook or another, under the same grants as a move. The source section stays as it was; delete it afterwards if you want it gone. Merging twice makes a second set of copies. A password-protected source is refused; copies into a protected section stay encrypted. Claude calls it only when you ask to merge. |
 | `set_page_level` | makes a page a subpage (level 2 or 3) or a top-level page, with its own subpages moving by the same amount. A level that wouldn't sit under a parent page is refused, with which page is in the way. In a password-protected section it also needs your read grant. Claude calls it only when you ask. |
@@ -134,7 +134,7 @@ No tool can create a grant. `list_grants` shows them all, and the plugin blocks 
 
 ### Permanent-delete grants
 
-`permanently_delete_hierarchy_object` skips OneNote's recycle bin, so besides the notebook's write grant it needs your say-so for each delete:
+`permanently_delete_object` skips OneNote's recycle bin, so besides the notebook's write grant it needs your say-so for each delete:
 
 - **In Claude Code**, each permanent delete raises a one-click dialog that names what will go and where, and says the recovery journal keeps a copy for 30 days; nothing is typed. Accepting confirms this one delete only: nothing is stored, so the next permanent delete asks again, and Claude can never turn a confirmation into a lasting permission. Declining, cancelling, or a client that can't show dialogs deletes nothing, and the call fails with `PermanentDeleteNotGranted`.
 - **To skip the dialog in one notebook**, run `OneNoteMcp grant --permanent-delete "Notebook name"` in a terminal. It needs the notebook's write grant (it refuses a notebook without one), matches the notebook like `--write`, and grants only when you type `yes`; it refuses to run without an interactive terminal. There is no dialog that grants it. It's saved with the notebook's write grant in `settings.json` (`notebooks`), and `list_grants` shows it as its own row (kind `permanentDeleteNotebook`).
@@ -158,18 +158,18 @@ Without a grant, Claude can still list a protected section's pages by ID and las
 
 ### Where `OneNoteMcp` is
 
-A plugin or desktop app install doesn't put the exe on your PATH. The plugin's copy sits in its install folder, `%USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe` (the newest `<version>` folder). Run it by its full path, in quotes, and in PowerShell with `&` in front: `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" grant --read-section "Section name"`. The Claude desktop app's extension keeps it at `%APPDATA%\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe`: `& "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe" grant --read-section "Section name"`. When a read or write is refused, the error's `userAction` names the exact path of the exe that's running.
+A plugin or desktop app install doesn't put the exe on your PATH. The plugin's copy sits in its install folder, `%USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp\<version>\OneNoteMcp.exe` (the newest `<version>` folder). Run it by its full path, in quotes, and in PowerShell with `&` in front: `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp\<version>\OneNoteMcp.exe" grant --read-section "Section name"`. The Claude desktop app's extension keeps it at `%APPDATA%\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote-com-mcp\server\OneNoteMcp.exe`: `& "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote-com-mcp\server\OneNoteMcp.exe" grant --read-section "Section name"`. When a read or write is refused, the error's `userAction` names the exact path of the exe that's running.
 
 ## Recovery journal
 
 Before every write that changes or deletes something, the server saves what it is about to change to a local journal: one compressed file per entry, written before the change is made. If it can't be saved, the write doesn't run (`JournalFailed`). The write's result carries the entry's ID (`meta.journalEntryId`). What each write saves:
 
-- `update_page_content`, `delete_page_content`, and a page's `delete_hierarchy_object` or `permanently_delete_hierarchy_object`: the whole page, its XML and the images it has on this PC.
-- A page's `delete_hierarchy_object` or `permanently_delete_hierarchy_object` (a section's permanent delete's pages included), and a `delete_page_content` whose block holds an attachment or recording, also keep a copy of the page's attachments and recordings, read from where OneNote's own read of the page names them: directly in `%TEMP%`, in its `OneNote\16.0\Exported\{GUID}\DNT` subfolder (seen for a password-protected page), or in OneNote's default cache folder. `update_page_content` never copies them. The limits are 50 MB per file, 200 MB per entry and 500 MB for all the copies together, and a copy is never made if it would leave less than 1 GB free on the journal's drive. A file over a limit, or one that can't be read, is left out and the delete still goes through: the result's `filesNotKept` warning counts them by kind and reason. Copies never push out an entry.
+- `update_page_content`, `delete_page_content`, and a page's `delete_hierarchy_object` or `permanently_delete_object`: the whole page, its XML and the images it has on this PC.
+- A page's `delete_hierarchy_object` or `permanently_delete_object` (a section's permanent delete's pages included), and a `delete_page_content` whose block holds an attachment or recording, also keep a copy of the page's attachments and recordings, read from where OneNote's own read of the page names them: directly in `%TEMP%`, in its `OneNote\16.0\Exported\{GUID}\DNT` subfolder (seen for a password-protected page), or in OneNote's default cache folder. `update_page_content` never copies them. The limits are 50 MB per file, 200 MB per entry and 500 MB for all the copies together, and a copy is never made if it would leave less than 1 GB free on the journal's drive. A file over a limit, or one that can't be read, is left out and the delete still goes through: the result's `filesNotKept` warning counts them by kind and reason. Copies never push out an entry.
 - `rename_hierarchy_object` and `reorder_hierarchy_children`: the layout of the node or of the parent whose children move (names, IDs and order), not page content.
 - `move_hierarchy_object`: the layout of both places, where it was and where it goes. `merge_sections`: the destination's. `restore_from_recycle_bin`: where it goes. `set_page_level`, and `create_page` with `parentPageId`: the section's.
 - A section's or section group's `delete_hierarchy_object`: its layout. Its pages stay in OneNote's recycle bin.
-- A section's `permanently_delete_hierarchy_object`: each of its pages, one entry each (`meta.pageEntryIds`), then a OneNote [backup](#backups) of the whole section with its own entry. An empty section group's: a record of it.
+- A section's `permanently_delete_object`: each of its pages, one entry each (`meta.pageEntryIds`), then a OneNote [backup](#backups) of the whole section with its own entry. An empty section group's: a record of it.
 - `create_page` (without `parentPageId`), `create_section`, `create_section_group`, `create_notebook` and `restore_from_journal` only add, so they save nothing; `publish` and `open_package` change nothing in your notebooks.
 
 - **Undo.** To undo an edit it just made, Claude writes the old content back as a normal edit, so the page stays put and nothing is duplicated.
@@ -194,7 +194,7 @@ Before every write that changes or deletes something, the server saves what it i
 
 ### Backups
 
-Before `permanently_delete_hierarchy_object` deletes a section, OneNote publishes a copy of it as a plain `.one` section file into a `backups` folder inside the journal folder, named after its journal entry (`backups\20261107T101112123-<pid>-<guid>.one`). The delete runs only once that file is complete; if it can't be made, nothing is deleted (`BackupFailed`). OneNote won't publish a section with no pages, so an empty section can't be deleted permanently: delete it to the recycle bin instead.
+Before `permanently_delete_object` deletes a section, OneNote publishes a copy of it as a plain `.one` section file into a `backups` folder inside the journal folder, named after its journal entry (`backups\20261107T101112123-<pid>-<guid>.one`). The delete runs only once that file is complete; if it can't be made, nothing is deleted (`BackupFailed`). OneNote won't publish a section with no pages, so an empty section can't be deleted permanently: delete it to the recycle bin instead.
 
 - **How long.** A backup belongs to its entry: it counts toward `journal.maxSizeMB` with it and is pruned with it, so it's kept for 30 days by default (`journal.retentionDays`). A backup left without an entry, by a delete that failed after the backup or by a crash, goes once it's older than that.
 - **Where.** On this PC, outside OneDrive, unless you move the journal there with `journal.path`.
@@ -247,30 +247,39 @@ Only preview builds (`0.x` prereleases) exist so far.
 
 ```text
 /plugin marketplace add sentienceAdjacent/plugins
-/plugin install onenote@sentienceadjacent
+/plugin install onenote-com-mcp@sentienceadjacent
 ```
 
-If you added `sentienceAdjacent/onenote-mcp` as a marketplace before, first run `/plugin uninstall onenote-mcp@onenote-mcp` and `/plugin marketplace remove onenote-mcp`.
+If you added `sentienceAdjacent/onenote-mcp` as a marketplace before, first run `/plugin uninstall onenote-mcp@onenote-mcp` and `/plugin marketplace remove onenote-mcp`. If you have the plugin under its earlier name, `onenote`, see [Moving from `onenote`](#moving-from-onenote) first.
 
-This installs the MCP server and fetches the matching pre-built `OneNoteMcp.exe` from GitHub Releases, pinned by SHA-256. No .NET SDK is needed. Updates come from `/plugin marketplace update sentienceadjacent`. The catalog lives in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins), and its tools appear as `mcp__plugin_onenote_desktop__*`.
+This installs the MCP server and fetches the matching pre-built `OneNoteMcp.exe` from GitHub Releases, pinned by SHA-256. No .NET SDK is needed. Updates come from `/plugin marketplace update sentienceadjacent`. The catalog lives in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins), and its tools appear as `mcp__plugin_onenote-com-mcp_desktop__*`.
 
 ### Claude desktop app
 
-The Claude desktop app installs the server as an extension, `onenote.mcpb`, attached to newer releases (older ones don't have it). It holds the same `OneNoteMcp.exe` as the release.
+The Claude desktop app installs the server as an extension, `onenote-com-mcp.mcpb`, attached to newer releases (older ones don't have it). It holds the same `OneNoteMcp.exe` as the release.
 
-1. **Download** `onenote.mcpb` and `onenote.mcpb.sha256` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases). Previews are listed as prereleases.
+1. **Download** `onenote-com-mcp.mcpb` and `onenote-com-mcp.mcpb.sha256` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases). Previews are listed as prereleases.
 2. **Check the hash**, in PowerShell in the download folder. This prints `True`:
 
    ```powershell
-   (Get-FileHash onenote.mcpb -Algorithm SHA256).Hash -eq (Get-Content onenote.mcpb.sha256).Split(' ')[0]
+   (Get-FileHash onenote-com-mcp.mcpb -Algorithm SHA256).Hash -eq (Get-Content onenote-com-mcp.mcpb.sha256).Split(' ')[0]
    ```
 
-3. **Install** it in the app: open **Settings > Desktop app > Extensions** and drag `onenote.mcpb` onto the page ("Drag .MCPB or .DXT files here to install"). Double-clicking the file doesn't work: Windows doesn't open `.mcpb` files with the app.
+3. **Install** it in the app: open **Settings > Desktop app > Extensions** and drag `onenote-com-mcp.mcpb` onto the page ("Drag .MCPB or .DXT files here to install"). Double-clicking the file doesn't work: Windows doesn't open `.mcpb` files with the app.
 4. **Confirm.** The install page shows "OneNote MCP". The extension isn't signed, so the app warns: "Installing will grant this extension access to everything on your computer. Any developer information shown has not been verified by Anthropic. Ensure you trust the source of this extension before installation." Install it if you trust this repository, then quit the app fully and start it again.
 
 Its **Configure** page has the "Keep colours on a dark page background" switch (on unless you turn it off; see [How it works](#how-it-works)). For this extension the switch is the setting: `keepColoursInDarkMode` in `settings.json` is ignored. The same page lists the tools under "Tool permissions", where the app may ask you to approve each call; that is the app's own check. Writing to a notebook also needs your write grant, which the [permission form](#write-grants) asks for in the chat.
 
 The desktop app's chat doesn't load the plugin's `guide` skill or the one the server serves (see [Other MCP clients](#other-mcp-clients)). Instead, new releases carry the guide as a skill you upload yourself: download `onenote-com-mcp-guide.zip` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases) and add it under Customize > Skills, with code execution turned on. Don't unzip it.
+
+### Moving from `onenote`
+
+Earlier releases named the plugin and the desktop extension `onenote`. Both are now `onenote-com-mcp`, so the new one installs beside the old one rather than replacing it. Remove the old one first, but don't run `uninstall --purge`: your grants, settings and recovery journal aren't tied to the name, and the new install keeps using them.
+
+- **Claude Code plugin:** run `/plugin uninstall onenote@sentienceadjacent`, then `/plugin marketplace update sentienceadjacent` and `/plugin install onenote-com-mcp@sentienceadjacent`, and restart Claude Code.
+- **Claude desktop app:** remove the old "OneNote MCP" extension in **Settings > Desktop app > Extensions**, then install `onenote-com-mcp.mcpb` as above.
+
+Some settings belong to Claude, not to the server, and start over: the plugin's "Keep colours on a dark page background" option is cleared, so `keepColoursInDarkMode` in `settings.json` applies again (on unless you turned it off there), the extension's **Configure** switch goes back to on, and tool-permission rules you wrote for the old tool names need writing again for `mcp__plugin_onenote-com-mcp_desktop__*`. The permanent-delete tool is now `permanently_delete_object`.
 
 ### Your own marketplace
 
@@ -278,16 +287,16 @@ To pin a version yourself, for example in a team marketplace, add an `archive` e
 
 ```json
 {
-  "name": "onenote",
+  "name": "onenote-com-mcp",
   "source": {
     "source": "archive",
-    "url": "https://github.com/sentienceAdjacent/onenote-mcp/releases/download/v<ver>/onenote-<ver>-win-x64.zip",
-    "sha256": "<the hex hash from onenote-<ver>-win-x64.zip.sha256>"
+    "url": "https://github.com/sentienceAdjacent/onenote-mcp/releases/download/v<ver>/onenote-com-mcp-<ver>-win-x64.zip",
+    "sha256": "<the hex hash from onenote-com-mcp-<ver>-win-x64.zip.sha256>"
   }
 }
 ```
 
-Use `0.4.0-rc.4` or later: earlier releases ship a plugin named `onenote-mcp`. You can also host the zip internally and point `url` at your copy: keep the same bytes, so the hash still matches.
+Use a release whose zip is named `onenote-com-mcp-<ver>-win-x64.zip`: earlier zips hold a plugin named `onenote` (or, before `0.4.0-rc.4`, `onenote-mcp`), which wouldn't match the entry's name. You can also host the zip internally and point `url` at your copy: keep the same bytes, so the hash still matches.
 
 ### Other MCP clients
 
@@ -357,17 +366,17 @@ Removing the plugin, the desktop app extension or the exe leaves OneNoteMcp's ow
 2. **Purge**, in a terminal, with the exe's full path. For the plugin (use the newest `<version>` folder):
 
    ```powershell
-   & "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" uninstall --purge
+   & "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp\<version>\OneNoteMcp.exe" uninstall --purge
    ```
 
    For the Claude desktop app's extension:
 
    ```powershell
-   & "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe" uninstall --purge
+   & "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote-com-mcp\server\OneNoteMcp.exe" uninstall --purge
    ```
 
    It lists what it will remove and asks you to type `purge`. `--yes` skips the question, and is required where it can't ask, such as in a script. If another OneNoteMcp is still running, it warns first with that process's ID: quit it and run purge again. It removes `settings.json` only while no running server is writing it; if one is, it keeps that file, says so, and removes the rest.
-3. **Remove the program.** For the plugin, from the same terminal: `claude plugin uninstall onenote@sentienceadjacent` (starting Claude Code first would start the server again, and with it a new log). For the Claude desktop app, start it and remove the extension in **Settings > Desktop app > Extensions**. For a manual or source install, delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code).
+3. **Remove the program.** For the plugin, from the same terminal: `claude plugin uninstall onenote-com-mcp@sentienceadjacent` (starting Claude Code first would start the server again, and with it a new log). For the Claude desktop app, start it and remove the extension in **Settings > Desktop app > Extensions**. For a manual or source install, delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code).
 
 What purge removes, and nothing else:
 
@@ -391,11 +400,11 @@ Follow these steps in order, and stop to report to the user if any check fails. 
 
 1. Confirm the OS is Windows. Check that `ONENOTE.EXE` exists (normally `C:\Program Files\Microsoft Office\root\Office16\ONENOTE.EXE`), and that OneNote is running in a window (`Get-Process ONENOTE | Where-Object MainWindowHandle -ne 0` returns it; minimised is fine).
 2. Confirm the shell is **not** elevated: `([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')` must be `False`.
-3. Install by one route. To download an asset (`onenote.mcpb`, `OneNoteMcp.exe`, or its `.sha256`) from the newest release, prereleases included, into a folder `$folder` the user chooses, run in PowerShell:
+3. Install by one route. To download an asset (`onenote-com-mcp.mcpb`, `OneNoteMcp.exe`, or its `.sha256`) from the newest release, prereleases included, into a folder `$folder` the user chooses, run in PowerShell:
 
    ```powershell
    $release = (Invoke-RestMethod 'https://api.github.com/repos/sentienceAdjacent/onenote-mcp/releases?per_page=1')[0]
-   foreach ($name in 'onenote.mcpb', 'onenote.mcpb.sha256') {   # or 'OneNoteMcp.exe', 'OneNoteMcp.exe.sha256'
+   foreach ($name in 'onenote-com-mcp.mcpb', 'onenote-com-mcp.mcpb.sha256') {   # or 'OneNoteMcp.exe', 'OneNoteMcp.exe.sha256'
        $asset = $release.assets | Where-Object name -eq $name
        if (-not $asset) { throw "Release $($release.tag_name) has no $name." }
        Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $folder $name)
@@ -403,16 +412,17 @@ Follow these steps in order, and stop to report to the user if any check fails. 
    ```
 
    Then check the hash: `(Get-FileHash (Join-Path $folder '<file>') -Algorithm SHA256).Hash -eq (Get-Content (Join-Path $folder '<file>.sha256')).Split(' ')[0]` must print `True`.
-   - **Claude Code plugin:** run `claude plugin marketplace add sentienceAdjacent/plugins` and then `claude plugin install onenote@sentienceadjacent` in a shell (the user can type `/plugin marketplace add sentienceAdjacent/plugins` and `/plugin install onenote@sentienceadjacent` in Claude Code instead). Ask the user to restart Claude Code so the tools load.
-   - **Claude desktop app:** download and check `onenote.mcpb` and `onenote.mcpb.sha256` as above. You can't install it yourself: open the folder for the user (`explorer.exe $folder`) and ask them to open **Settings > Desktop app > Extensions** in the Claude desktop app, drag `onenote.mcpb` onto that page (double-clicking the file doesn't work), accept the warning that the extension isn't signed, and then quit the app fully and start it again.
+   If the user already has the plugin or the desktop extension under its earlier name, `onenote`, remove that first and never purge it ([Moving from `onenote`](https://github.com/sentienceAdjacent/onenote-mcp#moving-from-onenote)): run `claude plugin uninstall onenote@sentienceadjacent`, or ask the user to remove the old "OneNote MCP" extension in **Settings > Desktop app > Extensions**. Otherwise both stay installed side by side.
+   - **Claude Code plugin:** run `claude plugin marketplace add sentienceAdjacent/plugins` and then `claude plugin install onenote-com-mcp@sentienceadjacent` in a shell (the user can type `/plugin marketplace add sentienceAdjacent/plugins` and `/plugin install onenote-com-mcp@sentienceadjacent` in Claude Code instead). Ask the user to restart Claude Code so the tools load.
+   - **Claude desktop app:** download and check `onenote-com-mcp.mcpb` and `onenote-com-mcp.mcpb.sha256` as above. You can't install it yourself: open the folder for the user (`explorer.exe $folder`) and ask them to open **Settings > Desktop app > Extensions** in the Claude desktop app, drag `onenote-com-mcp.mcpb` onto that page (double-clicking the file doesn't work), accept the warning that the extension isn't signed, and then quit the app fully and start it again.
    - **Other MCP clients, or Claude Code without the plugin:** download and check `OneNoteMcp.exe` and `OneNoteMcp.exe.sha256` as above. Then register it: `claude mcp add --scope user onenote -- "<folder>\OneNoteMcp.exe"` in Claude Code, or for another client a stdio server entry such as `{ "mcpServers": { "onenote": { "command": "<folder>\\OneNoteMcp.exe" } } }` in its MCP config. Ask the user to restart the client.
    - **From source:** check that `dotnet --list-sdks` lists a 10.0 SDK, then run `git clone https://github.com/sentienceAdjacent/onenote-mcp`, `cd onenote-mcp` and `dotnet publish src/OneNoteMcp.Server -c Release -r win-x64 -o publish`, register `publish\OneNoteMcp.exe` as in the previous route, and ask the user to restart the client.
 4. Verify, after the user has restarted the client: call `get_hierarchy` through the client's own tools (the default scope is `notebooks`). It should list the user's notebooks. For the Claude desktop app, ask the user to type "list my OneNote notebooks" in a new chat there. Don't start `OneNoteMcp.exe` yourself to check it: the test is that the client loads it.
 5. Don't edit `%USERPROFILE%\.onenote-mcp\settings.json` (or the old `%APPDATA%\OneNoteMcp\settings.json`), never run `OneNoteMcp grant` yourself, and never grant access yourself. Grants are the user's.
 6. Uninstall only when the user asks. Never run `OneNoteMcp uninstall --purge` yourself: it deletes the user's grants and the recovery journal, so it is the user's to run (with the Claude Code plugin installed, its guard blocks it). Give the user these steps, in this order:
    1. Quit every client that uses OneNoteMcp. For the Claude desktop app, first switch the extension off in **Settings > Desktop app > Extensions**, then quit the app fully, so it doesn't start the server again.
-   2. In a terminal, run purge with the full path of the exe they installed. Plugin (newest `<version>` folder): `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" uninstall --purge`. Claude desktop app: `& "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe" uninstall --purge`. Manual or source install: `& "<folder>\OneNoteMcp.exe" uninstall --purge`. It asks them to type `purge`, and exits 1 if a server still holds its log open (quit that client and run it again).
-   3. Remove the program. Plugin: `claude plugin uninstall onenote@sentienceadjacent` from the same terminal. Claude desktop app: start the app and remove the extension in **Settings > Desktop app > Extensions**. Manual or source install: delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code). Purge never removes the exe; this step does.
+   2. In a terminal, run purge with the full path of the exe they installed. Plugin (newest `<version>` folder): `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp\<version>\OneNoteMcp.exe" uninstall --purge`. Claude desktop app: `& "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote-com-mcp\server\OneNoteMcp.exe" uninstall --purge`. Manual or source install: `& "<folder>\OneNoteMcp.exe" uninstall --purge`. It asks them to type `purge`, and exits 1 if a server still holds its log open (quit that client and run it again).
+   3. Remove the program. Plugin: `claude plugin uninstall onenote-com-mcp@sentienceadjacent` from the same terminal. Claude desktop app: start the app and remove the extension in **Settings > Desktop app > Extensions**. Manual or source install: delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code). Purge never removes the exe; this step does.
 
 ## Files it uses
 
@@ -464,7 +474,7 @@ Issues and pull requests are welcome. Every pull request needs the contributor a
 
 - refuses the tag unless it is exactly `v<Version>` and its commit is on `main`, before building anything. It also refuses a version that already has a release;
 - reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing), and packs the desktop guide skill with `scripts/pack-guide.ps1`;
-- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote.mcpb`, the guide skill `onenote-com-mcp-guide.zip`, and a `.sha256` for each. It downloads them back and checks the hashes.
+- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote-com-mcp.mcpb`, the guide skill `onenote-com-mcp-guide.zip`, and a `.sha256` for each. It downloads them back and checks the hashes.
 
 **Then pin the catalog:** run the `sync` workflow in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins) with `gh workflow run sync -R sentienceAdjacent/plugins`. Its daily run is only a backstop: GitHub pauses scheduled workflows in a public repo after 60 days without activity (re-enable it from the Actions tab). It checks the new zip against its `.sha256` and commits the pin to that repo's `main`. The pin only moves forward by semver, so an older release never replaces a newer one.
 

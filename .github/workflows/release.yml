@@ -95,9 +95,9 @@ jobs:
         run: pwsh -NoProfile -File scripts/pack-plugin.ps1
 
       - name: Validate staged plugin
-        run: claude plugin validate --strict dist/stage/onenote
+        run: claude plugin validate --strict dist/stage/onenote-com-mcp
 
-      # The Claude desktop app extension: the staged exe's exact bytes in onenote.mcpb, with a pinned packer.
+      # The Claude desktop app extension: the staged exe's exact bytes in onenote-com-mcp.mcpb, with a pinned packer.
       - name: Pack desktop extension
         run: pwsh -NoProfile -File scripts/pack-mcpb.ps1
 
@@ -106,7 +106,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/pack-guide.ps1
 
       # The assets: the zip and its .sha256 from the pack script, the bare exe that is inside the
-      # zip, and a .sha256 for it, and onenote.mcpb and its .sha256 from pack-mcpb.ps1. Every hash is
+      # zip, and a .sha256 for it, and onenote-com-mcp.mcpb and its .sha256 from pack-mcpb.ps1. Every hash is
       # of these bytes; nothing is rebuilt after this.
       - name: Assemble release assets
         id: assets
@@ -114,19 +114,19 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = '${{ steps.version.outputs.version }}'
-          $zipName = "onenote-$version-win-x64.zip"
+          $zipName = "onenote-com-mcp-$version-win-x64.zip"
           $out = New-Item -ItemType Directory -Force dist/release
           Copy-Item "dist/$zipName", "dist/$zipName.sha256" $out
-          Copy-Item dist/stage/onenote/OneNoteMcp.exe $out
-          Copy-Item dist/onenote.mcpb, dist/onenote.mcpb.sha256 $out
+          Copy-Item dist/stage/onenote-com-mcp/OneNoteMcp.exe $out
+          Copy-Item dist/onenote-com-mcp.mcpb, dist/onenote-com-mcp.mcpb.sha256 $out
           $exeHash = (Get-FileHash -Algorithm SHA256 (Join-Path $out OneNoteMcp.exe)).Hash.ToLowerInvariant()
           "$exeHash  OneNoteMcp.exe`n" | Set-Content -NoNewline -Encoding utf8NoBOM (Join-Path $out OneNoteMcp.exe.sha256)
           $zipHash = (Get-FileHash -Algorithm SHA256 (Join-Path $out $zipName)).Hash.ToLowerInvariant()
           $recorded = ((Get-Content -Raw (Join-Path $out "$zipName.sha256")) -split '\s+')[0]
           if ($recorded -cne $zipHash) { throw "The pack script's $zipName.sha256 ($recorded) does not match the zip ($zipHash)." }
-          $mcpbHash = (Get-FileHash -Algorithm SHA256 (Join-Path $out onenote.mcpb)).Hash.ToLowerInvariant()
-          $recorded = ((Get-Content -Raw (Join-Path $out onenote.mcpb.sha256)) -split '\s+')[0]
-          if ($recorded -cne $mcpbHash) { throw "pack-mcpb.ps1's onenote.mcpb.sha256 ($recorded) does not match onenote.mcpb ($mcpbHash)." }
+          $mcpbHash = (Get-FileHash -Algorithm SHA256 (Join-Path $out onenote-com-mcp.mcpb)).Hash.ToLowerInvariant()
+          $recorded = ((Get-Content -Raw (Join-Path $out onenote-com-mcp.mcpb.sha256)) -split '\s+')[0]
+          if ($recorded -cne $mcpbHash) { throw "pack-mcpb.ps1's onenote-com-mcp.mcpb.sha256 ($recorded) does not match onenote-com-mcp.mcpb ($mcpbHash)." }
           "zip=$zipName" >> $env:GITHUB_OUTPUT
           "zip-sha256=$zipHash" >> $env:GITHUB_OUTPUT
           "mcpb-sha256=$mcpbHash" >> $env:GITHUB_OUTPUT
@@ -174,9 +174,9 @@ jobs:
       - name: Verify the assets against their .sha256 files
         working-directory: assets
         run: |
-          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
+          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote-com-mcp.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
-          test "$(sha256sum onenote.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
+          test "$(sha256sum onenote-com-mcp.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
 
       # AD-19: a version is never reused, so a deleted and re-pushed tag doesn't republish.
       - name: Refuse an existing release
@@ -193,7 +193,7 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
           gh release create "$TAG" "${flags[@]}" \
             "$ZIP" "$ZIP.sha256" OneNoteMcp.exe OneNoteMcp.exe.sha256 \
-            onenote.mcpb onenote.mcpb.sha256 \
+            onenote-com-mcp.mcpb onenote-com-mcp.mcpb.sha256 \
             "$GUIDE_NAME.zip" "$GUIDE_NAME.zip.sha256"
 
       # Hash what ships: download what GitHub now serves and check it against the hashes.
@@ -202,6 +202,6 @@ jobs:
           mkdir served
           gh release download "$TAG" --dir served
           cd served
-          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
+          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote-com-mcp.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
-          test "$(sha256sum onenote.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
+          test "$(sha256sum onenote-com-mcp.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
