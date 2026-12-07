@@ -23,6 +23,9 @@ env:
   # Semver, optionally with a prerelease suffix; no build metadata. Keep in sync with
   # scripts/pack-plugin.ps1 (PluginPackagingTests checks both, and the props, against this).
   VERSION_PATTERN: '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+  # The desktop guide skill's name: its folder and the asset <name>.zip. Keep in sync with $SkillName in
+  # scripts/pack-guide.ps1 (GuideZipTests checks it).
+  GUIDE_NAME: onenote-com-mcp-guide
 
 jobs:
   build:
@@ -93,6 +96,10 @@ jobs:
       - name: Validate staged plugin
         run: claude plugin validate --strict dist/stage/onenote
 
+      # The guide as a skill desktop-app users upload (#251), from the same plugin/skills/guide files.
+      - name: Pack the desktop guide
+        run: pwsh -NoProfile -File scripts/pack-guide.ps1
+
       # The assets: the zip and its .sha256 from the pack script, the bare exe that is inside the
       # zip, and a .sha256 for it. Every hash is of these bytes; nothing is rebuilt after this.
       - name: Assemble release assets
@@ -113,6 +120,17 @@ jobs:
           "zip=$zipName" >> $env:GITHUB_OUTPUT
           "zip-sha256=$zipHash" >> $env:GITHUB_OUTPUT
           Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Add the desktop guide to the release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zipName = "$env:GUIDE_NAME.zip"
+          Copy-Item "dist/$zipName", "dist/$zipName.sha256" dist/release
+          $hash = (Get-FileHash -Algorithm SHA256 (Join-Path dist/release $zipName)).Hash.ToLowerInvariant()
+          $recorded = ((Get-Content -Raw (Join-Path dist/release "$zipName.sha256")) -split '\s+')[0]
+          if ($recorded -cne $hash) { throw "The pack script's $zipName.sha256 ($recorded) does not match the zip ($hash)." }
+          Get-ChildItem dist/release | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
@@ -146,6 +164,7 @@ jobs:
         run: |
           sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
+          sha256sum -c "$GUIDE_NAME.zip.sha256"
 
       # AD-19: a version is never reused, so a deleted and re-pushed tag doesn't republish.
       - name: Refuse an existing release
@@ -161,7 +180,8 @@ jobs:
           flags=(--verify-tag --generate-notes --title "$TAG")
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
           gh release create "$TAG" "${flags[@]}" \
-            "$ZIP" "$ZIP.sha256" OneNoteMcp.exe OneNoteMcp.exe.sha256
+            "$ZIP" "$ZIP.sha256" OneNoteMcp.exe OneNoteMcp.exe.sha256 \
+            "$GUIDE_NAME.zip" "$GUIDE_NAME.zip.sha256"
 
       # Hash what ships: download what GitHub now serves and check it against the hashes.
       - name: Verify the published assets
@@ -171,3 +191,4 @@ jobs:
           cd served
           sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
+          sha256sum -c "$GUIDE_NAME.zip.sha256"

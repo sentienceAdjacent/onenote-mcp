@@ -288,6 +288,8 @@ Use `0.4.0-rc.4` or later: earlier releases ship a plugin named `onenote-mcp`. Y
 
 Without the plugin, the server serves the plugin's guide itself, as an MCP skill named `guide` with bare tool names (Skills over MCP, in beta: Claude Code's `/skills` listed such a skill in our spike, while the Claude desktop app's chat loads neither it nor the server's short `instructions`), and the plugin turns this off with `ONENOTE_MCP_PLUGIN=1`, so the guide never shows twice.
 
+For the Claude desktop app's chat, new releases also carry the guide as a skill you upload yourself: download `onenote-com-mcp-guide.zip` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases) and add it under Customize > Skills, with code execution turned on. Don't unzip it.
+
 Each tool tells Claude Code it may return up to 500,000 characters (`_meta["anthropic/maxResultSizeChars"]`), so results up to the inline limit reach the model whole. Other clients don't know that key, and may cut a result short or save it to a file well below 100,000 characters. For them, lower the inline limit in `%USERPROFILE%\.onenote-mcp\settings.json` to what the client shows whole, so larger results come back as an index instead:
 
 ```json
