@@ -1,0 +1,145 @@
+---
+// A drawn picture of one permission ask: a Claude Code dialog or the Claude desktop app's in-chat form.
+// Every word is real text taken from the server's source (PermissionWords.cs, PermissionRequests.cs,
+// permission-form.html), with made-up names, so it is exact, searchable, read aloud by screen readers, and
+// follows Starlight's light and dark themes. It is a picture: nothing in it can be clicked.
+interface Choice {
+  legend: string;
+  items: string[];
+  /** The item shown as picked (the form and the dialog pick the first by default). */
+  selected?: number;
+}
+interface Field {
+  label: string;
+  value: string;
+}
+interface Props {
+  /** Which app shows it, for example "Claude Code" or "Claude desktop app". */
+  app: string;
+  /** The ask's title, where the app shows one. */
+  title?: string;
+  /** The ask's words, exactly; line breaks are kept. */
+  message: string;
+  choices?: Choice[];
+  field?: Field;
+  /** The two buttons: the one that says yes first, then the one that says no. */
+  buttons: [string, string];
+  caption: string;
+}
+const { app, title, message, choices = [], field, buttons, caption } = Astro.props;
+const label = `Picture of a permission question in ${app}${title ? `: ${title}` : ''}`;
+---
+
+<figure class="dialog-picture" aria-label={label}>
+  <div class="dialog-frame">
+    <p class="dialog-app">{app}</p>
+    {title && <p class="dialog-title">{title}</p>}
+    <p class="dialog-message">{message}</p>
+    {
+      choices.map((choice) => (
+        <div class="dialog-choices">
+          <p class="dialog-legend">{choice.legend}</p>
+          <ul>
+            {choice.items.map((item, i) => (
+              <li>
+                <span class="dialog-radio" aria-hidden="true">
+                  {i === (choice.selected ?? 0) ? '◉' : '○'}
+                </span>{' '}
+                {item}
+                {i === (choice.selected ?? 0) && <span class="sr-only"> (picked)</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))
+    }
+    {
+      field && (
+        <div class="dialog-field">
+          <p class="dialog-legend">{field.label}</p>
+          <p class="dialog-box">{field.value}</p>
+        </div>
+      )
+    }
+    <p class="dialog-buttons">
+      <span class="dialog-button dialog-button-yes">{buttons[0]}</span>
+      <span class="dialog-button">{buttons[1]}</span>
+    </p>
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  .dialog-picture {
+    margin: 1.25rem 0;
+  }
+  .dialog-frame {
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.5rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+    padding: 0.75rem 1rem;
+    font-size: var(--sl-text-sm);
+    max-width: 40rem;
+  }
+  .dialog-frame p {
+    margin: 0.4rem 0;
+  }
+  .dialog-app {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--sl-color-gray-5);
+    padding-bottom: 0.4rem;
+  }
+  .dialog-title {
+    font-weight: 600;
+    font-size: var(--sl-text-base);
+  }
+  .dialog-message {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .dialog-choices ul {
+    list-style: none;
+    padding: 0;
+    margin: 0.2rem 0 0.4rem;
+  }
+  .dialog-choices li {
+    margin: 0.1rem 0;
+  }
+  .dialog-legend {
+    font-weight: 600;
+  }
+  .dialog-radio {
+    color: var(--sl-color-text-accent);
+  }
+  .dialog-box {
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.25rem;
+    background: var(--sl-color-black);
+    padding: 0.2rem 0.4rem;
+    overflow-wrap: anywhere;
+  }
+  .dialog-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem !important;
+  }
+  .dialog-button {
+    border: 1px solid var(--sl-color-gray-3);
+    border-radius: 0.25rem;
+    padding: 0.2rem 0.9rem;
+  }
+  .dialog-button-yes {
+    border-color: var(--sl-color-accent);
+    background: var(--sl-color-accent-low);
+  }
+  .dialog-picture figcaption {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-xs);
+    margin-top: 0.4rem;
+  }
+</style>

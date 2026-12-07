@@ -1,0 +1,182 @@
+---
+title: Permissions
+description: How OneNote MCP asks before Claude writes, deletes for good or reads a password-protected section, and how to take a permission back.
+---
+
+import DialogPicture from '../../components/DialogPicture.astro';
+
+Claude can read your notebooks without asking. Some things need your permission first:
+
+- **writing** to a notebook (adding or changing pages, sections and section groups);
+- **deleting something for good**, skipping OneNote's recycle bin;
+- **reading a password-protected section**, even one you've unlocked;
+- **putting files from your PC on a page**, or links to files;
+- **choosing where a new notebook goes**.
+
+Only you can answer. Claude can't give itself a permission, and no tool it has can grant one. A permission belongs to the notebook or section's place on your PC (its folder or OneDrive address), not to one chat, so it carries over to new chats and to the other Claude app (except a "for 5 minutes" read permission, which stays with the chat that asked).
+
+## Three ways you're asked
+
+- **In Claude Code**, a question appears in the terminal, with **Accept** and **Decline**. Nothing is typed: you just choose.
+- **In the Claude desktop app**, the chat can't show those questions, so a small **permission form** appears in the chat instead, with the same words. You click a button. The form then puts one line in the chat's message box, for example:
+
+  > Permission form: you allowed the write Claude asked for. Claude will retry.
+
+  Press Enter to send it, and Claude carries on. The app shows a **"Use caution"** note above the message box: that's the app's own warning for text a tool put there. This line only reports your answer, and it names no notebook.
+- **In a terminal**, with either app, you can give a permission by typing a command. This is the only way to allow permanent deletes without being asked each time (see [below](#deleting-for-good-without-being-asked)).
+
+The desktop app also has its own check: on the extension's settings page, under "Tool permissions", it may ask you to approve each tool Claude uses. That is separate from these questions.
+
+## Writing to a notebook
+
+The first time Claude writes to a notebook you haven't allowed, you're asked once. If you allow it, Claude can write there until you take the permission away. Decline (or Deny), and nothing is written; Claude asks again next time.
+
+<DialogPicture
+  app={"Claude Code"}
+  message={"Claude wants to write to a OneNote notebook stored at C:\\Users\\Alex\\Documents\\OneNote Notebooks\\Trip plans: to create and change pages in it. Its name is \"Trip plans\". If you allow it, the permission lasts until you revoke it with `\"C:\\Users\\Alex\\.claude\\plugins\\cache\\sentienceadjacent\\onenote-com-mcp\\0.13.0-rc.1\\OneNoteMcp.exe\" grant --revoke --write \"<notebook name>\"` in a terminal (in PowerShell, put & and a space before it). Decline to keep Claude from writing to it. Only you can grant this: the model can't."}
+  buttons={["Accept","Decline"]}
+  caption={"The write question in Claude Code. Drawn from its real words; the names are made up."}
+/>
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Allow Claude to write to this OneNote notebook?"}
+  message={"Claude wants to write to a OneNote notebook stored at C:\\Users\\Alex\\Documents\\OneNote Notebooks\\Trip plans: to create and change pages in it. Its name is \"Trip plans\". If you allow it, the permission lasts until you remove it: ask Claude to remove the permission, and this permission form asks you. Deny to keep Claude from writing to it. Only you can grant this: the model can't."}
+  buttons={["Allow","Deny"]}
+  caption={"The same question as the permission form in the desktop app's chat."}
+/>
+
+A new notebook that Claude makes on this PC, in a folder you chose, can be written to straight away: you chose its place, so that counts as your yes. One made in your OneDrive doesn't: the first write to it asks.
+
+## Reading a password-protected section
+
+A section with a password stays private, even after you unlock it in OneNote. Claude can see that it's there and how many pages it has, but not their titles or what's on them, until you allow it to read that one section. You choose for how long: the first choice, **this section, for 5 minutes**, is picked for you.
+
+<DialogPicture
+  app={"Claude Code"}
+  message={"Claude wants to read a protected OneNote section (password-protected, or a copy under an export or backups folder). Its name is \"Passports\", and the notebook's name is \"Trip plans\". To allow it, choose for how long. Decline to keep it private. Only you can grant this: the model can't."}
+  choices={[{"legend":"Allow for","items":["This section, for 5 minutes","1 hour","8 hours","24 hours","7 days","Until I revoke it"]}]}
+  buttons={["Accept","Decline"]}
+  caption={"The read question in Claude Code, with its list of how long. The list carries the note \"How long Claude may read this section.\""}
+/>
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Allow Claude to read this protected OneNote section?"}
+  message={"Claude wants to read a protected OneNote section (password-protected, or a copy under an export or backups folder). Its name is \"Passports\", and the notebook's name is \"Trip plans\". To allow it, choose for how long. Deny to keep it private. Only you can grant this: the model can't."}
+  choices={[{"legend":"Allow for","items":["This section, for 5 minutes","1 hour","8 hours","24 hours","7 days","Until I revoke it"]}]}
+  buttons={["Allow","Deny"]}
+  caption={"The same question in the desktop app's chat."}
+/>
+
+OneNote has a setting of its own that keeps password-protected sections away from every add-in, this one included: File > Options > Advanced > Passwords, "Enable add-in programs to access password protected sections when they are unlocked". While it is off, Claude can't read a protected section whatever you allow. With it on, your permission is still needed.
+
+## Deleting for good
+
+A normal delete moves a page or section to the notebook's recycle bin, where you can get it back. Deleting **for good** skips the recycle bin, so each one asks you first, with one click. Saying yes covers that one delete only: the next one asks again. A copy is kept first, for 30 days (see [Undo and recovery](/undo-and-recovery/)).
+
+<DialogPicture
+  app={"Claude Code"}
+  message={"Claude wants to permanently delete a page from the OneNote notebook stored at C:\\Users\\Alex\\Documents\\OneNote Notebooks\\Trip plans. Its title is \"Packing list\", it is in the section \"Italy 2027\", and the notebook's name is \"Trip plans\". It won't go to OneNote's recycle bin; the server keeps a copy in its recovery journal for 30 days. Accept to delete it for good, this once. Decline to keep it. This covers this delete only; to allow permanent deletes in this notebook without asking, run `\"C:\\Users\\Alex\\.claude\\plugins\\cache\\sentienceadjacent\\onenote-com-mcp\\0.13.0-rc.1\\OneNoteMcp.exe\" grant --permanent-delete \"<notebook name>\"` in a terminal (in PowerShell, put & and a space before it) yourself, with the notebook's name in place of <notebook name>. Only you can allow this: the model can't."}
+  buttons={["Accept","Decline"]}
+  caption={"The permanent-delete question in Claude Code."}
+/>
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Delete this for good?"}
+  message={"Claude wants to permanently delete a page from the OneNote notebook stored at C:\\Users\\Alex\\Documents\\OneNote Notebooks\\Trip plans. Its title is \"Packing list\", it is in the section \"Italy 2027\", and the notebook's name is \"Trip plans\". It won't go to OneNote's recycle bin; the server keeps a copy in its recovery journal for 30 days. Delete for good to delete it for good, this once. Cancel to keep it. This covers this delete only; to allow permanent deletes in this notebook without asking, run `\"C:\\Users\\Alex\\AppData\\Roaming\\Claude\\Claude Extensions\\local.mcpb.sentienceadjacent.onenote-com-mcp\\server\\OneNoteMcp.exe\" grant --permanent-delete \"<notebook name>\"` in a terminal (in PowerShell, put & and a space before it) yourself, with the notebook's name in place of <notebook name>. Only you can allow this: the model can't."}
+  buttons={["Delete for good","Cancel"]}
+  caption={"The same question in the desktop app's chat."}
+/>
+
+Claude is also told to ask you in the chat, in its own words, before it deletes anything for good.
+
+## Files and links on a page
+
+When Claude wants to put a file from your PC on a page (a picture, say), or a link to a file or a shared network folder, you're asked for each new one. OneNote keeps its own copy of the file, so the page keeps it even if you later move or delete the original. A link to a shared network folder is different: clicking it makes Windows contact that computer, which can send it your Windows sign-in.
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Let Claude put files or file links on this OneNote page?"}
+  message={"Claude wants to change a OneNote page by reading this file from this PC into it:\n  C:\\Users\\Alex\\Pictures\\Rome map.png\nOneNote copies each file's content into the notebook. Allow only if you want that. Deny to keep the files out; nothing is written. This covers this one change only. Only you can allow this: the model can't."}
+  buttons={["Allow","Deny"]}
+  caption={"The files question in the desktop app's chat. Claude Code asks with the same words and Accept or Decline."}
+/>
+
+## Where a new notebook goes
+
+When you ask Claude to make a notebook, you choose where it goes. Claude suggests a folder, and you can change it. The notebook gets a new folder of its own inside the folder you choose.
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Where should the new notebook go?"}
+  message={"Claude wants to create a new OneNote notebook. Choose where it goes: it is created in a new folder of its own inside the folder you enter, which must not be inside another notebook; if that folder doesn't exist yet, you are asked before it is created. Claude will be able to write to this notebook until you remove it: ask Claude to remove the permission, and this permission form asks you. Cancel to create nothing. Only you choose the location: the model can't. The new notebook's name, which its folder also takes, is \"Recipes\"."}
+  choices={[{"legend":"Location","items":["A folder on this PC"]}]}
+  field={{"label":"Folder on this PC","value":"C:\\Users\\Alex\\Documents\\OneNote Notebooks"}}
+  buttons={["Create here","Cancel"]}
+  caption={"The new-notebook question in the desktop app's chat. When you have OneDrive folders that already hold an open notebook, they are listed under Location too, and the words mention them."}
+/>
+
+If the folder you choose doesn't exist yet, you're asked once more before anything is created:
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Create the missing folder?"}
+  message={"The folder C:\\Users\\Alex\\Documents\\Cooking doesn't exist yet. Create folder and notebook creates it, with any missing folders above it, and then the new notebook in C:\\Users\\Alex\\Documents\\Cooking\\Recipes. Cancel to create nothing. Only you can allow this: the model can't. The new notebook's name is \"Recipes\"."}
+  buttons={["Create folder and notebook","Cancel"]}
+  caption={"Asked only when the folder you typed doesn't exist yet."}
+/>
+
+## Seeing and removing permissions
+
+Ask Claude "which OneNote permissions have I given?" and it lists them: the notebooks it may write to, the notebooks where it may delete for good without asking, and the protected sections it may read, with how long.
+
+**In the Claude desktop app**, ask Claude to remove a permission. The form asks you to confirm, with **Remove** or **Keep it**:
+
+<DialogPicture
+  app={"Claude desktop app"}
+  title={"Stop Claude writing to this OneNote notebook?"}
+  message={"Claude asks you to remove the permission to write to the OneNote notebook stored at C:\\Users\\Alex\\Documents\\OneNote Notebooks\\Trip plans. Any permission to delete there for good without asking ends with it. Its name is \"Trip plans\". Remove to take the permission away; Keep it to leave it as it is. Only you can change this: the model can't."}
+  buttons={["Remove","Keep it"]}
+  caption={"Removing a write permission in the desktop app's chat."}
+/>
+
+**In Claude Code**, or in either app if you prefer, remove it in a terminal (see the next section for where to find the program and how to type it):
+
+- writing to a notebook: `OneNoteMcp grant --revoke --write "Trip plans"`. This also removes that notebook's delete-for-good permission;
+- deleting for good without asking: `OneNoteMcp grant --revoke --permanent-delete "Trip plans"`. Writing stays allowed;
+- reading a protected section: `OneNoteMcp grant --revoke --read-section "Passports"`.
+
+A "for 5 minutes" read permission from Claude Code's question can't be removed: it ends by itself. One from the desktop form ends when you remove that section's read permission.
+
+## Deleting for good without being asked
+
+If you'd rather not confirm every permanent delete in one notebook, you can allow them there for good. There's no question or form for this, on purpose: only a command you type yourself can give it, so Claude can never turn a single yes into a lasting permission. Claude must already be allowed to write to that notebook.
+
+1. Open **Windows PowerShell** (search for it in the Start menu).
+2. Type the line for your app, with your notebook's name in place of `Trip plans`, and press Enter.
+   - Claude Code (put the newest version folder in place of `<version>`; look in that `onenote-com-mcp` folder to see it):
+
+     ```powershell
+     & "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp\<version>\OneNoteMcp.exe" grant --permanent-delete "Trip plans"
+     ```
+
+   - Claude desktop app:
+
+     ```powershell
+     & "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote-com-mcp\server\OneNoteMcp.exe" grant --permanent-delete "Trip plans"
+     ```
+
+3. It shows the notebook it found and where it is. Type `yes` and press Enter if it's the right one.
+
+The same program gives the other permissions too, in place of `--permanent-delete`: `--write "Trip plans"` to allow writing, or `--read-section "Passports"` to allow reading a protected section for any number of hours from 1 to 168, or until you remove it. When Claude is refused, its message names the exact program to run on your PC. The command only works when you type it in a terminal window, so another program can't run it for you.
+
+## What these permissions protect against
+
+They stop mistakes and casual misuse: Claude changing a notebook you didn't mean it to, or reading a private section. They don't protect against harmful software already running on your PC under your account. More on this on [Features and limits](/features-and-limits/#permissions).
+
+## Where this was tried
+
+- **Claude Code** in a Windows terminal: the write, read and permanent-delete questions were tried in December 2026. The file and new-notebook questions use the same words, with Accept and Decline.
+- **Claude desktop app for Windows**: the write, read, permanent-delete and remove-a-permission forms were tried in December 2026. The files and new-notebook forms weren't recorded as tried in the app. OneNote MCP runs on Windows only, so the desktop app for Mac doesn't apply.
