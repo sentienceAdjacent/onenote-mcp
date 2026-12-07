@@ -42,7 +42,8 @@ public sealed record NotebookLocationResult(
     int? OneDriveFolder = null,
     string? PermissionRequestId = null,
     bool FormNotShown = false,
-    bool InForm = false)
+    bool InForm = false,
+    bool CreateFolder = false)
 {
     public static NotebookLocationResult Unsupported { get; } = new(GrantPromptStatus.Unsupported);
 }
@@ -57,4 +58,32 @@ public sealed record NotebookLocationResult(
 public interface INotebookLocationPrompt
 {
     Task<NotebookLocationResult> AskAsync(NotebookLocationQuestion question, CancellationToken ct);
+
+    /// <summary>
+    /// Asks the user whether to create a local folder they chose that doesn't exist yet, with any missing folders above it,
+    /// and then the notebook in it (Phill, 2026-12-06, story #255): one click. A prompt that can't ask returns
+    /// <see cref="GrantPromptStatus.Unsupported"/>, the default, and the create is refused as before.
+    /// </summary>
+    Task<GrantPromptStatus> ConfirmCreateFolderAsync(MissingFolderQuestion question, CancellationToken ct) => Task.FromResult(GrantPromptStatus.Unsupported);
+}
+
+/// <summary>
+/// A chosen local folder that doesn't exist yet (Phill, 2026-12-06, story #255): <see cref="Folder"/>, the full canonical
+/// path that would be created with any missing folders above it, and <see cref="NotebookFolder"/>, the new notebook's own
+/// folder inside it. <see cref="NotebookName"/> is already made safe to show. The paths go to the user only, never into a
+/// tool result or a log.
+/// </summary>
+public sealed record MissingFolderQuestion(string NotebookName, string Folder, string NotebookFolder);
+
+/// <summary>
+/// A folder chosen in the in-chat form that doesn't exist yet (Phill, 2026-12-06, story #255): the answer isn't recorded;
+/// the form shows the full path and asks whether to create it. Thrown by <c>create_notebook</c>'s location check at answer
+/// time; the message names no path (AD-9), the properties are for the form only.
+/// </summary>
+public sealed class MissingFolderException(string folder, string notebookFolder)
+    : OneNoteException(ErrorCode.InvalidArgument, "The chosen folder doesn't exist yet; the user is asked whether to create it.", retryable: false)
+{
+    public string Folder { get; } = folder;
+
+    public string NotebookFolder { get; } = notebookFolder;
 }

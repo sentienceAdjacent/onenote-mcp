@@ -96,10 +96,11 @@ public sealed class PermissionTools(
         [Description("For a read request with answer allow: one of the lifetimes the request offers.")] string? lifetime = null,
         [Description("For a new-notebook request with answer allow: local, or the index of a OneDrive folder the request offers.")] string? location = null,
         [Description("For a new-notebook request with location local: the folder the user entered.")] string? folder = null,
+        [Description("For a new-notebook request whose local folder doesn't exist yet: true when the user chose to create it.")] bool? createFolder = null,
         CancellationToken cancellationToken = default) =>
         runner.RunAsync(
             FormRoute.AnswerPermission,
             answerUseCase,
-            (context, ct) => answerUseCase.ExecuteAsync(context, permissionRequestId ?? string.Empty, answer ?? string.Empty, lifetime, location, folder, ct),
+            (context, ct) => answerUseCase.ExecuteAsync(context, permissionRequestId ?? string.Empty, answer ?? string.Empty, lifetime, location, folder, createFolder == true, ct),
             cancellationToken);
 }

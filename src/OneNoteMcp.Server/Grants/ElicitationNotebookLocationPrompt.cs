@@ -49,6 +49,47 @@ public sealed class ElicitationNotebookLocationPrompt(McpServer server) : INoteb
     }
 
     /// <summary>
+    /// Asks, one click, whether to create a chosen folder that doesn't exist yet, with any missing folders above it, and the
+    /// notebook in it (Phill, 2026-12-06, story #255). Decline or dismiss creates nothing.
+    /// </summary>
+    public async Task<GrantPromptStatus> ConfirmCreateFolderAsync(MissingFolderQuestion question, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        if (server.ClientCapabilities?.Elicitation is null)
+        {
+            return GrantPromptStatus.Unsupported;
+        }
+
+        try
+        {
+            var result = await server.ElicitAsync(CreateFolderRequest(question), ct).ConfigureAwait(false);
+            return ElicitationGrantPrompt.ReadAllowOrDeny(result).Status;
+        }
+        catch (InvalidOperationException)
+        {
+            return GrantPromptStatus.Unsupported;
+        }
+        catch (McpException)
+        {
+            return GrantPromptStatus.Cancelled;
+        }
+    }
+
+    /// <summary>The missing-folder confirmation: one click, nothing typed. Public for tests.</summary>
+    public static ElicitRequestParams CreateFolderRequest(MissingFolderQuestion question)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        return new ElicitRequestParams
+        {
+            Message = PermissionWords.MissingFolder(question),
+            RequestedSchema = new ElicitRequestParams.RequestSchema
+            {
+                Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>(),
+            },
+        };
+    }
+
+    /// <summary>
     /// The elicitation form. It says what will happen first and names the notebook last (5.6 follow-up): the model chose
     /// the name, so it is shown cleaned (<see cref="DialogText.Shown"/>) and can't open the sentence with facts of its own.
     /// Public for tests, which have no in-process MCP client.

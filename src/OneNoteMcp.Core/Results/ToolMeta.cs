@@ -104,6 +104,8 @@ public sealed record PermissionRequestView(
     string? Prefill = null,
     IReadOnlyList<string>? OneDriveFolders = null,
     string? GrantKind = null,
+    string? MissingFolder = null,
+    string? NotebookFolder = null,
     string? AllowLabel = null,
     string? DenyLabel = null);
 

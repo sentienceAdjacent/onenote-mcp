@@ -73,6 +73,8 @@
   var revokeGrant = null;
   var kind = null;
   var answered = false;
+  // A local folder that doesn't exist yet (Phill, 2026-12-06): the place to create, after the user's yes.
+  var createFolderFor = null;
 
   // What each kind's chat line names: fixed words chosen by the kind alone, never a value from the request.
   var WHAT = {
@@ -188,6 +190,19 @@
       .catch(function () { status(allow && kind !== "revoke" ? "Answer saved. Tell Claude to retry." : "Answer saved."); });
   }
 
+  // The confirmation for a missing folder: the server's words (with the full path), its two buttons, no other row.
+  function askCreateFolder(view) {
+    document.getElementById("title").textContent = view.title || "OneNote permission";
+    document.getElementById("message").textContent = view.message || "";
+    document.getElementById("allow").textContent = view.allowLabel || "Allow";
+    document.getElementById("deny").textContent = view.denyLabel || "Deny";
+    showRows("confirm");
+    answered = false;
+    document.getElementById("allow").disabled = false;
+    document.getElementById("deny").disabled = false;
+    status("");
+  }
+
   function answer(allow) {
     if (answered || !requestId) return;
     answered = true;
@@ -195,7 +210,11 @@
     document.getElementById("deny").disabled = true;
     var args = { permissionRequestId: requestId, answer: allow ? "allow" : "deny" };
     if (allow && kind === "read") args.lifetime = checked("lifetime");
-    if (allow && kind === "folder") {
+    if (allow && kind === "folder" && createFolderFor) {
+      args.location = createFolderFor.location;
+      args.folder = createFolderFor.folder;
+      args.createFolder = true;
+    } else if (allow && kind === "folder") {
       args.location = checked("location");
       if (args.location === "local") args.folder = document.getElementById("folder").value;
     }
@@ -210,7 +229,14 @@
           status(errorText(env));
           return;
         }
-        var done = env.meta && env.meta.permissionRequest && env.meta.permissionRequest.status === "allowed";
+        var view = env.meta && env.meta.permissionRequest;
+        if (view && view.missingFolder && view.status === "pending" && !createFolderFor) {
+          // The folder doesn't exist: ask before creating it; nothing was recorded.
+          createFolderFor = { location: args.location, folder: args.folder };
+          askCreateFolder(view);
+          return;
+        }
+        var done = view && view.status === "allowed";
         status(done ? "Done." : "Done: nothing was allowed.");
         tellChat(done);
       })

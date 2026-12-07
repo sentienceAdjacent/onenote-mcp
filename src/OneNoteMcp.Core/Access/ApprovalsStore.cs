@@ -134,6 +134,9 @@ public sealed record PermissionRequest
 
     public int? OneDriveIndex { get; init; }
 
+    /// <summary>A folder Allow: the user agreed to create the chosen local folder, which didn't exist (Phill, 2026-12-06, story #255).</summary>
+    public bool CreateFolder { get; init; }
+
     /// <summary>A revoke: the grant's kind as <c>list_grants</c> shows it (<c>writeNotebook</c>, <c>permanentDeleteNotebook</c>, <c>readSection</c>).</summary>
     public string? GrantKind { get; init; }
 

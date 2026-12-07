@@ -367,7 +367,7 @@ public sealed class FormRouteTests : IAsyncDisposable
         Assert.Equal((folder, "Create here"), (view.GetProperty("prefill").GetString(), view.GetProperty("allowLabel").GetString()));
 
         // A folder that fails create_notebook's checks refuses the answer.
-        var refused = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = temp.Combine("missing") }, cancellationToken: Ct);
+        var refused = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = "relative-folder" }, cancellationToken: Ct);
         Assert.Equal("InvalidArgument", ErrorOf(refused).GetProperty("code").GetString());
 
         var allowed = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = folder }, cancellationToken: Ct);
@@ -442,6 +442,40 @@ public sealed class FormRouteTests : IAsyncDisposable
         Assert.Equal("NotSupported", error.GetProperty("code").GetString());
         Assert.False(error.TryGetProperty("permissionRequestId", out _));
         Assert.False(File.Exists(temp.Combine(ApprovalsStore.FileName)));
+    }
+
+    [Fact]
+    public async Task CreateNotebook_AMissingFolder_TheFormAsksToCreateIt_AndTheRetryCreatesIt()
+    {
+        // Phill, 2026-12-06 (story #255): the full path is shown; the folder is made only after the yes, right before the notebook.
+        var gateway = new V();
+        var asker = await ConnectAsync(FormClients.Asker(), gateway, new ProcessIdentity(6001, new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc)));
+        var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(6002, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
+        // Outside the settings folder (the test's temp folder), which counts as one of OneNoteMcp's own folders.
+        using var elsewhere = new TempDirectory();
+        var missing = elsewhere.Combine(Path.Combine("to-make", "deeper"));
+        var args = new Dictionary<string, object?> { ["name"] = "Recipes" };
+        var id = ErrorOf(await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct)).GetProperty("permissionRequestId").GetString();
+
+        var ask = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = missing }, cancellationToken: Ct);
+        var view = ask.StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest");
+        Assert.Equal(("pending", "Create folder and notebook"), (view.GetProperty("status").GetString(), view.GetProperty("allowLabel").GetString()));
+        Assert.Equal(missing, view.GetProperty("missingFolder").GetString());
+        Assert.False(Directory.Exists(missing));
+
+        var yes = await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow", ["location"] = "local", ["folder"] = missing, ["createFolder"] = true }, cancellationToken: Ct);
+        Assert.Equal("allowed", yes.StructuredContent!.Value.GetProperty("meta").GetProperty("permissionRequest").GetProperty("status").GetString());
+        Assert.False(Directory.Exists(missing));
+
+        // The retry creates the folders, then asks OneNote for the notebook (the scripted OneNote can't make one).
+        var retry = await asker.CallToolAsync("create_notebook", args, cancellationToken: Ct);
+        if (retry.IsError == true)
+        {
+            Assert.NotEqual("WriteNotGranted", ErrorOf(retry).GetProperty("code").GetString());
+            Assert.NotEqual("InvalidArgument", ErrorOf(retry).GetProperty("code").GetString());
+        }
+
+        Assert.True(Directory.Exists(missing));
     }
 
     [Fact]

@@ -43,6 +43,19 @@ public sealed class PermissionFormTests
     }
 
     [Fact]
+    public void AMissingFolder_IsAskedAbout_InTheFormAndInTheDialog_OneClick_WithTheFullPath()
+    {
+        // Phill, 2026-12-06 (story #255): the form keeps the place and answers again with createFolder; no row shows meanwhile.
+        Assert.Contains("args.createFolder = true;", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("view.missingFolder", PermissionForm.Script, StringComparison.Ordinal);
+        Assert.Contains("showRows(\"confirm\");", PermissionForm.Script, StringComparison.Ordinal);
+
+        var request = ElicitationNotebookLocationPrompt.CreateFolderRequest(new MissingFolderQuestion("Recipes", @"C:\New\Deeper", @"C:\New\Deeper\Recipes"));
+        Assert.StartsWith(@"The folder C:\New\Deeper doesn't exist yet. Accept creates it, with any missing folders above it, and then the new notebook in C:\New\Deeper\Recipes. Decline to create nothing.", request.Message, StringComparison.Ordinal);
+        Assert.Empty(request.RequestedSchema!.Properties);
+    }
+
+    [Fact]
     public void EachKind_ShowsOnlyItsOwnRows()
     {
         // Live check 2 (2026-12-06): the delete form showed the folder row, because "label { display: block }" beat the

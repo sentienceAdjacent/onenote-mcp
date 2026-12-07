@@ -157,12 +157,27 @@ public static class PermissionWords
     public static string Folder(string name, bool offerOneDrive, string no = "Decline", bool form = false) =>
         "Claude wants to create a new OneNote notebook. Choose where it goes: "
         + (offerOneDrive ? "in one of the OneDrive folders listed, or in a folder on this PC, where " : string.Empty)
-        + "it is created in a new folder of its own inside the folder you enter, which must exist and must not be inside another notebook. "
+        + "it is created in a new folder of its own inside the folder you enter, which must not be inside another notebook; if that folder doesn't exist yet, you are asked before it is created. "
         + (offerOneDrive ? "If it is on this PC, " : string.Empty)
         + $"Claude will be able to write to this notebook {UntilRevoked(form)}. "
         + (offerOneDrive ? "If it is in OneDrive, it gets no automatic write access. " : string.Empty)
         + $"{no} to create nothing. Only you choose the location: the model can't. "
         + $"The new notebook's name, which its folder also takes, is \"{name}\".";
+
+    /// <summary>
+    /// The question whether to create a chosen folder that doesn't exist yet (Phill, 2026-12-06, story #255): the full path
+    /// that would be created, with any missing folders above it, and the notebook's folder inside it, then the model-chosen
+    /// name. <paramref name="yes"/> and <paramref name="no"/> name the buttons (<c>Accept</c> and <c>Decline</c> in a dialog,
+    /// <c>Create folder and notebook</c> and <c>Cancel</c> in the form).
+    /// </summary>
+    public static string MissingFolder(MissingFolderQuestion question, string yes = "Accept", string no = "Decline")
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        return $"The folder {question.Folder} doesn't exist yet. "
+            + $"{yes} creates it, with any missing folders above it, and then the new notebook in {question.NotebookFolder}. "
+            + $"{no} to create nothing. Only you can allow this: the model can't. "
+            + $"The new notebook's name is \"{question.NotebookName}\".";
+    }
 
     /// <summary>
     /// The revoke question (AD-6 Removing a permission): what the grant allows and where, from what the server read, then

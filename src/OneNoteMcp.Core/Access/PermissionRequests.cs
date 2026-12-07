@@ -206,7 +206,7 @@ public sealed class PermissionRequests
         return result.Status switch
         {
             GrantPromptStatus.Accepted when approval is not null => approval.Location == NotebookLocations.Local
-                ? new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, approval.ChosenFolder)
+                ? new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, approval.ChosenFolder, CreateFolder: approval.CreateFolder)
                 : new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.OneDrive, OneDriveFolder: approval.OneDriveIndex),
             GrantPromptStatus.Pending => new NotebookLocationResult(GrantPromptStatus.Pending, PermissionRequestId: result.PermissionRequestId, FormNotShown: result.FormNotShown),
             GrantPromptStatus.Declined => new NotebookLocationResult(GrantPromptStatus.Declined, InForm: true),
@@ -517,14 +517,25 @@ public sealed class PermissionRequests
                 case PermissionKinds.Folder:
                     place = ChosenPlace(seen, answer);
                     var check = folderCheck ?? throw new OneNoteException(ErrorCode.Internal, "This server can't check a new notebook's folder, so nothing was allowed.", retryable: false);
-                    await check(
-                        new FolderAnswerCheck(
-                            seen.NotebookName,
-                            place.Value.Location == NotebookLocations.Local ? NotebookLocation.Local : NotebookLocation.OneDrive,
-                            place.Value.Folder,
-                            place.Value.Index,
-                            seen.OneDriveLabels ?? []),
-                        ct).ConfigureAwait(false);
+                    try
+                    {
+                        await check(
+                            new FolderAnswerCheck(
+                                seen.NotebookName,
+                                place.Value.Location == NotebookLocations.Local ? NotebookLocation.Local : NotebookLocation.OneDrive,
+                                place.Value.Folder,
+                                place.Value.Index,
+                                seen.OneDriveLabels ?? [],
+                                answer.CreateFolder),
+                            ct).ConfigureAwait(false);
+                    }
+                    catch (MissingFolderException missing)
+                    {
+                        // Phill, 2026-12-06 (story #255): nothing is recorded; the form shows the full path and asks whether
+                        // to create it, and a yes answers again with createFolder.
+                        return MissingFolderView(seen, missing);
+                    }
+
                     break;
                 case PermissionKinds.Revoke:
                     FindGrant(seen.GrantKind ?? string.Empty, seen.NotebookKey, clock.GetUtcNow());
@@ -578,7 +589,7 @@ public sealed class PermissionRequests
                         answered = answered with { WindowEndsAt = now + OneCallWindow };
                         break;
                     case PermissionKinds.Folder when place is { } chosenPlace:
-                        answered = answered with { WindowEndsAt = now + OneCallWindow, Location = chosenPlace.Location, ChosenFolder = chosenPlace.Folder, OneDriveIndex = chosenPlace.Index };
+                        answered = answered with { WindowEndsAt = now + OneCallWindow, Location = chosenPlace.Location, ChosenFolder = chosenPlace.Folder, OneDriveIndex = chosenPlace.Index, CreateFolder = answer.CreateFolder && chosenPlace.Location == NotebookLocations.Local };
                         break;
                     case PermissionKinds.Revoke:
                         Revoke(list, found, now);
@@ -741,6 +752,22 @@ public sealed class PermissionRequests
         new(request.Id, request.Kind, Status(request), ExpiresAt: SettingsWriter.Format(request.MadeAt + ApprovalsStore.RequestLife));
 
     /// <summary>
+    /// A folder request whose chosen local folder doesn't exist yet (Phill, 2026-12-06, story #255): the request, still
+    /// pending, with the question whether to create it, the full path that would be created and the notebook's folder in it,
+    /// and the buttons "Create folder and notebook" and "Cancel". For the form's connection only.
+    /// </summary>
+    private static PermissionRequestView MissingFolderView(PermissionRequest request, MissingFolderException missing) =>
+        Words(request) with
+        {
+            Title = "Create the missing folder?",
+            Message = PermissionWords.MissingFolder(new MissingFolderQuestion(request.NotebookName, missing.Folder, missing.NotebookFolder), "Create folder and notebook", "Cancel"),
+            MissingFolder = missing.Folder,
+            NotebookFolder = missing.NotebookFolder,
+            AllowLabel = "Create folder and notebook",
+            DenyLabel = "Cancel",
+        };
+
+    /// <summary>
     /// The request with the words the form shows (the dialog's, with the form's buttons), for the form's connection only.
     /// Each kind's buttons follow the change proposal's sketch (decision 4).
     /// </summary>
@@ -839,10 +866,11 @@ public sealed class PermissionRequests
 /// The form's answer (<c>answer_permission</c>): Allow or Deny, a read's lifetime, and a folder's
 /// place (<c>location</c>: <c>local</c> or a OneDrive folder's index as the form offered it; <c>folder</c> for local).
 /// </summary>
-public sealed record PermissionAnswer(bool Allow, string? Lifetime = null, string? Location = null, string? Folder = null);
+public sealed record PermissionAnswer(bool Allow, string? Lifetime = null, string? Location = null, string? Folder = null, bool CreateFolder = false);
 
 /// <summary>
 /// A folder request's answer, for <c>create_notebook</c>'s location checks at answer time (AD-6 Approval lifecycle): the
 /// notebook's name, the place chosen, and the OneDrive folders the form offered, which must still be the ones offered now.
 /// </summary>
-public sealed record FolderAnswerCheck(string NotebookName, NotebookLocation Location, string? Folder, int? OneDriveIndex, IReadOnlyList<string> OfferedOneDriveFolders);
+/// <see cref="CreateFolder"/> is the user's yes to creating a local folder that doesn't exist yet (Phill, 2026-12-06, story #255).
+public sealed record FolderAnswerCheck(string NotebookName, NotebookLocation Location, string? Folder, int? OneDriveIndex, IReadOnlyList<string> OfferedOneDriveFolders, bool CreateFolder = false);

@@ -179,10 +179,16 @@ public sealed class CreateHierarchyUseCase : IUseCase
             return await CreateInOneDriveAsync(context, name, answer.OneDriveFolder, oneDrive, ct).ConfigureAwait(false);
         }
 
-        var parent = ChosenFolder(answer);
-        var target = TargetFolder(parent, name);
+        var (parent, missing) = ChosenFolder(answer, name);
+        if (missing && !answer.CreateFolder)
+        {
+            // Phill, 2026-12-06 (story #255): a folder that doesn't exist yet is created, with any missing folders above it,
+            // only after the user says yes; nothing is created on a no.
+            await ConfirmCreateFolderAsync(prompt, name, parent, ct).ConfigureAwait(false);
+        }
 
-        var created = await pipeline.RunAsync(context, new CreateNotebook(this, target), ct).ConfigureAwait(false);
+        var target = TargetFolder(parent, name);
+        var created = await pipeline.RunAsync(context, new CreateNotebook(this, target, missing ? parent : null), ct).ConfigureAwait(false);
         IReadOnlyList<ToolWarning> warnings = created.NotGranted is { } why
             ? [new ToolWarning(ToolWarnings.CreatedNotGranted, $"Notebook {created.Id} was created, but it has no write grant: {why}", NotGrantedUserAction)]
             : [];
@@ -225,7 +231,13 @@ public sealed class CreateHierarchyUseCase : IUseCase
         settings().EnsureWritable();
         if (answer.Location == NotebookLocation.Local)
         {
-            _ = ChosenFolder(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, answer.Folder));
+            var (folder, missing) = ChosenFolder(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, answer.Folder), answer.NotebookName);
+            if (missing && !answer.CreateFolder)
+            {
+                // Phill, 2026-12-06 (story #255): the form shows the full path and asks whether to create it.
+                throw new MissingFolderException(folder, Path.Combine(folder, answer.NotebookName));
+            }
+
             return;
         }
 
@@ -302,8 +314,13 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
     }
 
-    /// <summary>The local folder the user chose, checked; it throws for none or a bad one.</summary>
-    private string ChosenFolder(NotebookLocationResult answer)
+    /// <summary>
+    /// The local folder the user chose, checked, and whether it is missing; it throws for none or a bad one. A folder that
+    /// doesn't exist yet passes every other check first (local, outside OneDrive, not inside a notebook, open or closed) and
+    /// then the path-length limit: the new notebook's folder inside it must fit in
+    /// <see cref="NotebookFolders.MaxNewFolderPathLength"/> characters (Phill, 2026-12-06, story #255).
+    /// </summary>
+    private (string Folder, bool Missing) ChosenFolder(NotebookLocationResult answer, string name)
     {
         if (string.IsNullOrWhiteSpace(answer.Folder))
         {
@@ -311,7 +328,57 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
 
         // The dialog's folder field is editable, so the folder the user accepted is checked again.
-        return CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: true), "The chosen folder"), "The chosen folder");
+        var folder = CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: false), "The chosen folder"), "The chosen folder");
+        if (Directory.Exists(folder))
+        {
+            return (folder, false);
+        }
+
+        if (File.Exists(folder))
+        {
+            throw NotAFolder();
+        }
+
+        if (TargetFolder(folder, name).Length > NotebookFolders.MaxNewFolderPathLength)
+        {
+            throw new OneNoteException(
+                ErrorCode.InvalidArgument,
+                string.Create(CultureInfo.InvariantCulture, $"The new notebook's folder would be more than {NotebookFolders.MaxNewFolderPathLength} characters long, too long for Windows, so nothing was created."),
+                userAction: "Choose a shorter folder, or a shorter notebook name.",
+                retryable: false);
+        }
+
+        return (folder, true);
+    }
+
+    private static OneNoteException NotAFolder() => new(
+        ErrorCode.InvalidArgument,
+        "The chosen folder doesn't exist or isn't a folder, so no notebook was created.",
+        userAction: "Choose an existing folder on this PC, or one the user agrees to create; the notebook is created in a new folder inside it.",
+        retryable: false);
+
+    /// <summary>
+    /// Asks the user, through <paramref name="prompt"/>, whether to create the missing <paramref name="folder"/> (with any
+    /// missing folders above it) and the notebook in it. Returns on yes; a no is <see cref="ErrorCode.Cancelled"/>, and a
+    /// prompt that can't ask is today's refusal of a folder that doesn't exist.
+    /// </summary>
+    private static async Task ConfirmCreateFolderAsync(INotebookLocationPrompt prompt, string name, string folder, CancellationToken ct)
+    {
+        var shown = DialogText.Shown(name, out _);
+        var status = await prompt.ConfirmCreateFolderAsync(new MissingFolderQuestion(shown, folder, Path.Combine(folder, shown)), ct).ConfigureAwait(false);
+        switch (status)
+        {
+            case GrantPromptStatus.Accepted:
+                return;
+            case GrantPromptStatus.Unsupported:
+                throw NotAFolder();
+            default:
+                throw new OneNoteException(
+                    ErrorCode.Cancelled,
+                    "The user didn't allow creating the missing folder, so nothing was created.",
+                    userAction: DeclinedUserAction,
+                    retryable: false);
+        }
     }
 
     /// <summary>
@@ -494,7 +561,11 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private sealed record NotebookCreated(string Id, string? Path, string? NotGranted);
 
     /// <summary>The <c>Create</c> class's steps for one notebook (story 5.3), with the auto-grant after the call.</summary>
-    private sealed class CreateNotebook(CreateHierarchyUseCase owner, string target) : WriteOperation<NotebookCreated>
+    /// <param name="createParent">
+    /// The folder to create, with any missing folders above it, when the user agreed to create it (Phill, 2026-12-06, story
+    /// #255): created in step 4, under the lock, after every check and right before the notebook; null when it exists.
+    /// </param>
+    private sealed class CreateNotebook(CreateHierarchyUseCase owner, string target, string? createParent = null) : WriteOperation<NotebookCreated>
     {
         /// <summary>The sentence a step-7 failure adds (story 5.3): a notebook made this way has no grant yet.</summary>
         private const string NoGrantNote = "If a notebook was created, it has no write grant yet.";
@@ -549,6 +620,23 @@ public sealed class CreateHierarchyUseCase : IUseCase
                     throw new OneNoteException(ErrorCode.FileExists, "The new notebook's folder already exists and isn't empty, so nothing was created.", userAction: FolderTakenUserAction, retryable: false);
                 case FolderState.Unreadable:
                     throw new OneNoteException(ErrorCode.FileExists, "The new notebook's folder exists and couldn't be checked for files, so nothing was created.", userAction: FolderTakenUserAction, retryable: false);
+            }
+
+            if (createParent is not null)
+            {
+                try
+                {
+                    Directory.CreateDirectory(createParent);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    throw new OneNoteException(
+                        ErrorCode.InvalidArgument,
+                        $"The folder for the new notebook couldn't be created ({ex.GetType().Name}), so nothing was created.",
+                        innerException: ex,
+                        userAction: "Choose an existing folder, or one the user can create on this PC.",
+                        retryable: false);
+                }
             }
         }
 

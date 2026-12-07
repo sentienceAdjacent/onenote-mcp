@@ -28,6 +28,7 @@ public sealed class FormKindsTests : IDisposable
     private readonly PermissionRequests answerer;
     private readonly List<FolderAnswerCheck> folderChecks = [];
     private OneNoteException? folderRefusal;
+    private string? missingFolder;
 
     public FormKindsTests()
     {
@@ -52,6 +53,11 @@ public sealed class FormKindsTests : IDisposable
         return new PermissionRequests(store, identity, clock, gateway, writer, connection, (answer, _) =>
         {
             folderChecks.Add(answer);
+            if (missingFolder is { } missing && !answer.CreateFolder)
+            {
+                return Task.FromException(new MissingFolderException(missing, Path.Combine(missing, answer.NotebookName)));
+            }
+
             return folderRefusal is { } refusal ? Task.FromException(refusal) : Task.CompletedTask;
         });
     }
@@ -362,6 +368,53 @@ public sealed class FormKindsTests : IDisposable
 
         Assert.Equal((GrantPromptStatus.Accepted, NotebookLocation.OneDrive, (int?)1), (retry.Status, retry.Location, retry.OneDriveFolder));
         Assert.Equal(["OneDrive > A", "OneDrive > B"], Assert.Single(folderChecks).OfferedOneDriveFolders);
+    }
+
+    [Fact]
+    public async Task Folder_AMissingLocalFolder_TheFormAsksToCreateIt_WithTheFullPath_AndRecordsNothing()
+    {
+        // Phill, 2026-12-06 (story #255).
+        var prompt = new FormNotebookLocationPrompt(asker, "create_notebook");
+        var id = (await prompt.AskAsync(FolderQuestion(), Ct)).PermissionRequestId!;
+        missingFolder = @"C:\New\Deeper";
+
+        var view = await answerer.AnswerAsync(id, new PermissionAnswer(true, Location: "local", Folder: @"C:\New\Deeper"), Ct);
+
+        Assert.Equal(("pending", @"C:\New\Deeper", @"C:\New\Deeper\Recipes"), (view.Status, view.MissingFolder, view.NotebookFolder));
+        Assert.Equal(("Create folder and notebook", "Cancel"), (view.AllowLabel, view.DenyLabel));
+        Assert.Contains(@"The folder C:\New\Deeper doesn't exist yet. Create folder and notebook creates it, with any missing folders above it, and then the new notebook in C:\New\Deeper\Recipes.", view.Message, StringComparison.Ordinal);
+        Assert.Equal("pending", answerer.Get(id).Status);
+        Assert.Equal(GrantPromptStatus.Pending, (await prompt.AskAsync(FolderQuestion(), Ct)).Status);
+    }
+
+    [Fact]
+    public async Task Folder_AMissingLocalFolder_Yes_TheRetryCreatesIt()
+    {
+        var prompt = new FormNotebookLocationPrompt(asker, "create_notebook");
+        var id = (await prompt.AskAsync(FolderQuestion(), Ct)).PermissionRequestId!;
+        missingFolder = @"C:\New";
+        await answerer.AnswerAsync(id, new PermissionAnswer(true, Location: "local", Folder: @"C:\New"), Ct);
+
+        var answered = await answerer.AnswerAsync(id, new PermissionAnswer(true, Location: "local", Folder: @"C:\New", CreateFolder: true), Ct);
+        var retry = await prompt.AskAsync(FolderQuestion(), Ct);
+
+        Assert.Equal("allowed", answered.Status);
+        Assert.True(folderChecks[^1].CreateFolder);
+        Assert.Equal((GrantPromptStatus.Accepted, @"C:\New", true), (retry.Status, retry.Folder, retry.CreateFolder));
+    }
+
+    [Fact]
+    public async Task Folder_AMissingLocalFolder_Cancel_IsDeclined_AndNothingIsAllowed()
+    {
+        var prompt = new FormNotebookLocationPrompt(asker, "create_notebook");
+        var id = (await prompt.AskAsync(FolderQuestion(), Ct)).PermissionRequestId!;
+        missingFolder = @"C:\New";
+        await answerer.AnswerAsync(id, new PermissionAnswer(true, Location: "local", Folder: @"C:\New"), Ct);
+
+        await answerer.AnswerAsync(id, allow: false, lifetime: null, Ct);
+        var retry = await prompt.AskAsync(FolderQuestion(), Ct);
+
+        Assert.Equal((GrantPromptStatus.Declined, true, false), (retry.Status, retry.InForm, retry.CreateFolder));
     }
 
     [Fact]

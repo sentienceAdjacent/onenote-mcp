@@ -1042,6 +1042,20 @@
                   ],
                   "default": null
                 },
+                "missingFolder": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "notebookFolder": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
                 "allowLabel": {
                   "type": [
                     "string",
@@ -1133,6 +1147,13 @@
           "folder": {
             "type": [
               "string",
+              "null"
+            ],
+            "default": null
+          },
+          "createFolder": {
+            "type": [
+              "boolean",
               "null"
             ],
             "default": null
