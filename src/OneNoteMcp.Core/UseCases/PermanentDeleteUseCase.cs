@@ -9,7 +9,7 @@ using OneNoteMcp.Xml;
 namespace OneNoteMcp.Core.UseCases;
 
 /// <summary>
-/// <c>permanently_delete_hierarchy_object</c> (story 5.6): <c>DeleteHierarchy</c> with <c>permanent=true</c> through the
+/// <c>permanently_delete_object</c> (story 5.6): <c>DeleteHierarchy</c> with <c>permanent=true</c> through the
 /// write pipeline (AD-7) as a <c>PermanentDelete</c>, under its 600 s deadline (<see cref="PermanentDeleteWrite"/>). A
 /// live page gets its page snapshot; a section, live or recycled, its page entries (5.6 plan Q3 b) and then a
 /// <c>Publish</c> backup with its <c>onenoteBackup</c> entry (<see cref="SectionBackup"/>); an empty section group a
@@ -106,7 +106,7 @@ public sealed record PermanentDeleteServices(
 public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarning>>
 {
     /// <summary>The tool's name, recorded in the journal entries.</summary>
-    public const string OperationName = "permanently_delete_hierarchy_object";
+    public const string OperationName = "permanently_delete_object";
 
     /// <summary>AD-7's notebook <c>userAction</c>, word for word.</summary>
     public const string NotebookUserAction =
@@ -249,7 +249,7 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
 
                 RefuseRecycledPage(found, owner);
 
-                // Fresh review: a locked section and subpages too, so the user never types a name for a refused delete.
+                // Fresh review: a locked section and subpages too, so the user is never asked to confirm a refused delete.
                 RefuseLockedSection(owner);
                 sectionPages = await gateway.GetHierarchyAsync(owner.Id, HierarchyScope.Pages, ct).ConfigureAwait(false);
                 RefuseSubpages(sectionPages, owner.Id);
@@ -266,18 +266,18 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
             return;
         }
 
-        var name = DialogText.Shown(found.Name, out var expected);
+        var name = DialogText.Shown(found.Name, out _);
         throw new PermanentDeleteUnconfirmed(
             new PermanentDeleteQuestion(
                 objectId,
                 KindName(found.Kind),
                 name,
                 DialogText.Shown(access.NotebookName, out _),
-                expected.Length > 0 ? expected : "delete",
                 DialogText.Shown(access.Target.NotebookKey, out _, DialogText.MaxPathLength),
                 owner is null ? null : DialogText.Shown(owner.Name, out _),
                 pageCount,
-                sectionPages is not null && SharesItsShownName(sectionPages, name) ? ShownDate(found.LastModifiedTime) : null),
+                sectionPages is not null && SharesItsShownName(sectionPages, name) ? ShownDate(found.LastModifiedTime) : null,
+                access.Target.NotebookKey),
             access.Target.NotebookId,
             () => confirmed = true);
     }

@@ -63,8 +63,8 @@ public sealed class SettingsGuardTests
         Assert.Equal(SettingsGuard.Reason, SettingsGuard.Decide(Input(tool, new { command }), SettingsPath));
 
     [Theory]
-    [InlineData("& \"C:\\Users\\x\\.claude\\plugins\\cache\\sentienceadjacent\\onenote\\0.8.0\\OneNoteMcp.exe\" --version")]
-    [InlineData("OneNoteMcp.exe --version")]
+    [InlineData("Get-Item \"C:\\Users\\x\\.claude\\plugins\\cache\\sentienceadjacent\\onenote\\0.8.0\\OneNoteMcp.exe\"")]
+    [InlineData("where OneNoteMcp.exe")]
     [InlineData("ls $LOCALAPPDATA/OneNoteMcp/logs")]
     [InlineData("ls $APPDATA/OneNoteMcpOld")]
     [InlineData("cat C:/Users/someone/AppData/Roaming/OneNoteMcp-backup/notes.txt")]
@@ -109,8 +109,6 @@ public sealed class SettingsGuardTests
     [InlineData("git commit -m \"grant read access in OneNoteMcp\"")]
     [InlineData("dotnet test tests/OneNoteMcp.Tests --filter GrantCommandTests")]
     [InlineData("grep -rn grant src/OneNoteMcp.Server")]
-    [InlineData("OneNoteMcp hook guard-settings")]
-    [InlineData("dotnet run --project src/OneNoteMcp.Server -- hook guard-settings")]
     [InlineData("dotnet build src/OneNoteMcp.Server && git commit -m \"grant fix\"")]
     public void ShellCommands_MerelyMentioningGrant_AreAllowed(string command) =>
         Assert.Null(SettingsGuard.Decide(Input("Bash", new { command }), SettingsPath));
@@ -138,6 +136,72 @@ public sealed class SettingsGuardTests
     [InlineData("git commit -m \"document OneNoteMcp's uninstall --purge\"")]
     public void ShellCommands_MerelyMentioningUninstall_AreAllowed(string command) =>
         Assert.Null(SettingsGuard.Decide(Input("Bash", new { command }), SettingsPath));
+
+    [Theory]
+    [InlineData("Bash", "OneNoteMcp")]
+    [InlineData("Bash", "OneNoteMcp hook guard-settings")]
+    [InlineData("Bash", "onenotemcp.exe --version")]
+    [InlineData("Bash", "./OneNoteMcp.exe")]
+    [InlineData("Bash", "src/OneNoteMcp.Server/bin/Debug/net10.0-windows/OneNoteMcp.exe &")]
+    [InlineData("Bash", "\"$HOME/tools/OneNoteMcp.exe\" < requests.jsonl")]
+    [InlineData("Bash", "cat init.json | C:/tools/OneNoteMcp.exe")]
+    [InlineData("Bash", "cd src/OneNoteMcp.Server/bin && ./OneNoteMcp.exe")]
+    [InlineData("Bash", "ONENOTE_MCP_SETTINGS_PATH=x.json OneNoteMcp.exe")]
+    [InlineData("Bash", "nohup ./OneNoteMcp.exe")]
+    [InlineData("Bash", "echo $(OneNoteMcp.exe --version)")]
+    [InlineData("Bash", "bash -c 'OneNoteMcp.exe'")]
+    [InlineData("Bash", "cmd /c \"C:\\tools\\OneNoteMcp.exe\"")]
+    [InlineData("Bash", "cmd.exe /c start \"\" C:\\tools\\OneNoteMcp.exe")]
+    [InlineData("PowerShell", "& \"C:\\Program Files\\tools\\OneNoteMcp.exe\"")]
+    [InlineData("PowerShell", "& 'C:\\tools\\OneNoteMcp.exe' serve")]
+    [InlineData("PowerShell", ".\\OneNoteMcp.exe")]
+    [InlineData("PowerShell", "Start-Process C:\\tools\\OneNoteMcp.exe")]
+    [InlineData("PowerShell", "Start-Process -FilePath \"C:\\tools\\OneNoteMcp.exe\" -NoNewWindow")]
+    [InlineData("PowerShell", "Start-Process -NoNewWindow -FilePath:'C:\\tools\\OneNoteMcp.exe'")]
+    [InlineData("PowerShell", "start C:\\tools\\OneNoteMcp.exe")]
+    [InlineData("PowerShell", "pwsh -NoProfile -Command \"& 'C:\\tools\\OneNoteMcp.exe'\"")]
+    [InlineData("PowerShell", "Invoke-Expression 'C:\\tools\\OneNoteMcp.exe'")]
+    [InlineData("PowerShell", "$p = 1; OneNoteMcp")]
+    [InlineData("Bash", "dotnet src/OneNoteMcp.Server/bin/Debug/net10.0-windows/OneNoteMcp.dll")]
+    [InlineData("PowerShell", "dotnet 'C:\\tools\\OneNoteMcp.dll' hook guard-settings")]
+    [InlineData("Bash", "dotnet exec --runtimeconfig x.json OneNoteMcp.dll")]
+    [InlineData("Bash", "dotnet run --project src/OneNoteMcp.Server")]
+    [InlineData("Bash", "dotnet run --project src/OneNoteMcp.Server -- hook guard-settings")]
+    [InlineData("PowerShell", "dotnet run -c Release --project \"D:\\repo\\src\\OneNoteMcp.Server\\OneNoteMcp.Server.csproj\"")]
+    [InlineData("Bash", "dotnet watch --project src/OneNoteMcp.Server")]
+    [InlineData("Bash", "cd src/OneNoteMcp.Server && dotnet run")]
+    [InlineData("PowerShell", "Set-Location src\\OneNoteMcp.Server; dotnet run -- --version")]
+    public void ShellCommands_StartingTheServer_AreDenied_SayingOnlyTheClientStartsIt(string tool, string command) =>
+        Assert.Equal(SettingsGuard.StartReason, SettingsGuard.Decide(Input(tool, new { command }), SettingsPath));
+
+    [Theory]
+    [InlineData("git log --oneline -- src/OneNoteMcp.Server")]
+    [InlineData("git commit -m \"Guard refuses starting OneNoteMcp.exe by hand\"")]
+    [InlineData("git commit -m \"fix (OneNoteMcp.exe crash)\"")]
+    [InlineData("grep -rn OneNoteMcp.exe src")]
+    [InlineData("rg \"OneNoteMcp\" README.md")]
+    [InlineData("ls src/OneNoteMcp.Server/bin/Debug/net10.0-windows/OneNoteMcp.exe")]
+    [InlineData("ls C:/tools/OneNoteMcp/")]
+    [InlineData("cat dist/OneNoteMcp.exe.sha256")]
+    [InlineData("sha256sum dist/OneNoteMcp.exe > dist/OneNoteMcp.exe.sha256")]
+    [InlineData("Get-FileHash .\\OneNoteMcp.exe")]
+    [InlineData("Get-Process OneNoteMcp | Stop-Process")]
+    [InlineData("taskkill /IM OneNoteMcp.exe /F")]
+    [InlineData("Copy-Item C:\\tools\\OneNoteMcp.exe dist\\")]
+    [InlineData("claude mcp add --scope user onenote-dev -- \"C:\\tools\\OneNoteMcp.exe\"")]
+    [InlineData("dotnet build OneNoteMcp.slnx -warnaserror")]
+    [InlineData("dotnet build src/OneNoteMcp.Server")]
+    [InlineData("dotnet test tests/OneNoteMcp.Tests")]
+    [InlineData("dotnet publish src/OneNoteMcp.Server -o dist/OneNoteMcp")]
+    [InlineData("cd src/OneNoteMcp.Server && dotnet build")]
+    [InlineData("pwsh -File scripts/pack-plugin.ps1")]
+    [InlineData("my-OneNoteMcp --help")]
+    [InlineData("OneNoteMcp.Tests.exe")]
+    public void ShellCommands_MerelyMentioningTheServer_AreAllowed(string command)
+    {
+        Assert.Null(SettingsGuard.Decide(Input("Bash", new { command }), SettingsPath));
+        Assert.Null(SettingsGuard.Decide(Input("PowerShell", new { command }), SettingsPath));
+    }
 
     public static TheoryData<string> Allowed() => new()
     {

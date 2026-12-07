@@ -7,10 +7,12 @@ namespace OneNoteMcp.Server.Hooks;
 /// <summary>
 /// The journal half of AD-6's plugin guard (backlog 41): which file writes and shell commands <see cref="SettingsGuard"/>
 /// denies because of the recovery journal, whose entries <c>restore_from_journal</c> trusts (AD-8).
-/// <para>The guarded folders are <c>%LOCALAPPDATA%\OneNoteMcp\journal</c>, even when the journal was moved, and the folder
-/// the server uses now; <c>backups</c> is inside both. A file tool's write is denied anywhere in one. A shell command whose
+/// <para>The guarded folders are the default <c>%USERPROFILE%\.onenote-mcp\journal</c> and the old
+/// <c>%LOCALAPPDATA%\OneNoteMcp\journal</c>, which stays a read-only journal source (AD-10), even when the journal was moved,
+/// and the folder the server uses now; <c>backups</c> is inside each. A file tool's write is denied anywhere in one. A shell command whose
 /// text names one, as it is or rewritten by <see cref="CommandText"/>, is denied whether it reads or writes, except one plain copy of a backup out
-/// (<see cref="BackupCopy"/>). Naming the default folder's parent, with nothing or a wildcard after it, is denied too.</para>
+/// (<see cref="BackupCopy"/>). Naming either default folder's parent (<c>%USERPROFILE%\.onenote-mcp</c>,
+/// <c>%LOCALAPPDATA%\OneNoteMcp</c>), with nothing or a wildcard after it, is denied too.</para>
 /// <para>A journal folder that is a drive or share root, a system or profile folder, or a parent of one isn't guarded
 /// whole, which would refuse nearly every command: only file writes under the journal's own names, in it or its
 /// <c>backups</c>, are. Best effort, as <see cref="SettingsGuard"/> is.</para>
@@ -27,7 +29,7 @@ public sealed partial class JournalGuard
 
     private readonly List<string> guarded = [];
     private readonly string? broad;
-    private readonly string? ownFolder;
+    private readonly List<string> ownFolders = [];
     private readonly string settingsPath;
     private readonly GuardFolders folders;
 
@@ -35,11 +37,17 @@ public sealed partial class JournalGuard
     {
         this.settingsPath = settingsPath;
         this.folders = folders;
+        if (!string.IsNullOrEmpty(folders.UserProfile))
+        {
+            ownFolders.Add(Trimmed(OneNoteMcp.Core.Settings.SharedFolders.In(folders.UserProfile)));
+        }
+
         if (!string.IsNullOrEmpty(folders.LocalAppData))
         {
-            ownFolder = Trimmed(Path.Combine(folders.LocalAppData, "OneNoteMcp"));
-            guarded.Add(Path.Combine(ownFolder, "journal"));
+            ownFolders.Add(Trimmed(Path.Combine(folders.LocalAppData, "OneNoteMcp")));
         }
+
+        guarded.AddRange(ownFolders.Select(own => Path.Combine(own, "journal")));
 
         if (string.IsNullOrWhiteSpace(current))
         {
@@ -93,6 +101,13 @@ public sealed partial class JournalGuard
     internal bool DeniesCommand(string tool, string? command) =>
         !string.IsNullOrEmpty(command) && NamesJournal(command) && !IsBackupCopyOut(tool, command);
 
+    /// <summary>
+    /// True for the one allowed command, a plain copy of one backup out of a guarded journal folder. <see cref="SettingsGuard"/>
+    /// asks this before its own rule, since the default journal lies inside the settings folder (AD-6; spike #253 Fable review).
+    /// </summary>
+    internal bool AllowsBackupCopyOut(string tool, string? command) =>
+        !string.IsNullOrEmpty(command) && IsBackupCopyOut(tool, command);
+
     private bool NamesJournal(string command)
     {
         try
@@ -109,7 +124,7 @@ public sealed partial class JournalGuard
         OwnJournal().IsMatch(command)
         || DefaultParent().IsMatch(command)
         || guarded.Any(folder => Matches(command, FolderPattern(folder) + NameEnd))
-        || (ownFolder is not null && Matches(command, FolderPattern(ownFolder) + BareTail));
+        || ownFolders.Any(own => Matches(command, FolderPattern(own) + BareTail));
 
     private bool Guards(string full) => guarded.Any(folder => SettingsGuard.IsIn(full, folder)) || IsBroadJournalFile(full);
 
@@ -138,13 +153,10 @@ public sealed partial class JournalGuard
     private bool IsProtectedTarget(string full) =>
         Guards(full)
         || (broad is not null && (SameFolder(full, broad) || SettingsGuard.IsIn(full, Path.Combine(broad, JournalFiles.BackupsFolderName))))
-        || (ownFolder is not null && SettingsGuard.IsIn(full, ownFolder))
-        || SettingsGuard.IsSettingsPath(full, settingsPath)
-        || guarded.Append(ownFolder).Concat(SettingsFolders())
-            .Any(f => f is not null && (SettingsGuard.IsIn(full, f) || (BackupCopy.Canonical(f) is { } canonical && SettingsGuard.IsIn(full, canonical))));
-
-    private IEnumerable<string?> SettingsFolders() =>
-        [Path.GetDirectoryName(SettingsGuard.Full(settingsPath)), string.IsNullOrEmpty(folders.AppData) ? null : Trimmed(Path.Combine(folders.AppData, "OneNoteMcp"))];
+        || ownFolders.Any(own => SettingsGuard.IsIn(full, own))
+        || SettingsGuard.IsSettingsPath(full, settingsPath, folders)
+        || guarded.Concat(ownFolders).Concat(SettingsGuard.SettingsFolders(settingsPath, folders))
+            .Any(f => SettingsGuard.IsIn(full, f) || (BackupCopy.Canonical(f) is { } canonical && SettingsGuard.IsIn(full, canonical)));
 
     private static bool IsBroad(string folder, IReadOnlyList<string> systemFolders) =>
         UninstallCommand.RootOrSystemReason(folder, systemFolders) is not null
@@ -181,11 +193,14 @@ public sealed partial class JournalGuard
     // Nothing after the folder's name, or a wildcard in the next one: a delete of either takes the journal with it.
     private const string BareTail = @"(?:[""']?[\\/.]*[""']*(?=$|[\s;|&()<>,{}`])|[""']?[\\/]+[""']?[\w.-]*[*?\[{])";
 
+    // The old %LOCALAPPDATA%\OneNoteMcp, or the new %USERPROFILE%\.onenote-mcp however the profile is written (AD-10).
     private const string DefaultOwnFolder =
-        @"(?:\$\{?(?:env:)?LOCALAPPDATA\}?|%LOCALAPPDATA%|AppData[""']?[\\/]+[""']?Local)[""']?[\\/]+[""']?OneNoteMcp";
+        @"(?:(?:\$\{?(?:env:)?LOCALAPPDATA\}?|%LOCALAPPDATA%|AppData[""']?[\\/]+[""']?Local)[""']?[\\/]+[""']?OneNoteMcp"
+        + @"|(?:\$\{?(?:env:)?(?:USERPROFILE|HOME)\}?|%USERPROFILE%|%HOMEDRIVE%%HOMEPATH%|(?<![^\s""'=:;|&(>])~)[""']?[\\/]+[""']?\.onenote-mcp)";
 
-    // OneNoteMcp\journal wherever it stands: after cd, a variable or a join, where the folder before it can't be read.
-    [GeneratedRegex(@"(?<![\w.-])OneNoteMcp[""']?[\\/]+[""']?journal" + NameEnd, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // OneNoteMcp\journal or .onenote-mcp\journal wherever it stands: after cd, a variable or a join, where the folder before
+    // it can't be read.
+    [GeneratedRegex(@"(?<![\w.-])(?:OneNoteMcp|\.onenote-mcp)[""']?[\\/]+[""']?journal" + NameEnd, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OwnJournal();
 
     [GeneratedRegex(@"\A[\\/][\\/?][?.][\\/](?:(?=[A-Za-z]:)|(?<unc>UNC[\\/]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

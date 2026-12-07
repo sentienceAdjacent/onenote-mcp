@@ -98,9 +98,33 @@ public sealed class RestoreFromJournalToolTests : IDisposable
 
     private string Folder => temp.Combine("journal");
 
-    private SettingsStore Store => new(temp.Combine("settings.json"), Folder);
+    /// <summary>The old folders (AD-10), made up under the temp folder; null unless a test sets them.</summary>
+    private LegacyLocations? legacy;
+
+    private SettingsStore Store => new(temp.Combine("settings.json"), Folder, legacy: legacy);
 
     public void Dispose() => temp.Dispose();
+
+    // --- Story #260 (AD-10): the old default journal, read in place as a second source ----------------------------------
+
+    [Fact]
+    public async Task AnEntryInTheOldDefaultJournal_IsRestored_AndTheOldFolderIsNotWritten()
+    {
+        var entryId = await EntryAsync(SectionId);
+        legacy = LegacyLocations.Under(temp.Combine("Roaming"), temp.Combine("Local"));
+        Directory.CreateDirectory(legacy.JournalFolder!);
+        var source = Assert.Single(Directory.GetFiles(Folder, "*" + JournalFiles.Extension));
+        var moved = Path.Combine(legacy.JournalFolder!, Path.GetFileName(source));
+        File.Move(source, moved);
+        var before = File.ReadAllBytes(moved);
+
+        Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Single(gateway.CreateCalls);
+        Assert.Equal(before, File.ReadAllBytes(moved));
+        Assert.Equal([Path.GetFileName(moved)], Directory.GetFiles(legacy.JournalFolder!).Select(Path.GetFileName));
+        Assert.Single(gateway.UpdateCalls);
+    }
 
     // --- The matrix ----------------------------------------------------------------------------------------------------
 
@@ -474,6 +498,19 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     }
 
     [Fact]
+    public async Task APermanentDeletesPageEntry_UnderTheToolsOldName_StillRestores()
+    {
+        // #275 renamed permanently_delete_hierarchy_object to permanently_delete_object. Entries written before keep the
+        // old name in operation, which restore never reads.
+        var entryId = WriteEntry(Plain() with { Operation = "permanently_delete_hierarchy_object", OperationClass = nameof(OperationClass.PermanentDelete) });
+
+        var restored = Ok(await Tool().RestoreFromJournal(entryId, Ct));
+
+        Assert.Equal(SectionId, Assert.Single(gateway.CreateCalls).SectionId);
+        Assert.Equal(NewId, restored.GetProperty("meta").GetProperty("pageId").GetString());
+    }
+
+    [Fact]
     public async Task AnExistingRecovered_IsUsedAsFound_AndOneInAGroupDoesntCount()
     {
         var entryId = await EntryAsync(SectionId);
@@ -528,11 +565,11 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     {
         var entryId = await EntryAsync(SectionId);
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RestoreWithPrompt(prompt, entryId));
 
-        Assert.Equal(new WriteGrantQuestion(NotebookId, "W", NotebookPath, "W"), Assert.Single(prompt.WriteQuestions));
+        Assert.Equal(new WriteGrantQuestion(NotebookId, "W", NotebookPath, GrantKeys.NotebookKey(NotebookPath)), Assert.Single(prompt.WriteQuestions));
         Assert.Empty(prompt.Questions);
         Assert.Single(gateway.UpdateCalls);
     }
@@ -2088,7 +2125,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
         gateway.Parents[PageId] = sectionId;
         gateway.Pages[PageId] = xml;
         var written = await new PageSnapshot(gateway, new JournalStore(Store.Read), clock, copies)
-            .TakeAsync(new PageSnapshotRequest("snapshot", "permanently_delete_hierarchy_object", OperationClass.PermanentDelete, PageId, xml, new Protection([]), CopyFiles: true), Ct);
+            .TakeAsync(new PageSnapshotRequest("snapshot", "permanently_delete_object", OperationClass.PermanentDelete, PageId, xml, new Protection([]), CopyFiles: true), Ct);
         gateway.Calls.Clear();
         gateway.PageCalls.Clear();
         return written.EntryId.ToString("D");

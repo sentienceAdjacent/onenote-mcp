@@ -41,5 +41,5 @@ public sealed class GetPageContentTool(ToolRunner runner, GetPageContentUseCase 
             useCase,
             (context, ct) => useCase.ExecuteAsync(context, pageId ?? string.Empty, includeBinary, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

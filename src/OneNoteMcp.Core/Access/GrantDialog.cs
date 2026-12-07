@@ -7,8 +7,10 @@ using OneNoteMcp.Xml;
 namespace OneNoteMcp.Core.Access;
 
 /// <summary>
-/// The grant dialog of a target-scoped read (AD-21): asks the user through <see cref="IGrantPrompt"/>, then opens a
-/// <c>once</c> window or stores an <c>hours</c> or <c>untilRevoked</c> grant. The section's location is read before the
+/// The grant dialog of a target-scoped read (AD-21): asks the user through <see cref="IGrantPrompt"/>, one click with a
+/// choice of lifetime (nothing typed; Phill, Inbox, 2026-12-06), then opens a <c>once</c> window or stores an
+/// <c>hours</c> or <c>untilRevoked</c> grant. On an asker connection (AD-6 Form route) the prompt answers with a pending
+/// request instead, and the refusal carries its <c>permissionRequestId</c>. The section's location is read before the
 /// dialog, so no gateway call is in flight and no settings lock is held while the user decides. A grant that can't be
 /// saved opens a <c>once</c> window instead, with <c>grantNotSaved</c>.
 /// </summary>
@@ -30,14 +32,15 @@ internal sealed class GrantDialog(HierarchyWalk walk, OnceWindows windows, Setti
         // Read before the dialog: no gateway call is in flight and no lock is held while the user decides.
         var (notebook, groups) = await walk.LocationAsync(section.Id, ct).ConfigureAwait(false);
 
-        // Every name is model-writable (5.6 follow-up): the dialog shows each cleaned, and the user types the shown name.
+        // Every name is model-writable (5.6 follow-up): the dialog shows each cleaned.
         var question = new GrantQuestion(
             section.Id,
-            DialogText.Shown(section.Name, out var expected),
+            DialogText.Shown(section.Name, out _),
             DialogText.Shown(notebook?.DisplayName, out _),
             [.. groups.Select(g => DialogText.Shown(g, out _))],
-            expected,
-            readGrants.OnceMinutes);
+            readGrants.OnceMinutes,
+            key,
+            notebook?.Path ?? string.Empty);
         GrantPromptResult answer;
         try
         {
@@ -52,18 +55,26 @@ internal sealed class GrantDialog(HierarchyWalk walk, OnceWindows windows, Setti
         {
             case GrantPromptStatus.Unsupported:
                 throw ReadAccess.NotGranted(section, "This client can't show the grant dialog.");
+            case GrantPromptStatus.Pending:
+                throw new OneNoteException(
+                    ErrorCode.ReadNotGranted,
+                    $"Section {section.Id} {Access.Protection.Phrase(section.EncryptedMarker)}, and reading it needs a read grant from the user: permission request {answer.PermissionRequestId} is waiting for the user's answer.",
+                    userAction: WriteGrantDialog.FormUserAction(answer.PermissionRequestId!, answer.FormNotShown, GrantCli.Run("--read-section \"<section name>\"")),
+                    retryable: true,
+                    permissionRequestId: answer.PermissionRequestId);
+            case GrantPromptStatus.Declined when answer.InForm:
+                throw new OneNoteException(
+                    ErrorCode.ReadNotGranted,
+                    $"Section {section.Id} {Access.Protection.Phrase(section.EncryptedMarker)}, and the user denied reading it in the permission form.",
+                    userAction: "The user denied this in the permission form. Don't retry unless the user asks you to; a retry asks them again. Don't try to get the content another way.",
+                    retryable: true);
             case GrantPromptStatus.Declined:
                 throw ReadAccess.NotGranted(section, "The user declined the grant dialog.");
             case GrantPromptStatus.Cancelled:
                 throw ReadAccess.NotGranted(section, "The grant dialog was cancelled.");
         }
 
-        // The trimmed typed text must equal the section's name as the dialog showed it, ignoring case; anything else makes
-        // no grant (AD-21). The grant itself is keyed by the section's path, never by the shown text.
-        if (!DialogText.Matches(answer.TypedName, question.ExpectedText))
-        {
-            throw ReadAccess.NotGranted(section, "The name typed in the grant dialog didn't match the section's name, so nothing was granted.");
-        }
+        // Allow. The grant is keyed by the section's path, never by anything shown (AD-21).
 
         var notebookPath = notebook?.Path ?? string.Empty;
         var lifetime = answer.Lifetime ?? ReadGrantLifetime.Once;

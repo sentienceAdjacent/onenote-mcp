@@ -13,7 +13,9 @@ public class OneNoteException : Exception
         Exception? innerException = null,
         bool outcomeUnknown = false,
         string? userAction = null,
-        bool? retryable = null)
+        bool? retryable = null,
+        string? permissionRequestId = null,
+        bool userActionCoversUnknownOutcome = false)
         : base(message, innerException)
     {
         Code = code;
@@ -21,6 +23,8 @@ public class OneNoteException : Exception
         OutcomeUnknown = outcomeUnknown;
         UserAction = userAction;
         Retryable = retryable;
+        PermissionRequestId = permissionRequestId;
+        UserActionCoversUnknownOutcome = userActionCoversUnknownOutcome;
     }
 
     public ErrorCode Code { get; }
@@ -36,9 +40,18 @@ public class OneNoteException : Exception
 
     /// <summary>
     /// A userAction more specific than the code's default, for a server-side check that knows exactly what the caller
-    /// must change. An unknown outcome's userAction still wins (AD-9). Never carries page content.
+    /// must change. An unknown outcome's userAction still wins (AD-9), unless <see cref="UserActionCoversUnknownOutcome"/>
+    /// is set. Never carries page content.
     /// </summary>
     public string? UserAction { get; }
+
+    /// <summary>
+    /// True when <see cref="UserAction"/> was written for this write's unknown outcome too, so it wins over AD-9's shared
+    /// "re-read, then retry if the change is absent" (Phill, 2026-12-06, #233: a failed rename after a section group was
+    /// created under a stand-in name must still say not to create it again). A pipeline that marks the outcome unknown
+    /// keeps it.
+    /// </summary>
+    public bool UserActionCoversUnknownOutcome { get; }
 
     /// <summary>
     /// A retryable flag more specific than the code's entry in the per-code table (AD-9), for a server-side check that knows
@@ -46,4 +59,10 @@ public class OneNoteException : Exception
     /// unknown outcome still forces <c>retryable: false</c>.
     /// </summary>
     public bool? Retryable { get; }
+
+    /// <summary>
+    /// The pending in-chat permission request this refusal belongs to (AD-6 Form route, AD-9): the model passes it to
+    /// <c>request_permission</c>, waits for the user's answer and retries. Null on every other error.
+    /// </summary>
+    public string? PermissionRequestId { get; }
 }

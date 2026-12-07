@@ -309,4 +309,19 @@ public static class ToolWarnings
     /// left on another page or section. Its userAction says to switch to another page or section and back. The write stands.
     /// </summary>
     public const string PageNotRedrawn = "pageNotRedrawn";
+
+    /// <summary>
+    /// AD-10 Where the files live (spike #253): there is no <c>settings.json</c> in <c>%USERPROFILE%\.onenote-mcp</c>, and the old
+    /// <c>%APPDATA%\OneNoteMcp\settings.json</c> wasn't copied there because it is invalid or newer (or already moved), so the
+    /// defaults apply and its grants don't. Carried by reads until a new <c>settings.json</c> exists. Names the reason (a field),
+    /// never the file's content.
+    /// </summary>
+    public const string OldSettingsNotCopied = "oldSettingsNotCopied";
+
+    /// <summary>
+    /// AD-10 Where the files live (spike #253): <c>journal.path</c> is under <c>%APPDATA%</c> or <c>%LOCALAPPDATA%</c>, where the
+    /// Claude desktop app would write new entries to its private copy, so the journal would be split between the two apps.
+    /// Writes go on.
+    /// </summary>
+    public const string JournalPathInAppData = "journalPathInAppData";
 }

@@ -689,3 +689,14 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-exporting-or-opening-a-package-of-a-notebook-with-no-exportable-section-opens-a-onenote-dialog-plan.md`
   summary: A notebook whose recycle bin holds a locked protected section fails a notebook package with `SectionLocked`, even when every live section could be packed; whether OneNote packs the recycle bin at all, and so whether that refusal is needed, is unprobed.
   evidence: Backlog 65 Q4 (Phill, 2026-12-04, Inbox): out of scope. `RefuseASectionThatWouldBlockThePackageAsync` reads every section with `HierarchyNode.Sections`, recycle bin included, and runs the locked check before the new nothing-to-pack check.
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-move-shared-files-to-a-folder-both-apps-can-see-plan.md`
+  summary: scripts/clean-install-check.ps1 still snapshots only %APPDATA%\OneNoteMcp and %LOCALAPPDATA%\OneNoteMcp; it should also check %USERPROFILE%\.onenote-mcp and its purge targets.
+  evidence: story #260 moved every shared file to %USERPROFILE%\.onenote-mcp; the script's $ownRoots and $purgeTargets (lines 51-60) name only the old folders, so a clean-machine check after this change would miss the new folder.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-a-timer-test-of-left-over-write-records-fails-now-and-then-in-ci-plan.md`
+  summary: Other PendingWritesTests assertions that a Begin()-made record blocks (lines 147, 160 and 409) can still fail if an outside process holds the record at that instant.
+  evidence: Unverified (maybe-false, would be medium flakiness). Records made by Begin() carry the real file-system last-write time while TwoClocks is fixed at 2026-11-28, so an unreadable record reads as from the future and doesn't block (the mechanism reproduced for backlog 70). Proof would be a CI failure at one of those lines; a fix would stamp Begin()'s records with the fake clock's time or start TwoClocks at real now.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-give-desktop-users-the-guide-plan.md`
+  summary: Check that the sentienceAdjacent/plugins sync workflow picks the release's plugin zip by its exact name, now that each release also carries onenote-com-mcp-guide.zip and its .sha256 (#251).
+  evidence: maybe-false, high if true (unverified): the sync workflow lives outside this repo and wasn't read; if it selects a release asset by "*.zip" or by position, it could pin or hash-check the guide zip. Settle it by reading the sync workflow's asset selection before the first release-candidate run with the guide.

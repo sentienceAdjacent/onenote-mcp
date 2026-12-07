@@ -10,7 +10,7 @@ namespace OneNoteMcp.Core.UseCases;
 /// (AD-6, AD-10). It never creates or changes one. It lists, in this order: AD-21's read grants, from
 /// <c>protectedSections{}</c> (kind <c>readSection</c>); this process's live <c>once</c> grants (lifetime <c>once</c>,
 /// <c>grantedVia: elicitation</c>, status <c>active</c>, <c>expiresAt</c> the window's end; expired windows aren't
-/// listed); and AD-6's write grants, one row per <c>notebooks{}</c> entry with <c>write: true</c> (kind
+/// listed), and every process's live <c>once</c> grants from the in-chat form (AD-6 Form route); and AD-6's write grants, one row per <c>notebooks{}</c> entry with <c>write: true</c> (kind
 /// <c>writeNotebook</c>, <c>notebookKey</c> its own key, lifetime <c>untilRevoked</c>); and the permanent-delete grants, one
 /// row per such entry that also holds <c>permanentDelete: true</c> (kind <c>permanentDeleteNotebook</c>, otherwise like its
 /// write row; story 5.6). A stored read grant is
@@ -55,7 +55,8 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
                 g.GrantedVia,
                 g.Lifetime,
                 g.IsExpired(now) ? "expired" : open.Contains(g.Key) ? "active" : "sectionNotOpen",
-                g.ExpiresAt is { } end ? SettingsWriter.Format(end) : null))
+                g.ExpiresAt is { } end ? SettingsWriter.Format(end) : null,
+                g.Prompt))
             .ToList();
 
         // This process's live once windows: memory only, never stored (AD-21).
@@ -71,7 +72,8 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
                 g.GrantedVia,
                 ReadGrantLifetimes.Once,
                 "active",
-                g.ExpiresAt is { } end ? SettingsWriter.Format(end) : null)));
+                g.ExpiresAt is { } end ? SettingsWriter.Format(end) : null,
+                g.Prompt)));
         // Write grants (AD-6): no lifetime, so untilRevoked; active while an open notebook has the key.
         listed.AddRange(writeGrants.Select(g => new GrantListing(
             WriteNotebookKind,
@@ -82,7 +84,8 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
             SettingsWriter.Format(g.GrantedAt),
             g.GrantedVia,
             ReadGrantLifetimes.UntilRevoked,
-            openNotebooks.Contains(g.Key) ? "active" : "notebookNotOpen")));
+            openNotebooks.Contains(g.Key) ? "active" : "notebookNotOpen",
+            Prompt: g.Prompt)));
 
         // Permanent-delete grants (AD-6; 5.6 plan Q2 b): their own row, only beside the write grant they count with. Only the
         // CLI stores one (Q1 c), so its grantedVia is always cli, whatever later relabelled the write grant's entry.
@@ -107,7 +110,9 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
                     DuplicateKeyAdvice(snapshot) ?? "Ask the user to fix settings.json, or to update OneNoteMcp if a newer version wrote it."),
             ]
             : [];
-        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Grants: listed), warnings);
+
+        // AD-10 Where the files live: an old settings.json that wasn't copied, a journal.path under AppData.
+        return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Grants: listed), [.. warnings, .. snapshot.LocationWarnings]);
     }
 
     /// <summary>

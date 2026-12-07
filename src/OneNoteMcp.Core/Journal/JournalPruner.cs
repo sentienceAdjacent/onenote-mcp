@@ -82,14 +82,39 @@ public sealed class JournalPruner
             };
         }
 
-        var journal = snapshot.Journal;
+        // The journal, then the old default journal, read in place as a second source and pruned by the same journal{} (AD-10).
         var now = clock.GetUtcNow().UtcDateTime;
+        var result = PruneFolder(snapshot.Journal.Path, snapshot.Journal, now);
+        // Not while the old settings.json couldn't be copied: its journal{} may hold longer limits than these defaults.
+        if (snapshot.OldJournalPath is { } old
+            && !snapshot.LocationWarnings.Any(w => w.Code == Results.ToolWarnings.OldSettingsNotCopied))
+        {
+            var second = PruneFolder(old, snapshot.Journal, now);
+            result = new JournalPruneResult(
+                result.Kept + second.Kept,
+                result.KeptBytes + second.KeptBytes,
+                result.RemovedByAge + second.RemovedByAge,
+                result.RemovedBySize + second.RemovedBySize,
+                result.RemovedBytes + second.RemovedBytes,
+                result.RemovedTemp + second.RemovedTemp,
+                result.Failed + second.Failed)
+            {
+                RemovedCopies = result.RemovedCopies + second.RemovedCopies,
+            };
+        }
+
+        return result;
+    }
+
+    /// <summary>One journal folder's prune by <paramref name="journal"/>'s retention and cap; its own path is <paramref name="folder"/>.</summary>
+    private JournalPruneResult PruneFolder(string folder, JournalSettings journal, DateTime now)
+    {
         var entries = new List<(string Path, string Name, DateTime TakenAtUtc, long Bytes, string? Backup)>();
         var temps = new List<(string Path, DateTime TakenAtUtc)>();
 
         // Backups, by the name of the entry each belongs to (AD-8).
         var backups = new Dictionary<string, (string Path, DateTime TakenAtUtc, long Bytes)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in List(Path.Combine(journal.Path, JournalFiles.BackupsFolderName)))
+        foreach (var path in List(Path.Combine(folder, JournalFiles.BackupsFolderName)))
         {
             var name = Path.GetFileName(path);
             if (JournalFiles.EntryNameOfBackup(name) is { } entryName
@@ -103,7 +128,7 @@ public sealed class JournalPruner
         // Copies, by the name of the entry each belongs to (backlog 40); their temporary files with the entries' own.
         var copies = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var copyTimes = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in List(Path.Combine(journal.Path, JournalFiles.FilesFolderName)))
+        foreach (var path in List(Path.Combine(folder, JournalFiles.FilesFolderName)))
         {
             var name = Path.GetFileName(path);
             if (!JournalFiles.TryParseTimestamp(name, out var takenAtUtc))
@@ -127,7 +152,7 @@ public sealed class JournalPruner
             }
         }
 
-        foreach (var path in List(journal.Path))
+        foreach (var path in List(folder))
         {
             var name = Path.GetFileName(path);
             if (!JournalFiles.TryParseTimestamp(name, out var takenAtUtc))

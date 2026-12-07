@@ -5,6 +5,8 @@
     <!-- The shipped exe is OneNoteMcp.exe (AD-15); namespaces and the project name stay OneNoteMcp.Server. -->
     <AssemblyName>OneNoteMcp</AssemblyName>
     <RootNamespace>OneNoteMcp.Server</RootNamespace>
+    <!-- MCP Apps and Skills types are experimental in SDK 2.4.1; suppressed by name, Server only (AD-6 Form route, AD-15). -->
+    <NoWarn>$(NoWarn);MCPEXP001;MCPEXP002;MCPEXP003;MCPEXP004;MCPEXP005</NoWarn>
   </PropertyGroup>
   <!-- Publish only: one self-contained, compressed single-file exe. No trimming or ReadyToRun:
        COM interop and the MCP SDK's reflection are not trim-safe. -->
@@ -21,10 +23,20 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol" />
+    <!-- The in-chat permission form (AD-6 Form route): MCP Apps UI resource and tool visibility. -->
+    <PackageReference Include="ModelContextProtocol.Extensions.Apps" />
+    <!-- The guide served as an MCP skill (AD-15, Skills over MCP), unless the plugin sets ONENOTE_MCP_PLUGIN=1. -->
+    <PackageReference Include="ModelContextProtocol.Extensions.Skills" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <!-- The rolling file log beside stderr (AD-13). -->
     <PackageReference Include="Serilog.Extensions.Logging" />
     <PackageReference Include="Serilog.Sinks.File" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The in-chat permission form (AD-6 The form); its CSP hashes are computed from these bytes at start. -->
+    <EmbeddedResource Include="Grants\permission-form.html" LogicalName="OneNoteMcp.Server.Grants.permission-form.html" />
+    <!-- The plugin's guide skill, the one source of its text (AD-15): served as an MCP skill by GuideSkill. -->
+    <EmbeddedResource Include="..\..\plugin\skills\guide\**\*.md" LogicalName="OneNoteMcp.Server.Guide/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\OneNoteMcp.Core\OneNoteMcp.Core.csproj" />

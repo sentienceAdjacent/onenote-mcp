@@ -336,7 +336,7 @@ public sealed class JournalGuardTests : IDisposable
     [InlineData("ls $LOCALAPPDATA/OneNoteMcpOld/journal")]
     [InlineData("ls $LOCALAPPDATA/OneNoteMcp/journal-old")]
     [InlineData("ls $LOCALAPPDATA/OneNoteMcp/journal2")]
-    [InlineData("C:/Users/x/AppData/Local/OneNoteMcp/OneNoteMcp.exe --version")]
+    [InlineData("ls -l C:/Users/x/AppData/Local/OneNoteMcp/OneNoteMcp.exe")]
     [InlineData("ls C:/Data/Moved/journal-old C:/Data/Moved/journal2 C:/Data/Moved")]
     [InlineData("grep -rn journal src/OneNoteMcp.Core/Journal")]
     [InlineData("git commit -m \"the journal guard\"")]
@@ -586,8 +586,8 @@ public sealed class JournalGuardTests : IDisposable
     {
         Assert.Equal(SettingsGuard.Reason, Shell("Bash", Fill("cp '{src}' 'C:\\Users\\someone\\AppData\\Roaming\\OneNoteMcp'")));
 
-        // A form the settings check's text match doesn't know.
-        Assert.Equal(JournalGuard.Reason, Shell("Bash", Fill("cp '{src}' /c/Data/Set/x.one"), settings: @"C:\Data\Set\settings.json"));
+        // A Git Bash drive form: the settings check reads it too since story #260.
+        Assert.Equal(SettingsGuard.Reason, Shell("Bash", Fill("cp '{src}' /c/Data/Set/x.one"), settings: @"C:\Data\Set\settings.json"));
     }
 
     [Fact]

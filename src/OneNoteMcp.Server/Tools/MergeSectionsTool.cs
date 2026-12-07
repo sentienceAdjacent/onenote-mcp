@@ -46,5 +46,5 @@ public sealed class MergeSectionsTool(ToolRunner runner, MergeSectionsUseCase us
             useCase,
             (context, ct) => useCase.MergeAsync(context, sourceId ?? string.Empty, destinationId ?? string.Empty, basis?.ToCore(), ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }

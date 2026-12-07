@@ -7,7 +7,7 @@ type: story
 title: "Home, install, agent and privacy pages"
 parent: epic-docs-site-and-desktop-install
 covers: [D1, D3, D2]
-after: [1, 3]
+after: [1, 3, 12, 13, 14]
 hitl: true
 risk: medium
 ---
@@ -16,7 +16,7 @@ risk: medium
 
 ## Description
 
-Fills Home (early-preview and licence lines), Install for the desktop app and Claude Code, For developers, For agents, and Your notes and privacy with uninstall and purge for each app. It adds GET /api/release, which the download button uses to find the newest release's onenote.mcpb, prereleases included, and the CI check that the README's agent section and the site's install commands agree. It merges once the release candidate carrying onenote.mcpb (cut after entry 3) is published.
+Fills Home (early-preview and licence lines), Install for the desktop app and Claude Code, For developers, For agents, and Your notes and privacy with uninstall and purge for each app. It adds GET /api/release, which the download button uses to find the newest release's onenote-com-mcp.mcpb, prereleases included, and the CI check that the README's agent section and the site's install commands agree. Each install path says which apps it was tested with. It merges once the release candidate carrying onenote-com-mcp.mcpb (cut after #275) is published.
 
 ## Acceptance Criteria
 

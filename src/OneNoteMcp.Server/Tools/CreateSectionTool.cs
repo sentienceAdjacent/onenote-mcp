@@ -29,7 +29,7 @@ public sealed class CreateSectionTool(ToolRunner runner, CreateHierarchyUseCase 
         "Writes to OneNote: adds an empty section to a notebook or section group and returns its ID in meta.objectId (and the parent's in meta.parentId). Call it only when the user asks for a new section. "
         + "name is the section's name as OneNote shows it (.one is added unless it ends with it): one name, no path separators, no '..', no < > : \" | ? *, no control, invisible or text-direction characters, no leading or trailing space or dot, at most 128 characters. "
         + "If a section of that name (ignoring case) is already there, nothing is created: its ID is returned with the warning alreadyExisted. A section group of that name there fails with InvalidArgument. "
-        + "The notebook needs the user's write grant. Without one, the user may be shown a dialog asking them to type the notebook's name to grant it; if they don't, or the client can't show it, the call fails with WriteNotGranted, and only the user can grant it (never run the grant command yourself). "
+        + "The notebook needs the user's write grant. Without one, the user is shown a one-click dialog to grant it (in the desktop chat the call fails with error.permissionRequestId: call request_permission with it, which shows the permission form, then retry); if they don't, or the client can show neither, the call fails with WriteNotGranted, and only the user can grant it (never run the grant command yourself). "
         + "A parent that isn't a notebook or section group, or is in the recycle bin, fails with ObjectNotFound. "
         + "If the call fails with outcomeUnknown: true, the section may or may not exist: re-read the hierarchy before trying again. "
         + "Success: {ok:true, meta:{correlationId, parentId, objectId}, warnings:[]}. "
@@ -44,6 +44,6 @@ public sealed class CreateSectionTool(ToolRunner runner, CreateHierarchyUseCase 
             useCase,
             (context, ct) => useCase.CreateSectionAsync(context, parentId ?? string.Empty, name ?? string.Empty, ct),
             cancellationToken,
-            ElicitationGrantPrompt.For(server));
+            GrantPrompts.For(server, Name));
 }
 

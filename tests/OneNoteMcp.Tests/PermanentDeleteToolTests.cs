@@ -17,7 +17,7 @@ using static OneNoteMcp.Tests.PageWriteCheckTests;
 namespace OneNoteMcp.Tests;
 
 /// <summary>
-/// Story 5.6: <c>permanently_delete_hierarchy_object</c> through the AD-7 write pipeline, one test per row of the plan's
+/// Story 5.6: <c>permanently_delete_object</c> through the AD-7 write pipeline, one test per row of the plan's
 /// I/O matrix and each acceptance criterion, against <see cref="FakeGateway"/>: notebook <c>W</c> with a live section
 /// (two pages), a section holding a page with a subpage, a protected section, a locked one, the recycle bin with Deleted
 /// Pages (one recycled page) and a recycled section, an empty and a non-empty section group; a temporary
@@ -188,7 +188,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     {
         // Backlog 38 (Q6): listed page IDs would make a blind delete possible, so the read grant comes before the stored
         // permanent-delete grant's short-cut (the constructor stores one), and no dialog of any kind is shown.
-        var prompt = new FakePrompt(FakePrompt.Accept("Vault", ReadGrantLifetime.Once), new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(FakePrompt.Accept("Vault", ReadGrantLifetime.Once), new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var result = await RunAsync(VaultPageId, date is null ? null : new PageWriteBasis(date), prompt);
 
@@ -208,7 +208,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     {
         GrantRead(ProtectedId, "Vault");
         Grant(permanentDelete: false);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RunAsync(VaultPageId, new PageWriteBasis("2026-11-12T00:00:00.000Z"), prompt));
 
@@ -316,7 +316,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
         // before any confirmation could show the page's title (backlog 38).
         Grant(permanentDelete: false);
         var opened = MidCallGrant.OpenWindowDuringCall(gateway, clock, readAccess, VaultSection(), "Vault");
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var result = await RunAsync(VaultPageId, new PageWriteBasis("2026-11-12T00:00:00.000Z"), prompt);
 
@@ -540,7 +540,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
         gateway.Parents[emptyId] = NotebookId;
         Section(emptyId, "Blank", string.Empty);
         Grant(permanentDelete: storedGrant);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Blank"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var error = Error(await RunAsync(emptyId, new PageWriteBasis(SectionDate), prompt), "BackupFailed");
 
@@ -689,7 +689,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     public async Task NotebookOrProtectedSection_IsNotSupported_WithNoDialog_NoLock_NoPublish_NoCom(string id, string userAction)
     {
         Grant(permanentDelete: false);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "anything"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var error = Error(await RunAsync(id, null, prompt), "NotSupported");
 
@@ -705,7 +705,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
         // Entry 15: Tree carries no marker, but the notebook's folder is an export root, so it is protected by path.
         Grant(permanentDelete: false);
         TestSettings.SetExportRoots(Store.Path, @"C:\notebooks\W");
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "anything"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var error = Error(await RunAsync(TreeId, null, prompt), "NotSupported");
 
@@ -747,15 +747,13 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Theory]
-    [InlineData(GrantPromptStatus.Declined, null, "declined")]
-    [InlineData(GrantPromptStatus.Cancelled, null, "cancelled")]
-    [InlineData(GrantPromptStatus.Unsupported, null, "can't show")]
-    [InlineData(GrantPromptStatus.Accepted, "Something else", "didn't match")]
-    [InlineData(GrantPromptStatus.Accepted, "", "didn't match")]
-    public async Task TheConfirmation_NotAnsweredWithTheName_IsPermanentDeleteNotGranted(GrantPromptStatus status, string? typed, string why)
+    [InlineData(GrantPromptStatus.Declined, "declined")]
+    [InlineData(GrantPromptStatus.Cancelled, "cancelled")]
+    [InlineData(GrantPromptStatus.Unsupported, "can't show")]
+    public async Task TheConfirmation_NotAccepted_IsPermanentDeleteNotGranted(GrantPromptStatus status, string why)
     {
         Grant(permanentDelete: false);
-        var prompt = new FakePrompt(new GrantPromptResult(status, typed));
+        var prompt = new FakePrompt(new GrantPromptResult(status));
 
         var error = Error(await RunAsync(PageId, PageBasis().ToCore(), prompt), "PermanentDeleteNotGranted");
 
@@ -767,15 +765,15 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Fact]
-    public async Task TheConfirmation_AnsweredWithTheName_DeletesThisOnce_AndStoresNothing()
+    public async Task TheConfirmation_Accepted_DeletesThisOnce_AndStoresNothing()
     {
         Grant(permanentDelete: false);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "  synthetic update "));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RunAsync(PageId, PageBasis().ToCore(), prompt));
 
         var question = Assert.Single(prompt.PermanentQuestions);
-        Assert.Equal(("page", "Synthetic Update", "W", "Synthetic Update"), (question.Kind, question.ObjectName, question.NotebookName, question.ExpectedText));
+        Assert.Equal(("page", "Synthetic Update", "W"), (question.Kind, question.ObjectName, question.NotebookName));
         Assert.Equal((GrantKeys.NotebookKey(NotebookPath), "Open", (int?)null), (question.NotebookPath, question.SectionName, question.PageCount));
         Assert.Single(gateway.DeleteHierarchyCalls);
         Assert.False(Store.Read().Notebooks.Values.Single().PermanentDelete);
@@ -797,7 +795,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
         gateway.Hierarchies[(string.Empty, HierarchyScope.Sections)] =
             $"<?xml version=\"1.0\"?>\n<one:Notebooks {Ns}><one:Notebook name=\"W\" nickname=\"W\" ID=\"{NotebookId}\" path=\"{NotebookPath}\" /></one:Notebooks>";
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"), new GrantPromptResult(GrantPromptStatus.Accepted, "Empty"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted), new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RunAsync(EmptyGroupId, null, prompt));
 
@@ -825,7 +823,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
             GrantRead(LockedId, "Locked vault");
         }
 
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"), new GrantPromptResult(GrantPromptStatus.Accepted, "anything"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted), new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Error(await RunAsync(id, null, prompt), code);
 
@@ -839,10 +837,10 @@ public sealed class PermanentDeleteToolTests : IDisposable
     [InlineData(ParentPageId, "InvalidArgument", "Page " + ParentPageId + " has 1 subpage(s), so nothing was deleted.")]
     public async Task APageInALockedSection_OrWithSubpages_IsRefused_BeforeTheConfirmationIsAsked(string id, string code, string message)
     {
-        // Fresh review: the user typed the name, and only then was the delete refused.
+        // Fresh review: the user confirmed, and only then was the delete refused.
         Grant(permanentDelete: false);
         GrantRead(LockedId, "Locked vault");
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var error = Error(await RunAsync(id, null, prompt), code);
 
@@ -875,7 +873,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
             TestSettings.SetExportRoots(temp.Combine("settings.json"), @"C:\exports");
         }
 
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
         var basis = kind == "subpages" ? null : PageBasis(pageId).ToCore();
 
         LooseRefusal.Matches(Error(await RunAsync(pageId, basis, prompt), "NotSupported"), sectionId, pageId);
@@ -889,7 +887,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     public async Task AProtectedPage_WithoutAReadGrant_OrAStoredGrant_IsReadNotGranted_WithNoDialog_AndNoTitleAnywhere()
     {
         Grant(permanentDelete: false);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var result = await RunAsync(VaultPageId, new PageWriteBasis("2026-11-12T00:00:00.000Z"), prompt);
 
@@ -903,18 +901,17 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Fact]
-    public async Task TheConfirmation_ShowsASanitisedName_AndTheUserTypesThatName()
+    public async Task TheConfirmation_ShowsASanitisedName()
     {
         Grant(permanentDelete: false);
         var title = "Re\u202Ead \"me\"\nnow" + new string('x', 100);
         Self(SecondPageId, $"<one:Page {Ns} ID=\"{SecondPageId}\" name=\"{System.Security.SecurityElement.Escape(title).Replace("\n", "&#10;", StringComparison.Ordinal)}\" lastModifiedTime=\"{PageHierarchyDate}\" />");
         var expected = "Read 'me'now" + new string('x', 79 - "Read 'me'now".Length);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, expected.ToUpperInvariant()));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RunAsync(SecondPageId, null, prompt));
 
         var question = Assert.Single(prompt.PermanentQuestions);
-        Assert.Equal(expected, question.ExpectedText);
         Assert.Equal(expected + "…", question.ObjectName);
         Assert.Equal(80, question.ObjectName.Length);
         Assert.Single(gateway.DeleteHierarchyCalls);
@@ -924,7 +921,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     public async Task TheConfirmation_ForASection_CountsItsPages()
     {
         Grant(permanentDelete: false);
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Open"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RunAsync(SectionId, null, prompt));
 
@@ -944,7 +941,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
         gateway.Hierarchies[(SectionId, HierarchyScope.Pages)] =
             $"<?xml version=\"1.0\"?>\n<one:Section {Ns} {attributes}><one:Page ID=\"{PageId}\" name=\"Synthetic Update\" pageLevel=\"1\" />"
             + $"<one:Page ID=\"{SecondPageId}\" name=\"{otherName}\" pageLevel=\"1\" /></one:Section>";
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Synthetic Update"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RunAsync(PageId, null, prompt));
 
@@ -1093,7 +1090,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
     public async Task AConfirmedDelete_StillRuns_WithNoStoredPermanentDeleteGrant_ButStopsIfTheWriteGrantGoes()
     {
         Grant(permanentDelete: false);
-        Ok(await RunAsync(EmptyGroupId, null, new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Empty"))));
+        Ok(await RunAsync(EmptyGroupId, null, new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted))));
         Assert.Single(gateway.DeleteHierarchyCalls);
 
         gateway.OnPublish = async (_, target, ct) =>
@@ -1101,7 +1098,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
             await File.WriteAllBytesAsync(target, [1], ct);
             new SettingsWriter(Store, clock).RevokeWriteGrant(GrantKeys.NotebookKey(NotebookPath));
         };
-        Error(await RunAsync(SectionId, null, new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "Open"))), "WriteNotGranted");
+        Error(await RunAsync(SectionId, null, new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted))), "WriteNotGranted");
         Assert.Single(gateway.DeleteHierarchyCalls);
     }
 

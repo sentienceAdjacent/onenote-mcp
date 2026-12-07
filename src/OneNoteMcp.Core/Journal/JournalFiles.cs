@@ -27,7 +27,8 @@ public static partial class JournalFiles
     /// The journal folder when <c>settings.json</c> sets no <c>journal.path</c> (story 2.8 decision Q1):
     /// <see cref="DirectoryOverrideVariable"/> when set; else a <c>journal</c> folder beside the file
     /// <see cref="SettingsStore.PathOverrideVariable"/> names, when that is set; else
-    /// <c>%LOCALAPPDATA%\OneNoteMcp\journal</c>. The server's settings, the pruner and <c>uninstall --purge</c> all use it,
+    /// <c>%USERPROFILE%\.onenote-mcp\journal</c> (AD-10 Where the files live; it was <c>%LOCALAPPDATA%\OneNoteMcp\journal</c>,
+    /// now read as a second, read-only source). The server's settings, the pruner and <c>uninstall --purge</c> all use it,
     /// so a test that overrides the settings path never touches the real journal.
     /// </summary>
     public static string DefaultFolder(Func<string, string?> getEnvironmentVariable)
@@ -47,7 +48,7 @@ public static partial class JournalFiles
             return Path.Combine(settingsFolder, "journal");
         }
 
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", "journal");
+        return Path.Combine(SharedFolders.Default(), "journal");
     }
 
     /// <summary>The entry file's name for an entry taken at <paramref name="takenAtUtc"/> by process <paramref name="processId"/>.</summary>

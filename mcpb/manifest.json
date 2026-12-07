@@ -1,0 +1,40 @@
+{
+  "manifest_version": "0.2",
+  "name": "onenote-com-mcp",
+  "display_name": "OneNote MCP",
+  "description": "Read and manage OneNote desktop notebooks on this Windows machine through OneNote's COM automation API.",
+  "author": {
+    "name": "sentienceAdjacent",
+    "url": "https://github.com/sentienceAdjacent"
+  },
+  "homepage": "https://github.com/sentienceAdjacent/onenote-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sentienceAdjacent/onenote-mcp"
+  },
+  "server": {
+    "type": "binary",
+    "entry_point": "server/OneNoteMcp.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/OneNoteMcp.exe",
+      "args": [],
+      "env": {
+        "ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE": "${user_config.keep_colours_in_dark_mode}"
+      }
+    }
+  },
+  "user_config": {
+    "keep_colours_in_dark_mode": {
+      "type": "boolean",
+      "title": "Keep colours on a dark page background",
+      "description": "When OneNote shows pages on a dark background, briefly switch the background to light while a page is written, so the colours sent are kept.",
+      "default": true,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "win32"
+    ]
+  }
+}

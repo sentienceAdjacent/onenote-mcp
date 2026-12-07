@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace OneNoteMcp.Core.Settings;
 
 /// <summary>
-/// The one Core type that owns <c>%APPDATA%\OneNoteMcp\settings.json</c> (AD-10). This is the read side only:
+/// The one Core type that owns <c>%USERPROFILE%\.onenote-mcp\settings.json</c> (AD-10 Where the files live). This is the read side only:
 /// every <see cref="Read"/> reads the file again and returns a new snapshot, nothing is cached, and the store
 /// never writes the file (<see cref="SettingsWriter"/> does). <c>notebooks{}</c> (write grants, AD-6) and
 /// <c>protectedSections{}</c> (read grants, AD-21) are read here. Unknown keys are ignored.
@@ -25,7 +25,7 @@ public sealed class SettingsStore
 
     /// <summary>The store for this process: the settings path and the default journal folder from its environment.</summary>
     public SettingsStore()
-        : this(ResolvePath(Environment.GetEnvironmentVariable), Journal.JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable), Writes.OpenedCopies.DefaultFolder(Environment.GetEnvironmentVariable))
+        : this(ResolvePath(Environment.GetEnvironmentVariable), Journal.JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable), Writes.OpenedCopies.DefaultFolder(Environment.GetEnvironmentVariable), legacy: SharedFolders.Legacy(Environment.GetEnvironmentVariable))
     {
     }
 
@@ -41,10 +41,17 @@ public sealed class SettingsStore
     /// <param name="getEnvironmentVariable">
     /// Where <see cref="KeepColoursVariable"/> is read at every <see cref="Read"/>; null is this process's environment.
     /// </param>
-    public SettingsStore(string path, string? defaultJournalPath = null, string? openedCopiesPath = null, Func<string, string?>? getEnvironmentVariable = null)
+    /// <param name="legacy">
+    /// The folders used before the move (AD-10 Where the files live), or null for none, as when
+    /// <see cref="PathOverrideVariable"/> is set: the old <c>settings.json</c> read for <c>oldSettingsNotCopied</c>, the old
+    /// default journal read as a second source, the old opened-copies folder kept as a protected root, and the AppData roots
+    /// <c>journalPathInAppData</c> tests against.
+    /// </param>
+    public SettingsStore(string path, string? defaultJournalPath = null, string? openedCopiesPath = null, Func<string, string?>? getEnvironmentVariable = null, LegacyLocations? legacy = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         Path = path;
+        Legacy = legacy;
         this.getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         OpenedCopiesFolder = openedCopiesPath ?? Writes.OpenedCopies.DefaultFolder(Environment.GetEnvironmentVariable);
         DefaultJournal = JournalSettings.Default(defaultJournalPath ?? Journal.JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable));
@@ -55,9 +62,12 @@ public sealed class SettingsStore
     /// constructor does with this process's environment, for tests of the overrides.
     /// </summary>
     public static SettingsStore FromEnvironment(Func<string, string?> getEnvironmentVariable) =>
-        new(ResolvePath(getEnvironmentVariable), Journal.JournalFiles.DefaultFolder(getEnvironmentVariable), Writes.OpenedCopies.DefaultFolder(getEnvironmentVariable), getEnvironmentVariable);
+        new(ResolvePath(getEnvironmentVariable), Journal.JournalFiles.DefaultFolder(getEnvironmentVariable), Writes.OpenedCopies.DefaultFolder(getEnvironmentVariable), getEnvironmentVariable, SharedFolders.Legacy(getEnvironmentVariable));
 
     public string Path { get; }
+
+    /// <summary>The folders used before the move (AD-10), or null when there are none to look at (overridden settings path, tests).</summary>
+    public LegacyLocations? Legacy { get; }
 
     /// <summary>The opened-copies folder every snapshot carries (story 3.8 Q3).</summary>
     public string OpenedCopiesFolder { get; }
@@ -65,23 +75,82 @@ public sealed class SettingsStore
     /// <summary><c>journal{}</c> when the file doesn't set it, or can't be read.</summary>
     public JournalSettings DefaultJournal { get; }
 
-    /// <summary><see cref="PathOverrideVariable"/> when set, else <c>%APPDATA%\OneNoteMcp\settings.json</c>.</summary>
+    /// <summary><see cref="PathOverrideVariable"/> when set, else <c>%USERPROFILE%\.onenote-mcp\settings.json</c> (AD-10).</summary>
     public static string ResolvePath(Func<string, string?> getEnvironmentVariable)
     {
         ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
 
         var overridden = getEnvironmentVariable(PathOverrideVariable);
         return string.IsNullOrWhiteSpace(overridden)
-            ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OneNoteMcp", "settings.json")
+            ? System.IO.Path.Combine(SharedFolders.Default(), "settings.json")
             : System.IO.Path.GetFullPath(overridden);
     }
 
     public SettingsSnapshot Read()
     {
-        var snapshot = ReadFile();
+        var snapshot = ReadFile(Path);
         snapshot.OpenedCopies = OpenedCopiesFolder;
         ApplyEnvironment(snapshot);
+        ApplyLocations(snapshot);
         return snapshot;
+    }
+
+    /// <summary>
+    /// Parses <paramref name="bytes"/> as this store reads its own file: for the first-start copy (<see cref="SettingsMove"/>),
+    /// which checks the old file's bytes before copying them. No environment variable and no location is applied.
+    /// </summary>
+    internal SettingsSnapshot ParseAt(string path, byte[] bytes) => Parse(path, bytes, DefaultJournal);
+
+    /// <summary>
+    /// AD-10 Where the files live, per read: the old default journal as a second source when its folder exists and isn't the
+    /// journal itself, and the warnings <c>oldSettingsNotCopied</c> and <c>journalPathInAppData</c>. Nothing here happens
+    /// without <see cref="Legacy"/>.
+    /// </summary>
+    private void ApplyLocations(SettingsSnapshot snapshot)
+    {
+        snapshot.Legacy = Legacy;
+        if (Legacy is null)
+        {
+            return;
+        }
+
+        if (Legacy.JournalFolder is { } oldJournal
+            && !SharedFolders.SamePath(oldJournal, snapshot.Journal.Path)
+            && Directory.Exists(oldJournal))
+        {
+            snapshot.OldJournalPath = oldJournal;
+        }
+
+        var warnings = new List<Results.ToolWarning>();
+        if (snapshot.Status == SettingsStatus.Absent && OldSettingsProblem() is { } reason)
+        {
+            warnings.Add(new Results.ToolWarning(
+                Results.ToolWarnings.OldSettingsNotCopied,
+                $"There is no settings.json in %USERPROFILE%\\.onenote-mcp, and the old %APPDATA%\\OneNoteMcp\\settings.json wasn't copied there ({reason}), so the defaults apply and none of its grants does.",
+                "Tell the user. They can fix the old settings.json and restart the server, or grant access again; the warning goes once a settings.json exists in %USERPROFILE%\\.onenote-mcp."));
+        }
+
+        if (Legacy.AppDataRoots.Any(root => SharedFolders.IsAtOrUnder(snapshot.Journal.Path, root)))
+        {
+            warnings.Add(new Results.ToolWarning(
+                Results.ToolWarnings.JournalPathInAppData,
+                "journal.path in settings.json is under %APPDATA% or %LOCALAPPDATA%. The Claude desktop app would write new journal entries to its own private copy of that folder, so the journal would be split between the two apps.",
+                "Tell the user. To keep one journal, they can set journal.path to a folder outside %APPDATA% and %LOCALAPPDATA%, or remove it to use %USERPROFILE%\\.onenote-mcp\\journal."));
+        }
+
+        snapshot.LocationWarnings = warnings;
+    }
+
+    /// <summary>Why the old <c>settings.json</c> wasn't copied, when it is invalid or newer; null when it is absent or valid.</summary>
+    private string? OldSettingsProblem()
+    {
+        var old = ReadFile(Legacy!.SettingsPath);
+        return old.Status switch
+        {
+            SettingsStatus.Invalid => old.Reason,
+            SettingsStatus.NewerSchema => SettingsMove.AlreadyMoved(Legacy.SettingsPath) ? "already moved" : old.Reason,
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -107,7 +176,7 @@ public sealed class SettingsStore
         }
     }
 
-    private SettingsSnapshot ReadFile()
+    private SettingsSnapshot ReadFile(string path)
     {
         byte[] bytes;
         try
@@ -115,21 +184,21 @@ public sealed class SettingsStore
             // No File.Exists pre-check: it returns false on a permission error, which would read as Absent.
             // A path that is a folder throws UnauthorizedAccessException, so it reads as Invalid.
             // Share everything so a future writer's File.Replace is never blocked by a reader.
-            using var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var buffer = new MemoryStream();
             stream.CopyTo(buffer);
             bytes = buffer.ToArray();
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return SettingsSnapshot.Defaults(Path, SettingsStatus.Absent, journal: DefaultJournal);
+            return SettingsSnapshot.Defaults(path, SettingsStatus.Absent, journal: DefaultJournal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return SettingsSnapshot.Defaults(Path, SettingsStatus.Invalid, $"settings.json: could not be read ({ex.GetType().Name})", DefaultJournal);
+            return SettingsSnapshot.Defaults(path, SettingsStatus.Invalid, $"settings.json: could not be read ({ex.GetType().Name})", DefaultJournal);
         }
 
-        return Parse(Path, bytes, DefaultJournal);
+        return Parse(path, bytes, DefaultJournal);
     }
 
     private static SettingsSnapshot Parse(string path, byte[] bytes, JournalSettings defaultJournal)
@@ -259,7 +328,24 @@ public sealed class SettingsStore
             RequiredBool(value, "write", Field),
             RequiredBool(value, "permanentDelete", Field),
             Date(value, "grantedAt", Field) ?? throw new InvalidSettingException($"{Field} entry grantedAt: missing"),
-            grantedVia);
+            grantedVia,
+            Prompt(value, Field));
+    }
+
+    /// <summary>
+    /// A grant's optional <c>prompt</c> member (AD-6 Form route, AD-10): absent or null is none; otherwise it must be
+    /// <c>form</c>. <c>schemaVersion</c> stays 1, since released readers ignore unknown members.
+    /// </summary>
+    private static string? Prompt(JsonElement parent, string field)
+    {
+        if (!parent.TryGetProperty("prompt", out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.String && value.GetString() == Access.GrantedVia.FormPrompt
+            ? Access.GrantedVia.FormPrompt
+            : throw new InvalidSettingException($"{field} entry prompt: must be form");
     }
 
     private static bool RequiredBool(JsonElement parent, string name, string field) =>
@@ -465,7 +551,8 @@ public sealed class SettingsStore
             RequiredString(value, "idAtGrant", Field),
             Date(value, "grantedAt", Field) ?? throw new InvalidSettingException($"{Field} entry grantedAt: missing"),
             grantedVia,
-            Date(value, "expiresAt", Field));
+            Date(value, "expiresAt", Field),
+            Prompt(value, Field));
     }
 
     private static string RequiredString(JsonElement parent, string name, string field)

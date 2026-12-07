@@ -66,7 +66,7 @@ public sealed partial class PendingWrites : IDisposable
     /// <summary>
     /// The records' folder: <see cref="DirectoryOverrideVariable"/> when set; else a <c>pending-writes</c> folder beside the
     /// file <see cref="SettingsStore.PathOverrideVariable"/> names, when that is set; else
-    /// <c>%LOCALAPPDATA%\OneNoteMcp\pending-writes</c>. The same rule as the journal's default folder.
+    /// <c>%USERPROFILE%\.onenote-mcp\pending-writes</c> (AD-10). The same rule as the journal's default folder.
     /// </summary>
     public static string DefaultFolder(Func<string, string?> getEnvironmentVariable)
     {
@@ -84,7 +84,7 @@ public sealed partial class PendingWrites : IDisposable
             return Path.Combine(settingsFolder, FolderName);
         }
 
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", FolderName);
+        return Path.Combine(SharedFolders.Default(), FolderName);
     }
 
     /// <summary>True when <paramref name="fileName"/> (a name, not a path) is a record's.</summary>

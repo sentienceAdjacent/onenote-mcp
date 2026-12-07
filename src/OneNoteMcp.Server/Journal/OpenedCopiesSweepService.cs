@@ -36,7 +36,9 @@ public sealed partial class OpenedCopiesSweepService : BackgroundService
         await Task.Yield();
         try
         {
-            var deleted = await OpenedCopySweep.SweepAsync(gateway, store.OpenedCopiesFolder, clock.GetUtcNow(), stoppingToken).ConfigureAwait(false);
+            // The old opened-copies folder too, by the same rule (AD-7, AD-10 Where the files live).
+            IReadOnlyList<string> folders = store.Legacy is { } legacy ? [store.OpenedCopiesFolder, legacy.OpenedFolder] : [store.OpenedCopiesFolder];
+            var deleted = await OpenedCopySweep.SweepAsync(gateway, folders, clock.GetUtcNow(), stoppingToken).ConfigureAwait(false);
             Swept(logger, deleted);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

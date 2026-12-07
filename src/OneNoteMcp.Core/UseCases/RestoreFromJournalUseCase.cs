@@ -295,12 +295,32 @@ public sealed class RestoreFromJournalUseCase : IUseCase
             }
         }
 
+        /// <summary>The entry in the old default journal, a best-effort second source: one that can't be searched has none (AD-10).</summary>
+        private string? FindInOld(string? old)
+        {
+            if (old is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return JournalFiles.Find(old, entryId);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+
         private JournalEntry ReadEntry()
         {
             string? path;
             try
             {
-                path = JournalFiles.Find(settings().Journal.Path, entryId);
+                // The journal first, then the old default journal, read in place as a second source (AD-10 Where the files live).
+                var snapshot = settings();
+                path = JournalFiles.Find(snapshot.Journal.Path, entryId) ?? FindInOld(snapshot.OldJournalPath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {

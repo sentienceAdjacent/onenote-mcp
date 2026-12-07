@@ -12,12 +12,14 @@ namespace OneNoteMcp.Core.UseCases;
 /// (AD-7) as a <c>Create</c>.
 /// <list type="bullet">
 /// <item><b>Section and section group</b>, by parent ID plus a relative name, never an absolute path. Step 1 checks the
-/// name (<see cref="SectionFileNames"/>; a section group's may hold no <c>.</c>, sitting 2026-11-15), then the write grant on the parent's notebook, the parent itself when it is a
+/// name (<see cref="SectionFileNames"/>), then the write grant on the parent's notebook, the parent itself when it is a
 /// notebook (with AD-6's grant dialog). Step 3 reads the parent at <c>Children</c>; step 4 refuses a parent that isn't a
 /// live notebook or section group with <see cref="ErrorCode.ObjectNotFound"/>. A live child of the same kind and name
 /// (ignoring case) is returned with the warning <c>alreadyExisted</c> and no COM call; one of the other kind is refused with
 /// <see cref="ErrorCode.InvalidArgument"/> (Phill, 2026-11-13, 5.3 Q4). A section's name gets <c>.one</c> unless it ends
-/// with it (Q2). The result is <c>meta.objectId</c> and <c>meta.parentId</c> (Q5).</item>
+/// with it (Q2). A section group's name with a <c>.</c> is created under a stand-in name and then renamed, and refused
+/// with <see cref="ErrorCode.NotSupported"/> in a notebook stored on OneDrive (Phill, 2026-12-06, #233). The result is
+/// <c>meta.objectId</c> and <c>meta.parentId</c> (Q5).</item>
 /// <item><b>Notebook</b>, in a local folder the user chose in a dialog (Q3): <c>&lt;folder&gt;\&lt;name&gt;</c>, made
 /// canonical. It needs no grant, but <c>settings.json</c> must be writable. Under the lock the server checks the folder is
 /// absent or empty (<see cref="ErrorCode.FileExists"/> otherwise), and not inside or around an open notebook or inside
@@ -47,7 +49,11 @@ public sealed class CreateHierarchyUseCase : IUseCase
     public const string NameUserAction =
         "Use a name of at most 128 characters with no path separators, no '..', no characters a Windows file name can't hold (< > : \" | ? *), no control, invisible or text-direction characters, no leading or trailing space or dot, and not a reserved name such as CON or OneNote_RecycleBin.";
 
-    /// <summary>What to do about a new section group's name with a '.', which OneNote can't create (sitting 2026-11-15).</summary>
+    /// <summary>What to do when a dotted section group was created under its stand-in name but the rename failed (#233).</summary>
+    public const string StandInKeptUserAction =
+        "The section group exists, under the ID the message names, with a name without the '.'. Don't call create_section_group again: it would make a second group. With the user's OK, rename it with rename_hierarchy_object (once any OneNote dialog is closed), or delete it. If outcomeUnknown is true, re-read the parent with get_hierarchy first.";
+
+    /// <summary>What to do about a new section group's name with a '.' in a notebook stored on OneDrive (#233 Q2).</summary>
     public const string GroupPeriodUserAction = SectionFileNames.GroupPeriodUserAction;
 
     /// <summary>What to do when the client can't show the notebook-location dialog (story 5.3 build directions, an assumption).</summary>
@@ -135,10 +141,10 @@ public sealed class CreateHierarchyUseCase : IUseCase
     {
         ArgumentNullException.ThrowIfNull(context);
         var operation = new CreateInParent(gateway, access, kind, parentId ?? string.Empty, name ?? string.Empty);
-        var (id, existed) = await pipeline.RunAsync(context, operation, ct).ConfigureAwait(false);
+        var (id, existed, created) = await pipeline.RunAsync(context, operation, ct).ConfigureAwait(false);
         IReadOnlyList<ToolWarning> warnings = existed
             ? [new ToolWarning(ToolWarnings.AlreadyExisted, $"A {Noun(kind)} with this name already exists under {parentId}, so nothing was created: meta.objectId is {id}.")]
-            : [];
+            : created;
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ParentId: parentId, ObjectId: id), warnings);
     }
 
@@ -172,17 +178,23 @@ public sealed class CreateHierarchyUseCase : IUseCase
 
         var prefill = folder ?? await DefaultFolderAsync(ct).ConfigureAwait(false);
         var oneDrive = await OneDriveFoldersAsync(ct).ConfigureAwait(false);
-        var answer = await prompt.AskAsync(new NotebookLocationQuestion(name, prefill, [.. oneDrive.Select(f => f.Label)]), ct).ConfigureAwait(false);
+        var answer = await prompt.AskAsync(new NotebookLocationQuestion(name, prefill, [.. oneDrive.Select(f => f.Label)], folder), ct).ConfigureAwait(false);
         EnsureAccepted(answer);
         if (answer.Location == NotebookLocation.OneDrive)
         {
             return await CreateInOneDriveAsync(context, name, answer.OneDriveFolder, oneDrive, ct).ConfigureAwait(false);
         }
 
-        var parent = ChosenFolder(answer);
-        var target = TargetFolder(parent, name);
+        var (parent, missing) = ChosenFolder(answer, name);
+        if (missing && !answer.CreateFolder)
+        {
+            // Phill, 2026-12-06 (story #255): a folder that doesn't exist yet is created, with any missing folders above it,
+            // only after the user says yes; nothing is created on a no.
+            await ConfirmCreateFolderAsync(prompt, name, parent, ct).ConfigureAwait(false);
+        }
 
-        var created = await pipeline.RunAsync(context, new CreateNotebook(this, target), ct).ConfigureAwait(false);
+        var target = TargetFolder(parent, name);
+        var created = await pipeline.RunAsync(context, new CreateNotebook(this, target, missing ? parent : null), ct).ConfigureAwait(false);
         IReadOnlyList<ToolWarning> warnings = created.NotGranted is { } why
             ? [new ToolWarning(ToolWarnings.CreatedNotGranted, $"Notebook {created.Id} was created, but it has no write grant: {why}", NotGrantedUserAction)]
             : [];
@@ -211,6 +223,40 @@ public sealed class CreateHierarchyUseCase : IUseCase
             ? new ToolWarning(ToolWarnings.CreatedNotGranted, $"OneNote returned notebook {created.Id} for the create in OneDrive, but it may be an existing notebook rather than a new one, and no write grant was saved for it: {why}", MayExistUserAction)
             : new ToolWarning(ToolWarnings.CreatedNotGranted, $"Notebook {created.Id} was created in OneDrive, where a new notebook never gets write access automatically, so no write grant was saved for it.", NotGrantedUserAction);
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, Path: created.Path, ObjectId: created.Id), [warning]);
+    }
+
+    /// <summary>
+    /// The location checks of a place the user chose in the in-chat form, run again when the form's answer arrives (AD-6
+    /// Approval lifecycle, AD-7 <c>Create</c>): <c>settings.json</c> writable; a local folder as <see cref="ChosenFolder"/>
+    /// checks it; a OneDrive choice only while the OneDrive folders offered now are the ones the form offered. Throws as the
+    /// create would; the checks under the lock run again on the retry.
+    /// </summary>
+    public async Task CheckLocationAsync(FolderAnswerCheck answer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        settings().EnsureWritable();
+        if (answer.Location == NotebookLocation.Local)
+        {
+            var (folder, missing) = ChosenFolder(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, answer.Folder), answer.NotebookName);
+            if (missing && !answer.CreateFolder)
+            {
+                // Phill, 2026-12-06 (story #255): the form shows the full path and asks whether to create it.
+                throw new MissingFolderException(folder, Path.Combine(folder, answer.NotebookName));
+            }
+
+            return;
+        }
+
+        var offered = await OneDriveFoldersAsync(ct).ConfigureAwait(false);
+        if (!offered.Select(f => f.Label).SequenceEqual(answer.OfferedOneDriveFolders, StringComparer.Ordinal)
+            || answer.OneDriveIndex is not { } index || index < 0 || index >= offered.Count)
+        {
+            throw new OneNoteException(
+                ErrorCode.InvalidArgument,
+                "The OneDrive folders on offer changed since Claude asked, so nothing was allowed.",
+                userAction: "Choose Cancel; if Claude still needs the notebook, its retry asks again.",
+                retryable: false);
+        }
     }
 
     /// <summary>
@@ -251,6 +297,20 @@ public sealed class CreateHierarchyUseCase : IUseCase
                 break;
             case GrantPromptStatus.Unsupported:
                 throw NoDialog();
+            case GrantPromptStatus.Pending:
+                // AD-7 Create, AD-6 Form route: the user chooses the place in the in-chat form; the retry creates there.
+                throw new OneNoteException(
+                    ErrorCode.WriteNotGranted,
+                    $"create_notebook needs the user to choose where the notebook goes: permission request {answer.PermissionRequestId} is waiting for the user's answer, so no notebook was created yet.",
+                    userAction: WriteGrantDialog.FormUserActionWith(answer.PermissionRequestId!, answer.FormNotShown, "If no permission form appeared in the chat, ask the user to create the notebook in OneNote (File > New)."),
+                    retryable: true,
+                    permissionRequestId: answer.PermissionRequestId);
+            case GrantPromptStatus.Declined when answer.InForm:
+                throw new OneNoteException(
+                    ErrorCode.Cancelled,
+                    "The user cancelled choosing a location in the permission form, so no notebook was created.",
+                    userAction: DeclinedUserAction,
+                    retryable: false);
             default:
                 throw new OneNoteException(
                     ErrorCode.Cancelled,
@@ -260,8 +320,13 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
     }
 
-    /// <summary>The local folder the user chose, checked; it throws for none or a bad one.</summary>
-    private string ChosenFolder(NotebookLocationResult answer)
+    /// <summary>
+    /// The local folder the user chose, checked, and whether it is missing; it throws for none or a bad one. A folder that
+    /// doesn't exist yet passes every other check first (local, outside OneDrive, not inside a notebook, open or closed) and
+    /// then the path-length limit: the new notebook's folder inside it must fit in
+    /// <see cref="NotebookFolders.MaxNewFolderPathLength"/> characters (Phill, 2026-12-06, story #255).
+    /// </summary>
+    private (string Folder, bool Missing) ChosenFolder(NotebookLocationResult answer, string name)
     {
         if (string.IsNullOrWhiteSpace(answer.Folder))
         {
@@ -269,7 +334,57 @@ public sealed class CreateHierarchyUseCase : IUseCase
         }
 
         // The dialog's folder field is editable, so the folder the user accepted is checked again.
-        return CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: true), "The chosen folder"), "The chosen folder");
+        var folder = CheckNotInANotebook(CheckNotInOneDrive(CheckFolderArgument(answer.Folder, "The chosen folder", mustExist: false), "The chosen folder"), "The chosen folder");
+        if (Directory.Exists(folder))
+        {
+            return (folder, false);
+        }
+
+        if (File.Exists(folder))
+        {
+            throw NotAFolder();
+        }
+
+        if (TargetFolder(folder, name).Length > NotebookFolders.MaxNewFolderPathLength)
+        {
+            throw new OneNoteException(
+                ErrorCode.InvalidArgument,
+                string.Create(CultureInfo.InvariantCulture, $"The new notebook's folder would be more than {NotebookFolders.MaxNewFolderPathLength} characters long, too long for Windows, so nothing was created."),
+                userAction: "Choose a shorter folder, or a shorter notebook name.",
+                retryable: false);
+        }
+
+        return (folder, true);
+    }
+
+    private static OneNoteException NotAFolder() => new(
+        ErrorCode.InvalidArgument,
+        "The chosen folder doesn't exist or isn't a folder, so no notebook was created.",
+        userAction: "Choose an existing folder on this PC, or one the user agrees to create; the notebook is created in a new folder inside it.",
+        retryable: false);
+
+    /// <summary>
+    /// Asks the user, through <paramref name="prompt"/>, whether to create the missing <paramref name="folder"/> (with any
+    /// missing folders above it) and the notebook in it. Returns on yes; a no is <see cref="ErrorCode.Cancelled"/>, and a
+    /// prompt that can't ask is today's refusal of a folder that doesn't exist.
+    /// </summary>
+    private static async Task ConfirmCreateFolderAsync(INotebookLocationPrompt prompt, string name, string folder, CancellationToken ct)
+    {
+        var shown = DialogText.Shown(name, out _);
+        var status = await prompt.ConfirmCreateFolderAsync(new MissingFolderQuestion(shown, folder, Path.Combine(folder, shown)), ct).ConfigureAwait(false);
+        switch (status)
+        {
+            case GrantPromptStatus.Accepted:
+                return;
+            case GrantPromptStatus.Unsupported:
+                throw NotAFolder();
+            default:
+                throw new OneNoteException(
+                    ErrorCode.Cancelled,
+                    "The user didn't allow creating the missing folder, so nothing was created.",
+                    userAction: DeclinedUserAction,
+                    retryable: false);
+        }
     }
 
     /// <summary>
@@ -361,16 +476,38 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private static OneNoteException NotAContainer(string parentId, string why) =>
         new(ErrorCode.ObjectNotFound, $"Object {parentId} {why}, so nothing was created.", userAction: NotAContainerUserAction);
 
-    /// <summary>The <c>Create</c> class's steps for one section or section group (story 5.3).</summary>
-    private sealed class CreateInParent(IOneNoteGateway gateway, WriteAccess access, HierarchyKind kind, string parentId, string name) : WriteOperation<(string Id, bool Existed)>
+    /// <summary>What a section or section-group create made: its ID, whether it already existed, and its warnings.</summary>
+    private sealed record ParentCreated(string Id, bool Existed, IReadOnlyList<ToolWarning> Warnings);
+
+    /// <summary>
+    /// The <c>Create</c> class's steps for one section or section group (story 5.3). A section group whose name holds a
+    /// <c>.</c> can't be made by <c>OpenHierarchy</c> (<c>0x80042018</c>, sitting 2026-11-15), so step 7 runs the recipe proven
+    /// live on 2026-11-15 itself (Phill, 2026-12-06, #233 Q1 a): it creates the group under a stand-in name without the
+    /// <c>.</c> (<see cref="SectionFileNames.GroupStandIn"/>, Q3), then renames it to the asked name with one
+    /// <c>UpdateHierarchy</c>, as <c>rename_hierarchy_object</c> would, and reads it back. In a notebook stored on OneDrive,
+    /// where that rename never reaches OneDrive, it is refused before COM with <see cref="ErrorCode.NotSupported"/>, as the
+    /// rename is (Q2). Neither write is retried (AD-3), and the create has no journal entry (AD-7).
+    /// </summary>
+    private sealed class CreateInParent(IOneNoteGateway gateway, WriteAccess access, HierarchyKind kind, string parentId, string name) : WriteOperation<ParentCreated>
     {
         private HierarchyParent? parent;
         private string? existingId;
+        private string notebookPath = string.Empty;
+        private string? standIn;
+        private string? createdId;
 
         public override OperationClass Class => OperationClass.Create;
 
+        /// <summary>After the create, a failure names the new group, which kept the stand-in name (#233).</summary>
+        public override string? FailureNote => createdId is { } id && standIn is not null
+            ? $"Section group {id} was created, but with a name without the '.', which it keeps; don't call create_section_group again, but rename it with rename_hierarchy_object or delete it."
+            : null;
+
         /// <summary>The name as OneNote shows it: a section's file name without <c>.one</c>.</summary>
         private string ShownName => kind == HierarchyKind.Section ? SectionFileNames.SectionName(name) : name;
+
+        /// <summary>A section group whose name holds a <c>.</c>: made under a stand-in name, then renamed (#233).</summary>
+        private bool Dotted => kind == HierarchyKind.SectionGroup && SectionFileNames.GroupPeriodProblem(name) is not null;
 
         public override Task AuthorizeAsync(CancellationToken ct)
         {
@@ -386,12 +523,6 @@ public sealed class CreateHierarchyUseCase : IUseCase
                 throw BadName(Noun(kind), problem);
             }
 
-            // A '.' in a section group's name: OneNote's cftFolder create fails with 0x80042018 (sitting 2026-11-15).
-            if (kind == HierarchyKind.SectionGroup && SectionFileNames.GroupPeriodProblem(name) is { } period)
-            {
-                throw new OneNoteException(ErrorCode.InvalidArgument, $"The new section group's name {period}, so nothing was created.", userAction: GroupPeriodUserAction, retryable: false);
-            }
-
             return access.CheckContainerAsync(parentId, () => NotAContainer(parentId, "isn't inside a notebook"), ct);
         }
 
@@ -399,6 +530,19 @@ public sealed class CreateHierarchyUseCase : IUseCase
         {
             var xml = await gateway.GetHierarchyAsync(parentId, HierarchyScope.Children, ct).ConfigureAwait(false);
             parent = XmlReads.Readable(() => HierarchyChildren.Read(xml), "GetHierarchy");
+            if (!Dotted)
+            {
+                return;
+            }
+
+            // AD-7: the notebook's path says whether it is stored on OneDrive, where the rename half never reaches OneDrive.
+            var node = XmlReads.Readable(() => HierarchyNode.Root(xml), "GetHierarchy");
+            notebookPath = node.Kind switch
+            {
+                HierarchyKind.Notebook => node.Path,
+                HierarchyKind.SectionGroup => (await new HierarchyWalk(gateway).OwningNotebookAsync(parentId, ct).ConfigureAwait(false))?.Path ?? string.Empty,
+                _ => string.Empty,
+            };
         }
 
         public override void Validate()
@@ -431,20 +575,101 @@ public sealed class CreateHierarchyUseCase : IUseCase
                     userAction: "Choose another name: a section and a section group can't share a name under one parent.",
                     retryable: false);
             }
+
+            if (!Dotted)
+            {
+                return;
+            }
+
+            // Phill, 2026-12-06, #233 Q2: refused where rename_hierarchy_object refuses a section group.
+            if (CloudNotebookCreate.IsUrl(notebookPath))
+            {
+                throw new OneNoteException(
+                    ErrorCode.NotSupported,
+                    $"The new section group's name contains a '.', which OneNote can't create a section group with, and {parentId} is in a notebook stored on OneDrive, where the rename that would give it the '.' never reaches OneDrive, so nothing was created.",
+                    userAction: GroupPeriodUserAction,
+                    retryable: false);
+            }
+
+            // Q3: the name without its '.', then " 2", " 3"… on a live sibling of either kind, ignoring case.
+            standIn = SectionFileNames.GroupStandIn(name, candidate => HierarchyRules.Named(node, candidate).Count > 0)
+                ?? throw new OneNoteException(ErrorCode.Internal, $"The server found no free name without the '.' to create the section group under {parentId} with, so nothing was created.");
         }
 
-        public override async Task<(string Id, bool Existed)> CallAsync(CancellationToken ct)
+        public override async Task<ParentCreated> CallAsync(CancellationToken ct)
         {
             // An existing name makes no COM call (AD-7 Create).
             if (existingId is { } existing)
             {
-                return (existing, true);
+                return new ParentCreated(existing, true, []);
             }
 
-            var id = kind == HierarchyKind.Section
-                ? await gateway.CreateSectionAsync(parentId, SectionFileNames.ToSectionFileName(name), ct).ConfigureAwait(false)
-                : await gateway.CreateSectionGroupAsync(parentId, name, ct).ConfigureAwait(false);
-            return (id, false);
+            if (kind == HierarchyKind.Section)
+            {
+                return new ParentCreated(await gateway.CreateSectionAsync(parentId, SectionFileNames.ToSectionFileName(name), ct).ConfigureAwait(false), false, []);
+            }
+
+            if (standIn is not { } first)
+            {
+                return new ParentCreated(await gateway.CreateSectionGroupAsync(parentId, name, ct).ConfigureAwait(false), false, []);
+            }
+
+            // #233: create under the stand-in, then rename to the asked name, as the recipe proven live on 2026-11-15.
+            var id = await gateway.CreateSectionGroupAsync(parentId, first, ct).ConfigureAwait(false);
+            createdId = id;
+            try
+            {
+                var xml = HierarchyUpdate.Rename(HierarchyKind.SectionGroup, id, name);
+                HierarchyWriteSteps.EnsureSchemaValid(xml);
+                await gateway.UpdateHierarchyAsync(xml, ct).ConfigureAwait(false);
+            }
+            catch (OneNoteException ex)
+            {
+                // Never retryable: calling create_section_group again would make a second group under the next stand-in,
+                // since alreadyExisted matches the asked name, not the stand-in (#233 review).
+                throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, StandInKeptUserAction, retryable: false, userActionCoversUnknownOutcome: true);
+            }
+
+            return new ParentCreated(id, false, []);
+        }
+
+        /// <summary>Between 7 and 8, for a dotted group only: re-reads it and adds <c>readBackDiffers</c> when its name isn't the one sent.</summary>
+        public override async Task<ParentCreated> AfterCallAsync(ParentCreated result, CancellationToken ct)
+        {
+            if (result.Existed || standIn is null)
+            {
+                return result;
+            }
+
+            var xml = await gateway.GetHierarchyAsync(result.Id, HierarchyScope.Self, ct).ConfigureAwait(false);
+            var after = XmlReads.Readable(() => HierarchyTarget.Read(xml), "GetHierarchy");
+            return string.Equals(after.Name, name, StringComparison.Ordinal)
+                ? result
+                : result with
+                {
+                    Warnings = [new ToolWarning(
+                        ToolWarnings.ReadBackDiffers,
+                        $"Section group {result.Id} reads back with a name other than the one sent: OneNote changed or didn't apply it.",
+                        "Read it with get_hierarchy (scope self) to see the name OneNote kept.")],
+                };
+        }
+
+        /// <summary>The read-back threw: the group stands, with the warning <c>readBackFailed</c>.</summary>
+        public override ParentCreated AfterCallFailed(ParentCreated result, Exception exception)
+        {
+            var why = exception switch
+            {
+                OneNoteException one => one.Code.ToString(),
+                OperationCanceledException => "the write's deadline or a cancel",
+                _ => exception.GetType().Name,
+            };
+            return result with
+            {
+                Warnings = [new ToolWarning(
+                    ToolWarnings.ReadBackFailed,
+                    $"Section group {result.Id} was created and renamed, but it couldn't be re-read afterwards ({why}), so the name OneNote kept wasn't checked.",
+                    "Re-read it with get_hierarchy to check the change.")],
+            };
         }
     }
 
@@ -452,7 +677,11 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private sealed record NotebookCreated(string Id, string? Path, string? NotGranted);
 
     /// <summary>The <c>Create</c> class's steps for one notebook (story 5.3), with the auto-grant after the call.</summary>
-    private sealed class CreateNotebook(CreateHierarchyUseCase owner, string target) : WriteOperation<NotebookCreated>
+    /// <param name="createParent">
+    /// The folder to create, with any missing folders above it, when the user agreed to create it (Phill, 2026-12-06, story
+    /// #255): created in step 4, under the lock, after every check and right before the notebook; null when it exists.
+    /// </param>
+    private sealed class CreateNotebook(CreateHierarchyUseCase owner, string target, string? createParent = null) : WriteOperation<NotebookCreated>
     {
         /// <summary>The sentence a step-7 failure adds (story 5.3): a notebook made this way has no grant yet.</summary>
         private const string NoGrantNote = "If a notebook was created, it has no write grant yet.";
@@ -507,6 +736,23 @@ public sealed class CreateHierarchyUseCase : IUseCase
                     throw new OneNoteException(ErrorCode.FileExists, "The new notebook's folder already exists and isn't empty, so nothing was created.", userAction: FolderTakenUserAction, retryable: false);
                 case FolderState.Unreadable:
                     throw new OneNoteException(ErrorCode.FileExists, "The new notebook's folder exists and couldn't be checked for files, so nothing was created.", userAction: FolderTakenUserAction, retryable: false);
+            }
+
+            if (createParent is not null)
+            {
+                try
+                {
+                    Directory.CreateDirectory(createParent);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    throw new OneNoteException(
+                        ErrorCode.InvalidArgument,
+                        $"The folder for the new notebook couldn't be created ({ex.GetType().Name}), so nothing was created.",
+                        innerException: ex,
+                        userAction: "Choose an existing folder, or one the user can create on this PC.",
+                        retryable: false);
+                }
             }
         }
 

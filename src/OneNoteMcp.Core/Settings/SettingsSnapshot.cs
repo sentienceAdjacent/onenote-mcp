@@ -105,7 +105,9 @@ public sealed record ExportRoots(IReadOnlyList<string> Paths)
 /// One stored read grant, an entry of <c>protectedSections{}</c> (AD-10, AD-21), keyed by <see cref="Key"/>, the
 /// section's <c>SectionKey</c>. <see cref="Name"/>, <see cref="NotebookKey"/> and <see cref="IdAtGrant"/> are for
 /// information only and never compared for access. No <see cref="ExpiresAt"/> means <c>untilRevoked</c>; with one, an
-/// <c>hours</c> grant. JSON shape: <c>{name, notebookKey, idAtGrant, grantedAt, grantedVia, expiresAt?}</c>, dates UTC ISO-8601.
+/// <c>hours</c> grant. <see cref="Prompt"/> is <c>form</c> for a grant given in the in-chat permission form (AD-6 Form
+/// route), else null. JSON shape: <c>{name, notebookKey, idAtGrant, grantedAt, grantedVia, expiresAt?, prompt?}</c>, dates
+/// UTC ISO-8601.
 /// </summary>
 public sealed record ProtectedSectionGrant(
     string Key,
@@ -114,7 +116,8 @@ public sealed record ProtectedSectionGrant(
     string IdAtGrant,
     DateTimeOffset GrantedAt,
     string GrantedVia,
-    DateTimeOffset? ExpiresAt = null)
+    DateTimeOffset? ExpiresAt = null,
+    string? Prompt = null)
 {
     /// <summary><c>hours</c> or <c>untilRevoked</c>.</summary>
     public string Lifetime => ExpiresAt is null ? Access.ReadGrantLifetimes.UntilRevoked : Access.ReadGrantLifetimes.Hours;
@@ -135,16 +138,18 @@ public sealed record ProtectedSectionGrant(
         string notebookPath,
         DateTimeOffset now,
         string via,
-        DateTimeOffset? expiresAt) =>
-        new(key, sectionName, Access.GrantKeys.NotebookKey(notebookPath), sectionId, now, via, expiresAt);
+        DateTimeOffset? expiresAt,
+        string? prompt = null) =>
+        new(key, sectionName, Access.GrantKeys.NotebookKey(notebookPath), sectionId, now, via, expiresAt, prompt);
 }
 
 /// <summary>
 /// One stored write grant, an entry of <c>notebooks{}</c> (AD-6, AD-10), keyed by <see cref="Key"/>, the notebook's
 /// <c>NotebookKey</c>. <see cref="Name"/> and <see cref="IdAtGrant"/> are for information only and never compared for
 /// access. <see cref="Write"/> lets writes run; <see cref="PermanentDelete"/> counts only alongside it. JSON shape:
-/// <c>{name, idAtGrant, write, permanentDelete, grantedAt, grantedVia}</c>, the date UTC ISO-8601, <c>grantedVia</c>
-/// one of <c>elicitation</c>, <c>cli</c> or <c>created</c>.
+/// <c>{name, idAtGrant, write, permanentDelete, grantedAt, grantedVia, prompt?}</c>, the date UTC ISO-8601, <c>grantedVia</c>
+/// one of <c>elicitation</c>, <c>cli</c> or <c>created</c>, and <c>prompt</c> <c>form</c> for a grant given in the in-chat
+/// permission form (AD-6 Form route).
 /// </summary>
 public sealed record NotebookGrant(
     string Key,
@@ -153,7 +158,8 @@ public sealed record NotebookGrant(
     bool Write,
     bool PermanentDelete,
     DateTimeOffset GrantedAt,
-    string GrantedVia);
+    string GrantedVia,
+    string? Prompt = null);
 
 /// <summary>
 /// One immutable read of <c>settings.json</c> (AD-10). When the status is not <see cref="SettingsStatus.Ok"/>
@@ -270,6 +276,31 @@ public sealed class SettingsSnapshot
     public string OpenedCopies { get; internal set; } = Writes.OpenedCopies.DefaultFolder(Environment.GetEnvironmentVariable);
 
     /// <summary>
+    /// The folders used before the move (AD-10 Where the files live), set by the store; null when the store has none
+    /// (an overridden settings path, tests). Their old journal's <c>backups</c> folder and old opened-copies folder stay
+    /// protected roots (AD-21).
+    /// </summary>
+    public LegacyLocations? Legacy { get; internal set; }
+
+    /// <summary>
+    /// The old default journal (<c>%LOCALAPPDATA%\OneNoteMcp\journal</c>), read in place as a second, read-only source (AD-8,
+    /// AD-10): set only when that folder exists and isn't <see cref="Journal"/>'s own folder. New entries never go there.
+    /// </summary>
+    public string? OldJournalPath { get; internal set; }
+
+    /// <summary>
+    /// The journal folders to read, newest entries first across both: <see cref="Journal"/>'s folder, then
+    /// <see cref="OldJournalPath"/> when set.
+    /// </summary>
+    public IReadOnlyList<string> JournalSources => OldJournalPath is { } old ? [Journal.Path, old] : [Journal.Path];
+
+    /// <summary>
+    /// AD-10's location warnings, carried by every read whose access check carries protection warnings and by
+    /// <c>list_journal</c> and <c>list_grants</c>: <c>oldSettingsNotCopied</c> and <c>journalPathInAppData</c>. Empty when none applies.
+    /// </summary>
+    public IReadOnlyList<Results.ToolWarning> LocationWarnings { get; internal set; } = [];
+
+    /// <summary>
     /// The stored read grants by <c>SectionKey</c>, compared ignoring case (AD-21). Empty unless the status is
     /// <see cref="SettingsStatus.Ok"/>: an invalid or newer file's grants count as absent.
     /// </summary>
@@ -316,7 +347,7 @@ public sealed class SettingsSnapshot
     /// </summary>
     public const string NewerSchemaUserAction =
         "A newer version of OneNoteMcp wrote settings.json, so this server can't write. Ask the user to update OneNoteMcp "
-        + "(the onenote plugin) and restart the client. Don't edit settings.json.";
+        + "(the onenote-com-mcp plugin) and restart the client. Don't edit settings.json.";
 
     /// <summary>
     /// Throws <see cref="ErrorCode.SettingsInvalid"/> when the file is invalid or newer than this server (AD-10). A newer

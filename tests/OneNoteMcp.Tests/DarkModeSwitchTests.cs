@@ -458,12 +458,12 @@ public sealed class DarkModeSwitchTests : IDisposable
     }
 
     [Fact]
-    public void TheMarkerFolder_IsTheOverride_ElseBesideTheSettingsOverride_ElseLocalAppData()
+    public void TheMarkerFolder_IsTheOverride_ElseBesideTheSettingsOverride_ElseTheSharedFolder()
     {
         Assert.Equal(Path.GetFullPath(@"C:\x\dark"), DarkModeMarkerFile.DefaultFolder(name => name == DarkModeMarkerFile.DirectoryOverrideVariable ? @"C:\x\dark" : null));
         Assert.Equal(@"C:\x\cfg", DarkModeMarkerFile.DefaultFolder(name => name == Core.Settings.SettingsStore.PathOverrideVariable ? @"C:\x\cfg\settings.json" : null));
         Assert.Equal(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp"),
             DarkModeMarkerFile.DefaultFolder(_ => null));
     }
 

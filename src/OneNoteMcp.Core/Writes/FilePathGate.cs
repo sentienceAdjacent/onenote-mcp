@@ -202,6 +202,9 @@ public static class FilePathGate
     /// <summary>The most link hops one path may take; more, a cycle included, is <see cref="FilePathRefusal.TooManyLinks"/>.</summary>
     public const int MaxLinkHops = 8;
 
+    /// <summary>The real file system's link reader, for other gates that resolve a path as <see cref="Canonical(string, out FilePathRefusal)"/> does (<see cref="LinkTargetGate"/>).</summary>
+    internal static ILinkReader FileSystem => FileSystemLinks.Instance;
+
     /// <summary>Reads a link's immediate target, for <see cref="Canonical(string, ILinkReader, out FilePathRefusal)"/>; a seam for tests.</summary>
     internal interface ILinkReader
     {
@@ -210,6 +213,14 @@ public static class FilePathGate
 
         /// <summary>True when the drive root <paramref name="root"/> (<c>X:\</c>) is a mapped network drive; the real drive type unless a test overrides it.</summary>
         bool IsNetworkDrive(string root) => FilePathGate.IsNetworkDrive(root);
+
+        /// <summary>
+        /// True when <paramref name="path"/> itself is a reparse point of any kind (a link, a junction, a mount point, a cloud-files
+        /// placeholder, an app execution alias, an unknown tag); false when it isn't one or doesn't exist. Reads the path's own
+        /// attributes only, never anything below it. <see cref="Canonical(string, ILinkReader, out FilePathRefusal)"/> doesn't use it;
+        /// <see cref="LinkTargetGate"/> does, to fail closed on a reparse point <see cref="ImmediateTarget"/> can't name (backlog 67).
+        /// </summary>
+        bool IsReparsePoint(string path) => false;
     }
 
     /// <summary>The real file system: <see cref="FileSystemInfo.LinkTarget"/> reads the link's own reparse data only.</summary>
@@ -221,6 +232,22 @@ public static class FilePathGate
         {
             FileSystemInfo? info = Directory.Exists(path) ? new DirectoryInfo(path) : File.Exists(path) ? new FileInfo(path) : null;
             return info?.LinkTarget;
+        }
+
+        public bool IsReparsePoint(string path)
+        {
+            try
+            {
+                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return true; // can't tell: fails closed
+            }
         }
     }
 }

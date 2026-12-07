@@ -24,7 +24,8 @@ public sealed class CreateNotebookTool(ToolRunner runner, CreateHierarchyUseCase
     [Description(
         "Writes to OneNote: creates a new notebook, opens it in OneNote and returns its ID in meta.objectId and its path in meta.path. Call it only when the user asks for a new notebook. "
         + "The user is shown a dialog to choose where it goes: a folder on this PC, prefilled with folder (or OneNote's default notebook folder, when it isn't inside OneDrive), or one of the folders of their personal OneDrive that hold an open notebook; the notebook is made in a new folder named name inside the folder they choose. "
-        + "A client that can't show the dialog fails with NotSupported, and so does a URL in folder; a declined dialog fails with Cancelled. Nothing is created in those cases. "
+        + "In the desktop chat the call first fails with WriteNotGranted and error.permissionRequestId: call request_permission with it, the user chooses the place in the permission form, then retry with the same arguments. "
+        + "A client that can show neither fails with NotSupported, and so does a URL in folder; a declined dialog or form fails with Cancelled. Nothing is created in those cases. "
         + "name is one name: no path separators, no '..', no < > : \" | ? *, no control, invisible or text-direction characters, no leading or trailing space or dot, at most 128 characters. "
         + "On this PC, the notebook's folder must not exist yet or be empty (FileExists otherwise), and must not be on a network share, inside a OneDrive-synced folder or inside another notebook, open or closed (InvalidArgument). "
         + "In OneDrive, name can't contain # or %, and a place that already has a saved write grant is refused (InvalidArgument; relay userAction, which says how the user can remove it), and the server first checks that nothing is there: FileExists means something is, and the message says when the check opened it in OneNote and left it open. "
@@ -41,7 +42,7 @@ public sealed class CreateNotebookTool(ToolRunner runner, CreateHierarchyUseCase
         runner.RunAsync(
             Name,
             useCase,
-            (context, ct) => useCase.CreateNotebookAsync(context, name ?? string.Empty, folder, ElicitationNotebookLocationPrompt.For(server), ct),
+            (context, ct) => useCase.CreateNotebookAsync(context, name ?? string.Empty, folder, GrantPrompts.LocationFor(server, Name), ct),
             // No write-grant dialog: a new notebook needs no grant (AD-6); it asks for its location instead.
             cancellationToken);
 }

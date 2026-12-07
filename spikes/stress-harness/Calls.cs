@@ -89,7 +89,7 @@ internal sealed class ToolClient(McpClient client)
     {
         "create_page", "update_page_content", "delete_page_content", "restore_from_journal",
         "create_section", "create_section_group", "create_notebook", "rename_hierarchy_object", "reorder_hierarchy_children",
-        "delete_hierarchy_object", "permanently_delete_hierarchy_object",
+        "delete_hierarchy_object", "permanently_delete_object",
         "publish", "open_package", "move_hierarchy_object", "merge_sections", "restore_from_recycle_bin", "set_page_level",
     };
 

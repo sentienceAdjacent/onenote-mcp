@@ -50,13 +50,14 @@ public sealed class ListJournalUseCase(IOneNoteGateway gateway, ReadAccess acces
         var snapshot = settings();
         var granted = access.HeldReadGrants(snapshot);
         var (open, hierarchyWarnings) = await OpenAsync(snapshot, ct).ConfigureAwait(false);
-        var listing = new JournalListing(snapshot.Journal.Path, clock) { BeforeOpen = BeforeOpen };
+        var listing = new JournalListing(snapshot.JournalSources, clock) { BeforeOpen = BeforeOpen };
         var scan = await Task.Run(() => listing.Scan(filter, granted, header => TitleCheck.Check(header, open), ct), ct).ConfigureAwait(false);
 
         var entries = scan.Entries.Select(Listing).ToList();
         IReadOnlyList<ToolWarning> before =
         [
             .. InvalidSettings(snapshot) is { } invalid ? [invalid] : Array.Empty<ToolWarning>(),
+            .. snapshot.LocationWarnings,
             .. hierarchyWarnings,
         ];
 
@@ -122,7 +123,10 @@ public sealed class ListJournalUseCase(IOneNoteGateway gateway, ReadAccess acces
             var open = XmlReads.Readable(() => OpenHierarchyNodes.Find(xml, protection.UnderRoot), "GetHierarchy");
 
             // The call's own settingsInvalid warning already covers the protected locations.
-            return (open, snapshot.Status is SettingsStatus.Invalid or SettingsStatus.NewerSchema ? [] : protection.Warnings);
+            // AD-10's location warnings come from the call's own read of settings.json, once.
+            return (open, snapshot.Status is SettingsStatus.Invalid or SettingsStatus.NewerSchema
+                ? []
+                : [.. protection.Warnings.Where(w => w.Code is not (ToolWarnings.OldSettingsNotCopied or ToolWarnings.JournalPathInAppData))]);
         }
         catch (OneNoteException ex) when (ex.Code != ErrorCode.Cancelled)
         {

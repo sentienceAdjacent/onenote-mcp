@@ -28,16 +28,16 @@ A Claude desktop app or Claude Code user who isn't technical installs the tool f
 - D3 (R10): A For agents page written for the site, plus the README changes: the `.mcpb` route in "For agents installing this", the section made self-contained, "recommended" dropped. A CI check keeps the two in step. (design, Goal 4; Pages)
 - D4 (R10): Live Open bugs and Backlog lists and `/report/<number>` pages, served by the Worker through the GitHub App, with plain-word status, paging, caching and the read rows of "When things fail". (design, Goal 5; The Worker)
 - D5 (R10): The report form: Turnstile, `POST /api/submit` through the GitHub App, pre-filled links after `#`, the off switch, the submit rows of "When things fail", the privacy note, and GitHub issue forms. (design, Goal 6; The Worker; Also in scope)
-- D6 (R7): A `.mcpb` on every release, holding the same exe bytes, named `onenote.mcpb`, with its `.sha256` checked by the release workflow, after a live check in the desktop app. It includes desktop-app purge steps. (design, The `.mcpb` ticket)
+- D6 (R7): A `.mcpb` on every release, holding the same exe bytes, named `onenote-com-mcp.mcpb` (first `onenote.mcpb`; renamed by #275, Phill, 2026-12-06), with its `.sha256` checked by the release workflow, after a live check in the desktop app. It includes desktop-app purge steps. (design, The `.mcpb` ticket)
 - D7 (R10): Hosting: one Worker on the custom domain, the deploy and preview Action, the Node CI job, and Phill's one-time setup. (design, Deploy)
 
 ## Done when
 
 1. onenote-com-mcp.sentienceadjacent.com serves the site built from main, and a PR gets a preview that files no real issues.
-2. Someone new to the tool follows each install path from Home and reaches a working `get_hierarchy`: the desktop app through `onenote.mcpb`, and Claude Code through the plugin.
+2. Someone new to the tool follows each install path from Home and reaches a working `get_hierarchy`: the desktop app through `onenote-com-mcp.mcpb`, and Claude Code through the plugin.
 3. The Open bugs and Backlog lists match GitHub's own filtered views, and a label change shows within about 5 minutes.
 4. A report sent from the live form arrives on GitHub labelled `from-site` and shows on its report page. A pre-filled link from an agent opens the form filled in, and sends nothing by itself.
-5. A release run attaches `onenote.mcpb` and its `.sha256`, and both of the workflow's verify steps check them.
+5. A release run attaches `onenote-com-mcp.mcpb` and its `.sha256`, and both of the workflow's verify steps check them.
 6. Every limit in the README's "Safety model" section has a plain-words line on Features and limits.
 
 ## Boundaries

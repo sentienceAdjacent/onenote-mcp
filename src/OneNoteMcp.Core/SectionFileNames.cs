@@ -107,19 +107,56 @@ public static class SectionFileNames
         return Shape(name, name);
     }
 
-    /// <summary>What to do about a new section group's name with a <c>.</c> (<see cref="GroupPeriodProblem"/>).</summary>
+    /// <summary>
+    /// What to do about a new section group's name with a <c>.</c> (<see cref="GroupPeriodProblem"/>) where the server can't
+    /// create it: in a notebook stored on OneDrive (#233 Q2), and the gateway's own refusal before <c>OpenHierarchy</c>.
+    /// </summary>
     public const string GroupPeriodUserAction =
-        "OneNote can't create a section group whose name has a '.'. Create it with a name without the '.', then, if the user agrees, rename it to the name they asked for with rename_hierarchy_object.";
+        "In a notebook stored on OneDrive, a section group whose name has a '.' can't be created through this server: OneNote can't create one with a '.', and a rename through COM never reaches OneDrive. Ask the user to create it in OneNote, or use a name without the '.'.";
 
     /// <summary>
     /// Null when <paramref name="name"/> holds no <c>.</c>; otherwise why it can't be a new section group's name, as a
     /// phrase that never quotes it. OneNote's <c>OpenHierarchy</c> with <c>cftFolder</c> fails with <c>0x80042018</c>
     /// (<c>hrFolderDoesNotExist</c>) for any <c>.</c> in the name, though a section (<c>cftSection</c>) takes one and a
-    /// group renamed afterwards keeps one (sitting 2026-11-15). Phill chose to refuse it before COM. It applies to
-    /// section groups only, after <see cref="NameProblem"/>, so a name that fails both gets the general problem.
+    /// group renamed afterwards keeps one (sitting 2026-11-15). So <c>create_section_group</c> creates such a group under
+    /// <see cref="GroupStandIn"/> and renames it (Phill, 2026-12-06, #233), and the gateway refuses it before COM. It applies
+    /// to section groups only, after <see cref="NameProblem"/>, so a name that fails both gets the general problem.
     /// </summary>
     public static string? GroupPeriodProblem(string? name) =>
         name is not null && name.Contains('.', StringComparison.Ordinal) ? "contains a '.', which OneNote can't create a section group with" : null;
+
+    /// <summary>
+    /// The stand-in name a section group named <paramref name="name"/> (which holds a <c>.</c>) is created under before it
+    /// is renamed to <paramref name="name"/> (Phill, 2026-12-06, #233 Q3): <paramref name="name"/> with every <c>.</c> removed
+    /// and trimmed, then with <c>" 2"</c>, <c>" 3"</c>… added while <paramref name="taken"/> says a live sibling uses it
+    /// (the caller compares ignoring case). A candidate that fails <see cref="NameProblem"/> (such as a reserved device name,
+    /// or one past <see cref="MaxNameLength"/>, which is cut to fit the number) is skipped the same way. Null when no free
+    /// name is found; check <paramref name="name"/> with <see cref="NameProblem"/> first.
+    /// </summary>
+    public static string? GroupStandIn(string name, Func<string, bool> taken)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(taken);
+        var stem = name.Replace(".", string.Empty, StringComparison.Ordinal).Trim();
+        const int MaxTries = 10_000;
+        for (var n = 1; n <= MaxTries; n++)
+        {
+            var suffix = n == 1 ? string.Empty : " " + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var cut = Math.Min(stem.Length, MaxNameLength - suffix.Length);
+            if (cut > 0 && cut < stem.Length && char.IsHighSurrogate(stem[cut - 1]))
+            {
+                cut--;
+            }
+
+            var candidate = stem[..cut].TrimEnd() + suffix;
+            if (NameProblem(candidate) is null && !taken(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// The relative file name a new section named <paramref name="name"/> is created with (Phill, 2026-11-13, 5.3 Q2):

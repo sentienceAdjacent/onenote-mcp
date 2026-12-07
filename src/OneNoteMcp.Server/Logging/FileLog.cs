@@ -38,14 +38,14 @@ public static class FileLog
     private const string OutputTemplate =
         "{Timestamp:yyyy-MM-ddTHH:mm:ss.fffzzz} [{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}";
 
-    /// <summary><see cref="DirectoryOverrideVariable"/> when set, else <c>%LOCALAPPDATA%\OneNoteMcp\logs</c>.</summary>
+    /// <summary><see cref="DirectoryOverrideVariable"/> when set, else <c>%USERPROFILE%\.onenote-mcp\logs</c> (AD-10, AD-13).</summary>
     public static string ResolveDirectory(Func<string, string?> getEnvironmentVariable)
     {
         ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
 
         var overridden = getEnvironmentVariable(DirectoryOverrideVariable);
         return string.IsNullOrWhiteSpace(overridden)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", "logs")
+            ? Path.Combine(OneNoteMcp.Core.Settings.SharedFolders.Default(), "logs")
             : Path.GetFullPath(overridden);
     }
 

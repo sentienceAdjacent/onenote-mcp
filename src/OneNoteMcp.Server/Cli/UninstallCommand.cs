@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using OneNoteMcp.Com.DarkMode;
 using OneNoteMcp.Core;
+using OneNoteMcp.Core.Access;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.Settings;
 using OneNoteMcp.Core.Writes;
@@ -23,16 +24,25 @@ namespace OneNoteMcp.Server.Cli;
 /// <param name="OpenedCopiesPath">The opened-copies folder, from <see cref="OpenedCopies.DefaultFolder"/>.</param>
 /// <param name="PendingWritesPath">The pending-write records' folder, from <see cref="PendingWrites.DefaultFolder"/>.</param>
 /// <param name="DarkModeMarkerPath">AD-7's page-background marker (backlog 59), in <see cref="DarkModeMarkerFile.DefaultFolder"/>.</param>
-public sealed record UninstallPaths(string SettingsPath, string LogDirectory, string DefaultJournalPath, IReadOnlyList<string> SystemFolders, string? OpenedCopiesPath = null, string? PendingWritesPath = null, string? DarkModeMarkerPath = null)
+/// <param name="OtherFolders">
+/// The default shared folder and the old ones, purged by the same rules even when the paths above are overridden (AD-10,
+/// AD-19; spike #253): <see cref="Resolve"/> fills them; null leaves them out.
+/// </param>
+public sealed record UninstallPaths(string SettingsPath, string LogDirectory, string DefaultJournalPath, IReadOnlyList<string> SystemFolders, string? OpenedCopiesPath = null, string? PendingWritesPath = null, string? DarkModeMarkerPath = null, PurgeFolders? OtherFolders = null)
 {
-    public static UninstallPaths Resolve(Func<string, string?> getEnvironmentVariable) => new(
+    /// <summary>
+    /// The server's own resolvers for <paramref name="getEnvironmentVariable"/>, plus the default and old folders under the
+    /// Windows folders <paramref name="specialFolder"/> gives (null is this user's real ones; tests pass made-up ones).
+    /// </summary>
+    public static UninstallPaths Resolve(Func<string, string?> getEnvironmentVariable, Func<Environment.SpecialFolder, string>? specialFolder = null) => new(
         SettingsStore.ResolvePath(getEnvironmentVariable),
         FileLog.ResolveDirectory(getEnvironmentVariable),
         JournalFiles.DefaultFolder(getEnvironmentVariable),
         DefaultSystemFolders(),
         OpenedCopies.DefaultFolder(getEnvironmentVariable),
         PendingWrites.DefaultFolder(getEnvironmentVariable),
-        Path.Combine(DarkModeMarkerFile.DefaultFolder(getEnvironmentVariable), DarkModeMarkerFile.FileName));
+        Path.Combine(DarkModeMarkerFile.DefaultFolder(getEnvironmentVariable), DarkModeMarkerFile.FileName),
+        PurgeFolders.From(specialFolder ?? Environment.GetFolderPath));
 
     public static IReadOnlyList<string> DefaultSystemFolders() =>
         new[]
@@ -50,6 +60,26 @@ public sealed record UninstallPaths(string SettingsPath, string LogDirectory, st
         .Select(Environment.GetFolderPath)
         .Where(p => !string.IsNullOrEmpty(p))
         .ToList();
+}
+
+/// <summary>
+/// The folders <c>uninstall --purge</c> also clears, whatever the overrides say (AD-19; Phill, Inbox, 2026-12-06; spike
+/// #253): the default shared folder <c>%USERPROFILE%\.onenote-mcp</c> and the old <c>%APPDATA%\OneNoteMcp</c> and
+/// <c>%LOCALAPPDATA%\OneNoteMcp</c>, which stay in place after the move. Each is null when its Windows folder is unknown.
+/// </summary>
+public sealed record PurgeFolders(string? Shared, string? OldRoaming, string? OldLocal)
+{
+    /// <summary>The three folders under the Windows folders <paramref name="specialFolder"/> names.</summary>
+    public static PurgeFolders From(Func<Environment.SpecialFolder, string> specialFolder)
+    {
+        ArgumentNullException.ThrowIfNull(specialFolder);
+        return new(
+            Under(specialFolder(Environment.SpecialFolder.UserProfile), SharedFolders.FolderName),
+            Under(specialFolder(Environment.SpecialFolder.ApplicationData), SharedFolders.OldFolderName),
+            Under(specialFolder(Environment.SpecialFolder.LocalApplicationData), SharedFolders.OldFolderName));
+
+        static string? Under(string? root, string name) => string.IsNullOrEmpty(root) ? null : Path.Combine(root, name);
+    }
 }
 
 /// <summary>
@@ -97,7 +127,7 @@ public sealed partial class UninstallCommand
     private readonly Func<IReadOnlyList<int>> otherServers;
     private readonly Action<Action> settingsLock;
     private readonly Func<IReadOnlyList<string>?> openNotebooks;
-    private readonly Func<DarkModeRecovery>? darkModeMarker;
+    private readonly Func<string, DarkModeRecovery>? darkModeMarker;
 
     /// <param name="otherServers">The process IDs of the other running OneNoteMcp processes (<see cref="OtherServerProcesses"/>).</param>
     /// <param name="settingsLock">
@@ -105,10 +135,10 @@ public sealed partial class UninstallCommand
     /// (<see cref="SettingsLock"/>).
     /// </param>
     /// <param name="darkModeMarker">
-    /// Handles AD-7's page-background marker under the write lock (<see cref="DarkModeMarker"/>), or null to leave it out of the
-    /// purge.
+    /// Handles AD-7's page-background marker at the given path under the write lock (<see cref="DarkModeMarker"/>), or null to
+    /// leave every marker out of the purge.
     /// </param>
-    public UninstallCommand(TextReader input, TextWriter output, bool interactive, UninstallPaths paths, Func<IReadOnlyList<int>> otherServers, Action<Action> settingsLock, Func<IReadOnlyList<string>?>? openNotebooks = null, Func<DarkModeRecovery>? darkModeMarker = null)
+    public UninstallCommand(TextReader input, TextWriter output, bool interactive, UninstallPaths paths, Func<IReadOnlyList<int>> otherServers, Action<Action> settingsLock, Func<IReadOnlyList<string>?>? openNotebooks = null, Func<string, DarkModeRecovery>? darkModeMarker = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -126,11 +156,11 @@ public sealed partial class UninstallCommand
     }
 
     /// <summary>
-    /// The real marker step: the current user's registry and processes, and the machine-wide write lock, waited for up to
-    /// <see cref="DarkModeLockWait"/>.
+    /// The real marker step for the marker at a path: the current user's registry and processes, and the machine-wide write
+    /// lock, waited for up to <see cref="DarkModeLockWait"/>. The old folder's marker goes through it too (AD-19).
     /// </summary>
-    public static Func<DarkModeRecovery> DarkModeMarker(Func<string, string?> getEnvironmentVariable) =>
-        () => DarkModeSwitch.ForThisUser(getEnvironmentVariable)
+    public static Func<string, DarkModeRecovery> DarkModeMarker() =>
+        markerPath => DarkModeSwitch.ForThisUser(Path.GetDirectoryName(markerPath)!)
             .RecoverUnderLockAsync(new WriteLock(), DarkModeLockWait, CancellationToken.None)
             .GetAwaiter()
             .GetResult();
@@ -256,15 +286,19 @@ public sealed partial class UninstallCommand
 
         // settings.json and its temporary files only under the settings mutex, taken now, never across the question. They
         // are listed again under it: a server still running may have created settings.json while the user decided.
-        var settingsPath = Path.GetFullPath(paths.SettingsPath);
-        if (Path.GetDirectoryName(settingsPath) is { } settingsFolder && Directory.Exists(settingsFolder))
+        var settingsPaths = SettingsPaths().Where(p => Path.GetDirectoryName(p) is { } folder && Directory.Exists(folder)).ToList();
+        if (settingsPaths.Count > 0)
         {
             try
             {
                 settingsLock(() =>
                 {
                     var listed = new PurgePlan([], [], [], [], [], [], []);
-                    AddSettingsFiles(listed, settingsPath);
+                    foreach (var path in settingsPaths)
+                    {
+                        AddSettingsFiles(listed, path);
+                    }
+
                     foreach (var refusal in listed.Refusals)
                     {
                         output.WriteLine($"Refused: {refusal}");
@@ -343,7 +377,7 @@ public sealed partial class UninstallCommand
         DarkModeRecovery result;
         try
         {
-            result = darkModeMarker!();
+            result = darkModeMarker!(markerPath);
         }
 #pragma warning disable CA1031 // Any failure keeps the marker and is reported, as for a file that can't be removed.
         catch (Exception ex)
@@ -379,7 +413,10 @@ public sealed partial class UninstallCommand
         }
     }
 
-    /// <summary>The settings file, when it exists, and the writer's temp-file leftovers beside it.</summary>
+    /// <summary>
+    /// The settings file, when it exists, and the writer's temp-file leftovers beside it; and beside it the form route's
+    /// <c>approvals.json</c> and its <c>.approvals.*.tmp</c> leftovers (AD-6, AD-10, AD-19), under the same mutex.
+    /// </summary>
     private void AddSettingsFiles(PurgePlan plan, string settingsPath)
     {
         if (File.Exists(settingsPath))
@@ -390,48 +427,166 @@ public sealed partial class UninstallCommand
         if (Path.GetDirectoryName(settingsPath) is { } settingsFolder)
         {
             AddMatching(plan, settingsFolder, SettingsTempFile());
+            var approvals = Path.Combine(settingsFolder, ApprovalsStore.FileName);
+            if (File.Exists(approvals))
+            {
+                plan.Files.Add(approvals);
+            }
+
+            AddMatching(plan, settingsFolder, ApprovalsTempFile());
         }
     }
 
     private PurgePlan Plan()
     {
         var plan = new PurgePlan([], [], [], [], [], [], []);
+        var candidates = new List<string>();
 
-        // Settings: the file itself and the writer's temp-file leftovers beside it.
+        // Settings: the files themselves and the writer's temp-file leftovers beside them, in every settings folder.
         var settingsPath = Path.GetFullPath(paths.SettingsPath);
         var snapshot = new SettingsStore(settingsPath, paths.DefaultJournalPath).Read();
-        AddSettingsFiles(plan, settingsPath);
-        var settingsFolder = Path.GetDirectoryName(settingsPath);
+        foreach (var path in SettingsPaths())
+        {
+            AddSettingsFiles(plan, path);
+            if (Path.GetDirectoryName(path) is { } folder)
+            {
+                candidates.Add(folder);
+            }
+        }
+
         plan.SettingsFiles.AddRange(plan.Files);
 
-        // Logs.
-        var logFolder = Path.GetFullPath(paths.LogDirectory);
-        AddMatching(plan, logFolder, LogFile());
-
         // Journal: settings' journal.path, else the default (and say why when the file can't be read).
-        var journalFolder = Path.GetFullPath(JournalFolder(snapshot, plan.Notes));
+        PlanJournal(plan, candidates, Path.GetFullPath(JournalFolder(snapshot, plan.Notes)));
+
+        // Before the first start of a newer server there is no new settings.json: the old one may still name the journal.
+        if (snapshot.Status == SettingsStatus.Absent && paths.OtherFolders?.OldRoaming is { } oldRoaming)
+        {
+            var old = new SettingsStore(Path.GetFullPath(Path.Combine(oldRoaming, "settings.json")), paths.DefaultJournalPath).Read();
+            if (old.Status == SettingsStatus.Ok)
+            {
+                PlanJournal(plan, candidates, Path.GetFullPath(old.Journal.Path));
+            }
+        }
+
+        // The server's own folders as resolved now, then the same files in the default shared folder and the old local
+        // folder, which stay in place after the move (AD-10, AD-19; spike #253).
+        PlanFolders(plan, candidates, paths.LogDirectory, paths.OpenedCopiesPath, paths.PendingWritesPath, paths.DarkModeMarkerPath);
+        foreach (var other in new[] { paths.OtherFolders?.Shared, paths.OtherFolders?.OldLocal })
+        {
+            if (other is null)
+            {
+                continue;
+            }
+
+            var folder = Path.GetFullPath(other);
+            PlanJournal(plan, candidates, Path.Combine(folder, "journal"));
+            PlanFolders(
+                plan,
+                candidates,
+                Path.Combine(folder, "logs"),
+                Path.Combine(folder, OpenedCopies.FolderName),
+                Path.Combine(folder, PendingWrites.FolderName),
+                Path.Combine(folder, DarkModeMarkerFile.FileName));
+            candidates.Add(folder);
+        }
+
+        // OneNoteMcp's own folders, in removal order: children before the OneNoteMcp or .onenote-mcp folders that hold them.
+        foreach (var child in candidates.ToList())
+        {
+            if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(child)) is { } parent
+                && (string.Equals(Path.GetFileName(parent), OwnFolderName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileName(parent), SharedFolders.FolderName, StringComparison.OrdinalIgnoreCase)))
+            {
+                candidates.Add(parent);
+            }
+        }
+
+        foreach (var folder in candidates.Select(Path.GetFullPath).Select(Path.TrimEndingDirectorySeparator).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (Directory.Exists(folder) && RootLikeReason(folder, paths.SystemFolders) is null)
+            {
+                plan.Folders.Add(folder);
+            }
+        }
+
+        // The same file may be listed from two places (the default folder is also the resolved one): once each.
+        Dedupe(plan.Files);
+        Dedupe(plan.SettingsFiles);
+        Dedupe(plan.Markers);
+        Dedupe(plan.Copies);
+        Dedupe(plan.Notes);
+        Dedupe(plan.Refusals);
+
+        // Remove a child folder before its parent.
+        plan.Folders.Sort((a, b) => b.Length.CompareTo(a.Length));
+        plan.Files.Sort(StringComparer.OrdinalIgnoreCase);
+        return plan;
+    }
+
+    private static void Dedupe(List<string> list)
+    {
+        var distinct = list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        list.Clear();
+        list.AddRange(distinct);
+    }
+
+    /// <summary>
+    /// Every settings file the purge removes: the resolved one, and <c>settings.json</c> in the default shared folder and in
+    /// the old <c>%APPDATA%\OneNoteMcp</c> (AD-19; spike #253). Full paths, each once.
+    /// </summary>
+    private List<string> SettingsPaths()
+    {
+        var list = new List<string> { Path.GetFullPath(paths.SettingsPath) };
+        foreach (var folder in new[] { paths.OtherFolders?.Shared, paths.OtherFolders?.OldRoaming })
+        {
+            if (folder is not null)
+            {
+                list.Add(Path.GetFullPath(Path.Combine(folder, "settings.json")));
+            }
+        }
+
+        return [.. list.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>A journal folder's entries, temporary files, backups and copies, unless it looks like a root or system folder.</summary>
+    private void PlanJournal(PurgePlan plan, List<string> candidates, string journalFolder)
+    {
         var journalRefusal = RootLikeReason(journalFolder, paths.SystemFolders);
         if (journalRefusal is not null)
         {
             plan.Refusals.Add($"{journalFolder}: the journal folder is {journalRefusal}, so nothing in it is removed.");
+            return;
         }
-        else
-        {
-            AddMatching(plan, journalFolder, name => JournalFiles.IsEntry(name) || JournalFiles.IsTemp(name));
 
-            // PermanentDelete backups (AD-8, story 5.6): backup-named files only, at that folder's top level.
-            AddMatching(plan, Path.Combine(journalFolder, JournalFiles.BackupsFolderName), JournalFiles.IsBackup);
+        AddMatching(plan, journalFolder, name => JournalFiles.IsEntry(name) || JournalFiles.IsTemp(name));
 
-            // Copies of attachments and recordings (backlog 40): copy-named files and their temporary files only.
-            AddMatching(plan, Path.Combine(journalFolder, JournalFiles.FilesFolderName), name => JournalFiles.IsCopy(name) || JournalFiles.IsCopyTemp(name));
-        }
+        // PermanentDelete backups (AD-8, story 5.6): backup-named files only, at that folder's top level.
+        AddMatching(plan, Path.Combine(journalFolder, JournalFiles.BackupsFolderName), JournalFiles.IsBackup);
+
+        // Copies of attachments and recordings (backlog 40): copy-named files and their temporary files only.
+        AddMatching(plan, Path.Combine(journalFolder, JournalFiles.FilesFolderName), name => JournalFiles.IsCopy(name) || JournalFiles.IsCopyTemp(name));
+
+        // The backups and files folders before the journal folder that holds them (folders are removed longest path first).
+        candidates.Add(Path.Combine(journalFolder, JournalFiles.BackupsFolderName));
+        candidates.Add(Path.Combine(journalFolder, JournalFiles.FilesFolderName));
+        candidates.Add(journalFolder);
+    }
+
+    /// <summary>One location's logs, opened copies, pending-write records and page-background marker.</summary>
+    private void PlanFolders(PurgePlan plan, List<string> candidates, string logDirectory, string? openedCopiesPath, string? pendingWritesPath, string? darkModeMarkerPath)
+    {
+        // Logs.
+        var logFolder = Path.GetFullPath(logDirectory);
+        AddMatching(plan, logFolder, LogFile());
+        candidates.Add(logFolder);
 
         // Opened copies (3.8): marked folders only, skipping and listing any still open in OneNote.
-        var openedFolder = paths.OpenedCopiesPath is { } opened ? Path.GetFullPath(opened) : null;
+        var openedFolder = openedCopiesPath is { } opened ? Path.GetFullPath(opened) : null;
         if (openedFolder is not null && RootLikeReason(openedFolder, paths.SystemFolders) is null)
         {
             var copies = OpenedCopies.MarkedCopies(openedFolder);
-            var open = copies.Count > 0 ? openNotebooks() : [];
+            var open = copies.Count > 0 ? OpenNotebooksOnce() : [];
             foreach (var copy in copies)
             {
                 if (open is null)
@@ -449,27 +604,16 @@ public sealed partial class UninstallCommand
             }
         }
 
-        // Pending-write records (AD-18, backlog 31): by exact name, at that folder's top level.
-        var pendingFolder = paths.PendingWritesPath is { } pending ? Path.GetFullPath(pending) : null;
-        if (pendingFolder is not null && RootLikeReason(pendingFolder, paths.SystemFolders) is null)
-        {
-            AddMatching(plan, pendingFolder, PendingWrites.IsRecord);
-        }
-
-        // AD-7's page-background marker (backlog 59): listed here, removed by the marker step under the write lock.
-        var markerPath = darkModeMarker is not null && paths.DarkModeMarkerPath is { } dark ? Path.GetFullPath(dark) : null;
-        var markerFolder = markerPath is not null ? Path.GetDirectoryName(markerPath) : null;
-        if (markerPath is not null && markerFolder is not null && RootLikeReason(markerFolder, paths.SystemFolders) is null && File.Exists(markerPath))
-        {
-            plan.Files.Add(markerPath);
-            plan.Markers.Add(markerPath);
-        }
-
-        // OneNoteMcp's own folders, in removal order: children before the OneNoteMcp folders that hold them.
-        var candidates = new List<string>();
         if (openedFolder is not null)
         {
             candidates.Add(openedFolder);
+        }
+
+        // Pending-write records (AD-18, backlog 31): by exact name, at that folder's top level.
+        var pendingFolder = pendingWritesPath is { } pending ? Path.GetFullPath(pending) : null;
+        if (pendingFolder is not null && RootLikeReason(pendingFolder, paths.SystemFolders) is null)
+        {
+            AddMatching(plan, pendingFolder, PendingWrites.IsRecord);
         }
 
         if (pendingFolder is not null)
@@ -477,46 +621,30 @@ public sealed partial class UninstallCommand
             candidates.Add(pendingFolder);
         }
 
-        if (plan.Markers.Count > 0 && markerFolder is not null)
+        // AD-7's page-background marker (backlog 59): listed here, removed by the marker step under the write lock.
+        var markerPath = darkModeMarker is not null && darkModeMarkerPath is { } dark ? Path.GetFullPath(dark) : null;
+        var markerFolder = markerPath is not null ? Path.GetDirectoryName(markerPath) : null;
+        if (markerPath is not null && markerFolder is not null && RootLikeReason(markerFolder, paths.SystemFolders) is null && File.Exists(markerPath))
         {
+            plan.Files.Add(markerPath);
+            plan.Markers.Add(markerPath);
             candidates.Add(markerFolder);
         }
+    }
 
-        if (settingsFolder is not null)
+    // OneNote's open notebooks, asked once per purge plan however many opened-copies folders there are.
+    private IReadOnlyList<string>? openAtPlan;
+    private bool openAsked;
+
+    private IReadOnlyList<string>? OpenNotebooksOnce()
+    {
+        if (!openAsked)
         {
-            candidates.Add(settingsFolder);
+            openAtPlan = openNotebooks();
+            openAsked = true;
         }
 
-        candidates.Add(logFolder);
-        if (journalRefusal is null)
-        {
-            // The backups and files folders before the journal folder that holds them (folders are removed longest path first).
-            candidates.Add(Path.Combine(journalFolder, JournalFiles.BackupsFolderName));
-            candidates.Add(Path.Combine(journalFolder, JournalFiles.FilesFolderName));
-            candidates.Add(journalFolder);
-        }
-
-        foreach (var child in candidates.ToList())
-        {
-            if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(child)) is { } parent
-                && string.Equals(Path.GetFileName(parent), OwnFolderName, StringComparison.OrdinalIgnoreCase))
-            {
-                candidates.Add(parent);
-            }
-        }
-
-        foreach (var folder in candidates.Select(Path.TrimEndingDirectorySeparator).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (Directory.Exists(folder) && RootLikeReason(folder, paths.SystemFolders) is null)
-            {
-                plan.Folders.Add(folder);
-            }
-        }
-
-        // Remove a child folder before its parent.
-        plan.Folders.Sort((a, b) => b.Length.CompareTo(a.Length));
-        plan.Files.Sort(StringComparer.OrdinalIgnoreCase);
-        return plan;
+        return openAtPlan;
     }
 
     private string JournalFolder(SettingsSnapshot snapshot, List<string> notes)
@@ -702,6 +830,9 @@ public sealed partial class UninstallCommand
 
     [GeneratedRegex(@"^\.settings\..+\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SettingsTempFile();
+
+    [GeneratedRegex(@"^\.approvals\..+\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ApprovalsTempFile();
 
     [GeneratedRegex(@"^onenote-mcp-.*\.log$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LogFile();

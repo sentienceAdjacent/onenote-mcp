@@ -6,7 +6,7 @@ id: 10
 type: story
 title: "Refactor sweep"
 parent: epic-docs-site-and-desktop-install
-after: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+after: [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14]
 hitl: false
 risk: low
 ---

@@ -11,13 +11,14 @@
   whether the right change landed stays with the person reading the summary (plan, Claude part).
 
   Before the tasks, one preflight run per model checks the init event: it must list exactly one onenote MCP server,
-  plugin:onenote:desktop, connected, and no onenote plugin loaded from the installed plugins folder. The runner stops if
-  a preflight or a task shows no onenote server from the zip, or more than one onenote server.
+  plugin:onenote-com-mcp:desktop, connected, and no onenote-com-mcp or older onenote plugin loaded from the installed
+  plugins folder. The runner stops if a preflight or a task shows no onenote server from the zip, or more than one onenote
+  server (the old plugin's plugin:onenote:desktop counts as one).
 
   It never runs the grant command and never edits a settings file: -SettingsPath must name a scratch settings.json that
   already holds the write grant for the throwaway notebook (Phill runs OneNoteMcp.exe grant --write himself with
-  ONENOTE_MCP_SETTINGS_PATH set to it). The installed onenote plugin is turned off per run with --settings (a file this
-  script writes in its run folder), and other MCP servers (such as onenote-dev) stay loaded but their tools are
+  ONENOTE_MCP_SETTINGS_PATH set to it). The installed plugin, under its new and its old name, is turned off per run with
+  --settings (a file this script writes in its run folder), and other MCP servers (such as onenote-dev) stay loaded but their tools are
   denied (--allowedTools names only the plugin's tools). Measured 2026-12-01: --strict-mcp-config also drops the
   plugin's own server, so it is off unless -StrictMcp is given.
 
@@ -30,7 +31,7 @@
   Needs OneNote running with the throwaway notebook open, and Phill present (it writes to that notebook).
 
 .EXAMPLE
-  pwsh -File tests/OneNoteMcp.Integration/ClaudeTasks/run-claude-tasks.ps1 -Zip dist/onenote-0.11.0-rc.1-win-x64.zip -SettingsPath C:\scratch\cs46\settings.json
+  pwsh -File tests/OneNoteMcp.Integration/ClaudeTasks/run-claude-tasks.ps1 -Zip dist/onenote-com-mcp-0.13.0-rc.1-win-x64.zip -SettingsPath C:\scratch\cs46\settings.json
 #>
 [CmdletBinding()]
 param(
@@ -39,7 +40,7 @@ param(
     [string]$TasksFile = (Join-Path $PSScriptRoot 'tasks.json'),
     [string[]]$Models,
     [string[]]$Only,
-    [string]$DisablePlugin = 'onenote@sentienceadjacent',
+    [string[]]$DisablePlugin = @('onenote-com-mcp@sentienceadjacent', 'onenote@sentienceadjacent'),
     [switch]$StrictMcp,
     [switch]$SkipBuild,
     [decimal]$MaxBudgetUsd = 1
@@ -62,7 +63,7 @@ $cwd = Join-Path $runDir 'cwd'
 $Zip = (Resolve-Path $Zip).Path
 if (-not $Zip.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { throw '-Zip must be the plugin zip from scripts/pack-plugin.ps1.' }
 $SettingsPath = (Resolve-Path $SettingsPath).Path
-$liveSettings = Join-Path $env:APPDATA 'OneNoteMcp\settings.json' # SettingsStore's default (SpecialFolder.ApplicationData)
+$liveSettings = Join-Path $env:USERPROFILE '.onenote-mcp\settings.json' # SettingsStore's default (AD-10: %USERPROFILE%\.onenote-mcp)
 if ([string]::Equals([IO.Path]::GetFullPath($SettingsPath), [IO.Path]::GetFullPath($liveSettings), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Refusing: -SettingsPath is the real settings file. Use a scratch settings.json (plan, Claude part).'
 }
@@ -74,7 +75,9 @@ if ($tasks.Count -eq 0) { throw 'No task to run.' }
 
 New-Item -ItemType Directory -Force $cwd | Out-Null
 $settingsOverride = Join-Path $runDir 'claude-settings.json'
-@{ enabledPlugins = @{ $DisablePlugin = $false } } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $settingsOverride
+$disabled = @{}
+foreach ($id in $DisablePlugin) { $disabled[$id] = $false }
+@{ enabledPlugins = $disabled } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $settingsOverride
 $emptyMcp = Join-Path $runDir 'empty-mcp.json'
 '{ "mcpServers": {} }' | Set-Content -Encoding utf8 $emptyMcp
 
@@ -118,7 +121,7 @@ function Invoke-Claude([string]$prompt, [string]$model, [string]$out) {
         '--plugin-dir', $Zip,
         '--output-format', 'stream-json', '--verbose',
         '--no-session-persistence',
-        '--allowedTools', 'mcp__plugin_onenote_desktop__*',
+        '--allowedTools', 'mcp__plugin_onenote-com-mcp_desktop__*',
         '--disallowedTools', 'Bash PowerShell Edit Write mcp__onenote-dev',
         '--max-budget-usd', "$MaxBudgetUsd",
         '--settings', $settingsOverride
@@ -157,11 +160,11 @@ function Read-Stream([string]$file) {
     })
     $init = $events | Where-Object { (Get-Prop $_ 'type') -eq 'system' -and (Get-Prop $_ 'subtype') -eq 'init' } | Select-Object -First 1
     $servers = Get-Items $init 'mcp_servers'
-    $onenote = @($servers | Where-Object { (Get-Prop $_ 'name') -match '^plugin:onenote' })
+    $onenote = @($servers | Where-Object { (Get-Prop $_ 'name') -match '^plugin:onenote(-com-mcp)?:' })
     $allPlugins = Get-Items $init 'plugins'
-    $plugins = @($allPlugins | Where-Object { (Get-Prop $_ 'name') -eq 'onenote' })
+    $plugins = @($allPlugins | Where-Object { (Get-Prop $_ 'name') -in @('onenote-com-mcp', 'onenote') })
     $installed = @($plugins | Where-Object { "$(Get-Prop $_ 'path')" -match '[\\/]\.claude[\\/]plugins[\\/]' })
-    $initOk = ($null -ne $init) -and ($onenote.Count -eq 1) -and ((Get-Prop $onenote[0] 'name') -eq 'plugin:onenote:desktop') -and ((Get-Prop $onenote[0] 'status') -eq 'connected') -and ($plugins.Count -le 1) -and ($installed.Count -eq 0)
+    $initOk = ($null -ne $init) -and ($onenote.Count -eq 1) -and ((Get-Prop $onenote[0] 'name') -ceq 'plugin:onenote-com-mcp:desktop') -and ((Get-Prop $onenote[0] 'status') -eq 'connected') -and ($plugins.Count -le 1) -and ($installed.Count -eq 0)
 
     $calls = [System.Collections.Generic.List[string]]::new()
     $byId = @{}

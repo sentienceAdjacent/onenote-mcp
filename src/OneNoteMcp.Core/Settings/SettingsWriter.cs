@@ -60,6 +60,11 @@ public sealed class SettingsWriter
                 entry["expiresAt"] = Format(expires);
             }
 
+            if (grant.Prompt is { } prompt)
+            {
+                entry["prompt"] = prompt;
+            }
+
             sections[grant.Key] = entry;
             return true;
         });
@@ -141,7 +146,7 @@ public sealed class SettingsWriter
                 .Where(p => Access.GrantKeys.Comparer.Equals(p.Key, grant.Key))
                 .Any(p => p.Value is JsonObject old && IsTrue(old, "write") && IsTrue(old, "permanentDelete"));
             RemoveKey(notebooks, grant.Key);
-            notebooks[grant.Key] = new JsonObject
+            var entry = new JsonObject
             {
                 ["name"] = grant.Name,
                 ["idAtGrant"] = grant.IdAtGrant,
@@ -150,6 +155,12 @@ public sealed class SettingsWriter
                 ["grantedAt"] = Format(grant.GrantedAt),
                 ["grantedVia"] = grant.GrantedVia,
             };
+            if (grant.Prompt is { } prompt)
+            {
+                entry["prompt"] = prompt;
+            }
+
+            notebooks[grant.Key] = entry;
             return true;
         });
     }
@@ -251,6 +262,24 @@ public sealed class SettingsWriter
     {
         // Re-read inside the lock, so a change another process made since is never lost.
         var snapshot = store.Read();
+
+        // AD-10: no new settings.json yet, so copy the old one first (the start-up copy may have failed). Writing a new file
+        // without it would hide the old grants for good, since the copy runs only while no new file exists.
+        if (snapshot.Status == SettingsStatus.Absent && store.Legacy is not null)
+        {
+            switch (SettingsMove.RunHeld(store))
+            {
+                case SettingsMoveOutcome.Failed:
+                    throw new OneNoteException(
+                        ErrorCode.SettingsInvalid,
+                        "The old settings.json couldn't be copied to %USERPROFILE%\\.onenote-mcp, so nothing was written: a new file would hide the old grants.",
+                        userAction: "Check that %USERPROFILE%\\.onenote-mcp can be written, then retry.");
+                case SettingsMoveOutcome.Copied or SettingsMoveOutcome.CopiedNotRaised:
+                    snapshot = store.Read();
+                    break;
+            }
+        }
+
         if (snapshot.Status is not (SettingsStatus.Ok or SettingsStatus.Absent))
         {
             snapshot.EnsureWritable();

@@ -570,7 +570,7 @@ public sealed class SoftDeleteToolTests : IDisposable
     public async Task Notebook_IsNotSupported_WithAd7sUserAction_NoGrantDialog_NoLock_NoCom()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted, "W");
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted);
 
         var error = Error(await RunWithGrantPrompt(prompt, NotebookId, null), "NotSupported");
 
@@ -666,7 +666,7 @@ public sealed class SoftDeleteToolTests : IDisposable
     public async Task Ungranted_TheGrantDialogTypedRight_GrantsTheNotebook_ThenDeletes()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted, "W");
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted);
 
         Ok(await RunWithGrantPrompt(prompt, PageId, null));
 
@@ -679,7 +679,7 @@ public sealed class SoftDeleteToolTests : IDisposable
     public async Task Ungranted_TheGrantDialogDeclined_IsWriteNotGranted_NoLock_NoCom()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Declined, null);
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Declined);
 
         Error(await RunWithGrantPrompt(prompt, GroupId, null), "WriteNotGranted");
 
@@ -864,7 +864,7 @@ public sealed class SoftDeleteToolTests : IDisposable
         return error;
     }
 
-    private sealed class ScriptedGrantPrompt(GrantPromptStatus status, string? typed) : IGrantPrompt
+    private sealed class ScriptedGrantPrompt(GrantPromptStatus status) : IGrantPrompt
     {
         public int Asked { get; private set; }
 
@@ -874,7 +874,7 @@ public sealed class SoftDeleteToolTests : IDisposable
         public Task<GrantPromptResult> AskWriteAsync(WriteGrantQuestion question, CancellationToken ct)
         {
             Asked++;
-            return Task.FromResult(new GrantPromptResult(status, typed));
+            return Task.FromResult(new GrantPromptResult(status));
         }
     }
 }

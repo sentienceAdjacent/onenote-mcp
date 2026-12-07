@@ -71,7 +71,46 @@ public sealed record ToolMeta(
     IReadOnlyList<JournalListingEntry>? JournalEntries = null,
     IReadOnlyList<PageDate>? PageDates = null,
     int? PageDatesCount = null,
-    string? PageDatesResultId = null);
+    string? PageDatesResultId = null,
+    PermissionRequestView? PermissionRequest = null);
+
+/// <summary>
+/// A permission request as the in-chat form's tools show it (AD-6 Form route). <c>request_permission</c>, on the model's
+/// connection, gets only <see cref="PermissionRequestId"/>, <see cref="Kind"/>, <see cref="Status"/> (<c>pending</c>,
+/// <c>allowed</c> or <c>denied</c>) and <see cref="ExpiresAt"/>: no names (AD-9). The app-only
+/// <c>get_permission_request</c> and <c>answer_permission</c> add the words the form shows, every name as
+/// <see cref="Access.DialogText.Shown"/> made it: <see cref="Title"/>, <see cref="Message"/> (the dialog's words, with Deny),
+/// the notebook's name and path, a read's section and section groups, its <see cref="Lifetimes"/> to choose from, and once
+/// answered the chosen <see cref="Lifetime"/>.
+/// </summary>
+public sealed record PermissionRequestView(
+    string PermissionRequestId,
+    string Kind,
+    string Status,
+    string? ExpiresAt = null,
+    string? Tool = null,
+    string? Title = null,
+    string? Message = null,
+    string? NotebookName = null,
+    string? NotebookPath = null,
+    string? SectionName = null,
+    IReadOnlyList<string>? SectionGroups = null,
+    IReadOnlyList<LifetimeChoice>? Lifetimes = null,
+    string? Lifetime = null,
+    string? ObjectKind = null,
+    string? ObjectName = null,
+    IReadOnlyList<string>? Paths = null,
+    IReadOnlyList<string>? Links = null,
+    string? Prefill = null,
+    IReadOnlyList<string>? OneDriveFolders = null,
+    string? GrantKind = null,
+    string? MissingFolder = null,
+    string? NotebookFolder = null,
+    string? AllowLabel = null,
+    string? DenyLabel = null);
+
+/// <summary>One lifetime a read request offers: the value the form sends back and the title it shows.</summary>
+public sealed record LifetimeChoice(string Value, string Title);
 
 /// <summary>
 /// One page of a protected section as <c>list_protected_pages</c> shows it (AD-21 Page dates; backlog 38): its ID and its
@@ -108,7 +147,8 @@ public sealed record JournalListingEntry(
 /// <c>untilRevoked</c>. It is <c>writeNotebook</c> for an AD-6 write grant, whose <see cref="Key"/> and
 /// <see cref="NotebookKey"/> are its <c>NotebookKey</c>, <see cref="Status"/> <c>active</c> or <c>notebookNotOpen</c>,
 /// and <see cref="Lifetime"/> always <c>untilRevoked</c>. <see cref="Name"/> and <see cref="IdAtGrant"/> are stored for
-/// information only. Dates are UTC ISO-8601.
+/// information only. Dates are UTC ISO-8601. <see cref="Prompt"/> is <c>form</c> for a grant given in the in-chat permission
+/// form (AD-6 Form route), else omitted.
 /// </summary>
 public sealed record GrantListing(
     string Kind,
@@ -120,7 +160,8 @@ public sealed record GrantListing(
     string GrantedVia,
     string Lifetime,
     string Status,
-    string? ExpiresAt = null);
+    string? ExpiresAt = null,
+    string? Prompt = null);
 
 /// <summary>
 /// One OneNote window as <c>get_windows</c> shows it (story 4.6; spike 4.12), in OneNote's <c>Item</c> order.

@@ -120,7 +120,7 @@ public sealed class SettingsStoreTests : IDisposable
     [Fact]
     public void Defaults_MatchTheSpine()
     {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp");
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
         Assert.Equal(TimeSpan.FromSeconds(30), Timeouts.Default.Call);
@@ -128,7 +128,7 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(TimeSpan.FromSeconds(10), Timeouts.Default.Activation);
         Assert.Equal(TimeSpan.FromSeconds(5), Timeouts.Default.IdleRelease); // backlog 3: inside OneNote's own ~12 s shutdown
         // With no override set (the test process sets one; TestEnvironment).
-        Assert.Equal(new JournalSettings(Path.Combine(local, "OneNoteMcp", "journal"), 30, 2048), JournalSettings.Default(OneNoteMcp.Core.Journal.JournalFiles.DefaultFolder(_ => null)));
+        Assert.Equal(new JournalSettings(Path.Combine(shared, "journal"), 30, 2048), JournalSettings.Default(OneNoteMcp.Core.Journal.JournalFiles.DefaultFolder(_ => null)));
         Assert.Equal([Path.Combine(documents, "OneNote Exports")], ExportRoots.Default().Paths);
     }
 
@@ -672,12 +672,12 @@ public sealed class SettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void ResolvePath_WithoutOverride_IsUnderAppData()
+    public void ResolvePath_WithoutOverride_IsInTheSharedProfileFolder()
     {
         var path = SettingsStore.ResolvePath(_ => null);
 
         Assert.Equal(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OneNoteMcp", "settings.json"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp", "settings.json"),
             path);
     }
 }

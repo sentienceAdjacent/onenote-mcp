@@ -6,7 +6,9 @@ namespace OneNoteMcp.Core.Results;
 /// The per-code retryable and userAction table (AD-9). "Retryable" means a retry can succeed, possibly after a
 /// user action. <see cref="ErrorCode.ComUnavailable"/>, <see cref="ErrorCode.Timeout"/> and <see cref="ErrorCode.Cancelled"/>
 /// are retryable for <see cref="OperationClass.Read"/> only. An exception's own <see cref="OneNoteException.Retryable"/>
-/// overrides its code's entry. An unknown outcome always forces <c>retryable: false</c>.
+/// overrides its code's entry. An unknown outcome always forces <c>retryable: false</c>, and gets
+/// <see cref="OutcomeUnknownUserAction"/> unless the exception's own userAction covers it
+/// (<see cref="OneNoteException.UserActionCoversUnknownOutcome"/>, #233).
 /// </summary>
 public static class ToolErrors
 {
@@ -34,10 +36,13 @@ public static class ToolErrors
         return new ToolError(
             Code: exception.Code,
             Retryable: !outcomeUnknown && (exception.Retryable ?? IsRetryable(exception.Code, operationClass)),
-            UserAction: outcomeUnknown ? OutcomeUnknownUserAction : exception.UserAction ?? UserAction(exception.Code),
+            UserAction: outcomeUnknown && !(exception.UserActionCoversUnknownOutcome && exception.UserAction is not null)
+                ? OutcomeUnknownUserAction
+                : exception.UserAction ?? UserAction(exception.Code),
             Message: exception.Message,
             HResult: exception.ComHResult is { } hr ? FormatHResult(hr) : null,
-            OutcomeUnknown: outcomeUnknown ? true : null);
+            OutcomeUnknown: outcomeUnknown ? true : null,
+            PermissionRequestId: exception.PermissionRequestId);
     }
 
     public static string FormatHResult(int hresult) =>

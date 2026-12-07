@@ -43,8 +43,9 @@ public static class NotebookFolders
 
     /// <summary>
     /// The folders OneNoteMcp keeps for itself, which no notebook may be created in: the folder of the settings file
-    /// <paramref name="settings"/> was read from, the journal folder it names, the default <c>%APPDATA%\OneNoteMcp</c>
-    /// (guarded even when the settings path is overridden, AD-6) and <c>%LOCALAPPDATA%\OneNoteMcp</c>. Each is given as
+    /// <paramref name="settings"/> was read from, the journal folder it names, the default <c>%USERPROFILE%\.onenote-mcp</c>
+    /// (guarded even when the settings path is overridden, AD-6), and the old <c>%APPDATA%\OneNoteMcp</c> and
+    /// <c>%LOCALAPPDATA%\OneNoteMcp</c>, which stay after the move (AD-10). Each is given as
     /// written and, when it resolves, in its canonical form (links followed), so a link to one counts too.
     /// </summary>
     public static IReadOnlyList<string> OwnFolders(SettingsSnapshot settings)
@@ -58,6 +59,11 @@ public static class NotebookFolders
 
         folders.Add(settings.Journal.Path);
         folders.Add(JournalFiles.DefaultFolder(Environment.GetEnvironmentVariable));
+        if (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 })
+        {
+            folders.Add(SharedFolders.Default());
+        }
+
         foreach (var special in new[] { Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData })
         {
             if (Environment.GetFolderPath(special) is { Length: > 0 } root)
@@ -90,6 +96,13 @@ public static class NotebookFolders
 
         return all;
     }
+
+    /// <summary>
+    /// The longest path a new notebook's folder may have when the server creates the folders above it (Phill, 2026-12-06,
+    /// story #255): Windows' 260-character path limit less the 12 it keeps for a file name in a new folder (the limit
+    /// <c>CreateDirectory</c> documents), so the notebook's files fit without long-path support.
+    /// </summary>
+    public const int MaxNewFolderPathLength = 248;
 
     /// <summary>The table-of-contents file every local notebook keeps at its root, such as <c>Open Notebook.onetoc2</c>.</summary>
     public const string NotebookTocPattern = "*.onetoc2";

@@ -30,9 +30,9 @@ public sealed class OpenedCopiesTests : IDisposable
     // --- Where copies live ------------------------------------------------------------------------------------------------
 
     [Fact]
-    public void TheDefaultFolder_IsOpenedInOneNoteMcpsLocalAppData()
+    public void TheDefaultFolder_IsOpenedInTheSharedProfileFolder()
     {
-        var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneNoteMcp", "opened");
+        var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".onenote-mcp", "opened");
 
         Assert.Equal(expected, OpenedCopies.DefaultFolder(_ => null));
     }
@@ -86,6 +86,22 @@ public sealed class OpenedCopiesTests : IDisposable
         Assert.True(Directory.Exists(young));
         Assert.True(Directory.Exists(unmarked));
         Assert.True(Directory.Exists(open));
+    }
+
+    [Fact]
+    public async Task TheOldOpenedCopiesFolder_IsSweptByTheSameRule()
+    {
+        var oldFolder = temp.Combine(Path.Combine("Local", "OneNoteMcp", "opened"));
+        Directory.CreateDirectory(oldFolder);
+        var expired = Copy("Old 20261101-100000", Now.AddDays(-8));
+        var moved = Path.Combine(oldFolder, Path.GetFileName(expired));
+        Directory.Move(expired, moved);
+        var young = Copy("Young 20261115-100000", Now.AddDays(-6));
+        OpenNotebooks();
+
+        Assert.Equal(1, await OpenedCopySweep.SweepAsync(gateway, [Folder, oldFolder], Now, Ct));
+        Assert.False(Directory.Exists(moved));
+        Assert.True(Directory.Exists(young));
     }
 
     // --- Backlog 21: age is the last change in the copy, never its folder's creation time alone ----------------------------
