@@ -45,10 +45,17 @@ public sealed class WriteGrantDialog
 
     /// <summary>The <c>userAction</c> of a refusal waiting on the form, for <see cref="Pending"/> and the read grant's.</summary>
     internal static string FormUserAction(string requestId, bool formNotShown, string cli) =>
+        FormUserActionWith(requestId, formNotShown, "If no permission form appeared in the chat, ask the user to run " + cli + " in a terminal instead, then retry.");
+
+    /// <summary>
+    /// <see cref="FormUserAction"/> with <paramref name="noForm"/>, the whole sentence of what to do when the form was asked for
+    /// and hasn't fetched the request within 30 seconds (for a kind with no grant command: file paths, a new notebook).
+    /// </summary>
+    internal static string FormUserActionWith(string requestId, bool formNotShown, string noForm) =>
         $"Call request_permission with permissionRequestId \"{requestId}\": it shows the user a permission form in the chat. "
         + "Wait for the user's answer, then retry this same call. Never run the grant command yourself."
         + (formNotShown
-            ? " If no permission form appeared in the chat, ask the user to run " + cli + " in a terminal instead, then retry. The request stays open for 10 minutes, so a late form still works."
+            ? " " + noForm + " The request stays open for 10 minutes, so a late form still works."
             : string.Empty);
 
     /// <summary>

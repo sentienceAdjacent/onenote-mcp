@@ -100,8 +100,11 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
     /// <summary>The warnings steps 3 to 5 added (<c>noBasis</c>, <c>partialBasis</c>), in step order.</summary>
     protected IReadOnlyList<ToolWarning> Warnings => warnings;
 
-    public override Task AuthorizeAsync(CancellationToken ct) =>
-        Services.WriteAccess.CheckAsync(PageId, () => NotAPage("isn't a page"), ct);
+    /// <summary>The notebook step 1's write-grant check found, for the in-chat form's file-path request (AD-6 Form route).</summary>
+    protected WriteTarget? GrantTarget { get; private set; }
+
+    public override async Task AuthorizeAsync(CancellationToken ct) =>
+        GrantTarget = await Services.WriteAccess.CheckAsync(PageId, () => NotAPage("isn't a page"), ct).ConfigureAwait(false);
 
     public override async Task ReadAsync(CancellationToken ct)
     {
@@ -588,7 +591,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         var links = UnconfirmedLinks(read);
         if (unconfirmed.Count > 0 || links.Count > 0)
         {
-            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, () =>
+            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, GrantTarget?.NotebookKey ?? string.Empty, () =>
             {
                 confirmedPaths.UnionWith(unconfirmed);
                 confirmedLinks.UnionWith(links);

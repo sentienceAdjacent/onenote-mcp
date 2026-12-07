@@ -27,6 +27,22 @@ public static class GrantPrompts
     }
 
     /// <summary>
+    /// The location prompt of a <c>create_notebook</c> call (AD-7 <c>Create</c>): on an asker the in-chat form's (AD-6 Form
+    /// route), elsewhere the elicitation dialog. Null when the SDK bound no server.
+    /// </summary>
+    public static INotebookLocationPrompt? LocationFor(McpServer? server, string tool)
+    {
+        if (server is null)
+        {
+            return null;
+        }
+
+        return RoleOf(server) == ConnectionRole.Asker && server.Services?.GetService<PermissionRequests>() is { } requests
+            ? new FormNotebookLocationPrompt(requests, tool)
+            : new ElicitationNotebookLocationPrompt(server);
+    }
+
+    /// <summary>
     /// The connection's role, decided once (<see cref="FormConnection"/>) from <c>clientInfo.name</c>, the ui extension's
     /// MIME types and elicitation. Before <c>initialize</c> has named the client it is <see cref="ConnectionRole.None"/>,
     /// and nothing is decided.

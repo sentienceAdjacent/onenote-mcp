@@ -46,6 +46,16 @@ public sealed class FilePathsUnconfirmed : OneNoteException
     {
     }
 
+    /// <summary>The same, with the page's notebook's key for the in-chat form's re-check (AD-6 Form route).</summary>
+    public FilePathsUnconfirmed(string pageId, IReadOnlyList<string> paths, IReadOnlyList<string> links, string notebookKey, Action confirm)
+        : this(pageId, paths, links, confirm)
+    {
+        NotebookKey = notebookKey ?? string.Empty;
+    }
+
+    /// <summary>The page's notebook's <c>NotebookKey</c>, for the form's request only; empty when unknown.</summary>
+    public string NotebookKey { get; private init; } = string.Empty;
+
     private FilePathsUnconfirmed(string pageId, IReadOnlyList<string> paths, IReadOnlyList<string> links, Action confirm, string? why, string userAction, bool retryable)
         : base(
             ErrorCode.WriteNotGranted,
@@ -89,8 +99,19 @@ public sealed class FilePathsUnconfirmed : OneNoteException
     /// <summary>The refusal after the dialog: <paramref name="unsupported"/> keeps it final; a decline or a cancel is retryable.</summary>
     internal FilePathsUnconfirmed Because(string why, bool unsupported, string? userAction = null) =>
         unsupported
-            ? new(PageId, Paths, Links, confirm, why, NoDialog(Paths, Links), retryable: false)
-            : new(PageId, Paths, Links, confirm, why, userAction ?? ActionFor(Paths, Links, DeclinedUserAction, LinksDeclinedUserAction), retryable: true);
+            ? new(PageId, Paths, Links, confirm, why, NoDialog(Paths, Links), retryable: false) { NotebookKey = NotebookKey }
+            : new(PageId, Paths, Links, confirm, why, userAction ?? ActionFor(Paths, Links, DeclinedUserAction, LinksDeclinedUserAction), retryable: true) { NotebookKey = NotebookKey };
+
+    /// <summary>
+    /// The refusal while the in-chat form's request <paramref name="requestId"/> waits (AD-7, AD-6 Form route): retryable, with
+    /// the request's ID. When the form was asked for and hasn't fetched it within 30 seconds, it adds what to do without one.
+    /// </summary>
+    internal OneNoteException Pending(string requestId, bool formNotShown) => new(
+        ErrorCode.WriteNotGranted,
+        What(PageId, Paths, Links) + $": permission request {requestId} is waiting for the user's answer, so nothing was written.",
+        userAction: WriteGrantDialog.FormUserActionWith(requestId, formNotShown, "If no permission form appeared in the chat, " + ActionFor(Paths, Links, "ask the user to insert the file in OneNote themselves.", "send the text without the link(s), or ask the user to add them in OneNote themselves.")),
+        retryable: true,
+        permissionRequestId: requestId);
 
     /// <summary>What to do when a path became new after the user confirmed the others (the page changed meanwhile).</summary>
     public const string ChangedUserAction =
@@ -115,7 +136,7 @@ public static class FilePathDialog
         GrantPromptResult answer;
         try
         {
-            answer = await prompt.AskFilePathsAsync(new FilePathQuestion(unconfirmed.PageId, unconfirmed.Paths, unconfirmed.Links), ct).ConfigureAwait(false);
+            answer = await prompt.AskFilePathsAsync(new FilePathQuestion(unconfirmed.PageId, unconfirmed.Paths, unconfirmed.Links, unconfirmed.NotebookKey), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -126,6 +147,10 @@ public static class FilePathDialog
         {
             case GrantPromptStatus.Accepted:
                 return;
+            case GrantPromptStatus.Pending:
+                throw unconfirmed.Pending(answer.PermissionRequestId!, answer.FormNotShown);
+            case GrantPromptStatus.Declined when answer.InForm:
+                throw unconfirmed.Because("the user denied them in the permission form", unsupported: false);
             case GrantPromptStatus.Unsupported:
                 throw unconfirmed.Because("this client can't show the dialog that asks the user", unsupported: true);
             case GrantPromptStatus.Declined:

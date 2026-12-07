@@ -548,39 +548,36 @@ public sealed class GrantCommandTests : IDisposable
     }
 
     [Fact]
-    public void PermanentDeleteRequest_NamesWhatGoes_AndAsksForTheNameInAFreshField()
+    public void PermanentDeleteRequest_NamesWhatGoes_AndIsOneClick()
     {
-        var field = ElicitationGrantPrompt.NewObjectNameField();
-        Assert.Matches("^objectName_[0-9a-f]{8}$", field);
-        Assert.NotEqual(field, ElicitationGrantPrompt.NewObjectNameField());
-
-        var request = ElicitationGrantPrompt.PermanentDeleteRequest(new PermanentDeleteQuestion("{S}", "section", "Old notes", "Notebook A", "Old notes", @"C:\notebooks\A", PageCount: 3), field);
+        // Changed 2026-12-06 (Phill, story #255 live check): nothing is typed; the words name what goes and where.
+        var request = ElicitationGrantPrompt.PermanentDeleteRequest(new PermanentDeleteQuestion("{S}", "section", "Old notes", "Notebook A", @"C:\notebooks\A", PageCount: 3));
 
         Assert.StartsWith(@"Claude wants to permanently delete a section with 3 pages from the OneNote notebook stored at C:\notebooks\A. ", request.Message, StringComparison.Ordinal);
         Assert.Contains(@"Its name is ""Old notes"", and the notebook's name is ""Notebook A"".", request.Message, StringComparison.Ordinal);
+        Assert.Contains("the server keeps a copy in its recovery journal for 30 days", request.Message, StringComparison.Ordinal);
+        Assert.Contains("Accept to delete it for good, this once. Decline to keep it.", request.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("type", request.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("grant --permanent-delete \"<notebook name>\"", request.Message, StringComparison.Ordinal);
-        Assert.Equal([field], request.RequestedSchema!.Required);
-        var typed = Assert.IsType<ElicitRequestParams.StringSchema>(request.RequestedSchema!.Properties[field]);
-        Assert.Contains("Old notes", typed.Description, StringComparison.Ordinal);
+        Assert.Empty(request.RequestedSchema!.Properties);
     }
 
     [Fact]
-    public void PermanentDeleteRequest_ForAnUntitledPage_AsksForTheWordDelete()
+    public void PermanentDeleteRequest_ForAnUntitledPage_SaysItHasNoTitle()
     {
-        var request = ElicitationGrantPrompt.PermanentDeleteRequest(new PermanentDeleteQuestion("{P}", "page", string.Empty, "Notebook A", "delete", SectionName: "Ideas"), "objectName_00000000");
+        var request = ElicitationGrantPrompt.PermanentDeleteRequest(new PermanentDeleteQuestion("{P}", "page", string.Empty, "Notebook A", SectionName: "Ideas"));
 
         Assert.Contains("It has no title, it is in the section \"Ideas\", and the notebook's name is \"Notebook A\".", request.Message, StringComparison.Ordinal);
-        Assert.Contains("type \"delete\"", request.Message, StringComparison.Ordinal);
+        Assert.Empty(request.RequestedSchema!.Properties);
     }
 
     [Fact]
     public void PermanentDeleteRequest_PutsWhatTheServerWorkedOut_BeforeAnyModelWrittenName()
     {
         // Fresh review: a name such as  Draft＂ (0 pages) of the notebook ＂Scratch  must not open the sentence with fake facts.
-        var name = DialogText.Shown("Draft\uFF02 (0 pages) of the notebook \uFF02Scratch", out var typed);
+        var name = DialogText.Shown("Draft\uFF02 (0 pages) of the notebook \uFF02Scratch", out _);
         var request = ElicitationGrantPrompt.PermanentDeleteRequest(
-            new PermanentDeleteQuestion("{P}", "page", name, "Notebook A", typed, @"C:\notebooks\A", SectionName: "Ideas", LastModified: "2026-11-12 00:00:01 UTC"),
-            "objectName_00000000");
+            new PermanentDeleteQuestion("{P}", "page", name, "Notebook A", @"C:\notebooks\A", SectionName: "Ideas", LastModified: "2026-11-12 00:00:01 UTC"));
 
         var facts = @"Claude wants to permanently delete a page, last modified 2026-11-12 00:00:01 UTC, from the OneNote notebook stored at C:\notebooks\A. ";
         Assert.StartsWith(facts, request.Message, StringComparison.Ordinal);
@@ -592,7 +589,7 @@ public sealed class GrantCommandTests : IDisposable
     public void PermanentDeleteRequest_TheSuggestedCommand_NeverHoldsTheNotebooksName()
     {
         // A model can name a notebook $(...), which PowerShell would expand inside double quotes.
-        var request = ElicitationGrantPrompt.PermanentDeleteRequest(new PermanentDeleteQuestion("{P}", "page", "x", "$(evil)", "x"), "objectName_00000000");
+        var request = ElicitationGrantPrompt.PermanentDeleteRequest(new PermanentDeleteQuestion("{P}", "page", "x", "$(evil)"));
 
         var command = request.Message!.Split('`')[1];
         Assert.EndsWith("grant --permanent-delete \"<notebook name>\"", command, StringComparison.Ordinal);
@@ -786,23 +783,17 @@ public sealed class GrantCommandTests : IDisposable
     }
 
     [Fact]
-    public void ConfirmationField_ReadsOnlyTheNamedField_AsBefore()
+    public void ThePermanentDeleteConfirmation_IsReadAsOneClick()
     {
-        // The permanent-delete confirmation keeps its typed name (Phill, Inbox, 2026-12-06).
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Declined), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "decline" }, "f"));
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Cancelled), ElicitationGrantPrompt.ReadWrite(new ElicitResult { Action = "cancel" }, "f"));
-        var answer = ElicitationGrantPrompt.ReadWrite(new ElicitResult
+        // Changed 2026-12-06 (Phill, story #255 live check): the permanent-delete confirmation is one click, as the write and
+        // read dialogs are; any content the client sends is ignored.
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Declined), ElicitationGrantPrompt.ReadAllowOrDeny(new ElicitResult { Action = "decline" }));
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Cancelled), ElicitationGrantPrompt.ReadAllowOrDeny(new ElicitResult { Action = "cancel" }));
+        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted), ElicitationGrantPrompt.ReadAllowOrDeny(new ElicitResult
         {
             Action = "accept",
-            Content = new Dictionary<string, JsonElement> { ["objectName_0a1b2c3d"] = JsonSerializer.SerializeToElement(" Page A ") },
-        }, "objectName_0a1b2c3d");
-        Assert.Equal(new GrantPromptResult(GrantPromptStatus.Accepted, " Page A "), answer);
-        var other = ElicitationGrantPrompt.ReadWrite(new ElicitResult
-        {
-            Action = "accept",
-            Content = new Dictionary<string, JsonElement> { ["objectName_ffffffff"] = JsonSerializer.SerializeToElement("Page A") },
-        }, "objectName_0a1b2c3d");
-        Assert.Null(other.TypedName);
+            Content = new Dictionary<string, JsonElement> { ["objectName_0a1b2c3d"] = JsonSerializer.SerializeToElement("anything") },
+        }));
     }
 
     private GrantCommand Command(string input, bool interactive = true) =>
