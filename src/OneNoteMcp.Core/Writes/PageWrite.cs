@@ -100,8 +100,11 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
     /// <summary>The warnings steps 3 to 5 added (<c>noBasis</c>, <c>partialBasis</c>), in step order.</summary>
     protected IReadOnlyList<ToolWarning> Warnings => warnings;
 
-    public override Task AuthorizeAsync(CancellationToken ct) =>
-        Services.WriteAccess.CheckAsync(PageId, () => NotAPage("isn't a page"), ct);
+    /// <summary>The notebook step 1's write-grant check found, for the in-chat form's file-path request (AD-6 Form route).</summary>
+    protected WriteTarget? GrantTarget { get; private set; }
+
+    public override async Task AuthorizeAsync(CancellationToken ct) =>
+        GrantTarget = await Services.WriteAccess.CheckAsync(PageId, () => NotAPage("isn't a page"), ct).ConfigureAwait(false);
 
     public override async Task ReadAsync(CancellationToken ct)
     {
@@ -588,7 +591,7 @@ public sealed class UpdatePageContentWrite : PageWrite
         var links = UnconfirmedLinks(read);
         if (unconfirmed.Count > 0 || links.Count > 0)
         {
-            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, () =>
+            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, GrantTarget?.NotebookKey ?? string.Empty, () =>
             {
                 confirmedPaths.UnionWith(unconfirmed);
                 confirmedLinks.UnionWith(links);
@@ -736,13 +739,41 @@ public sealed class UpdatePageContentWrite : PageWrite
 
         if (refused > 0)
         {
+            // GitHub #265: name what the scan found (the first cause in each text), each with its fix, in fixed wording only.
+            // The two scans run apart, so a regex timeout in only one can leave no cause; then the sentence is left out.
+            var causes = PageWriteScan.RefusedHtmlCauses(sentXml, readXml);
+            var found = causes.Count == 0 ? string.Empty : " Found (the first problem in each text): " + string.Join(' ', causes.Select(HtmlRefusalFix));
             return Invalid(
-                string.Create(CultureInfo.InvariantCulture, $"{subject} has {refused} new or changed text(s) whose HTML page writes don't accept yet (a tag, attribute or comment outside the formatting and equations OneNote uses, a link that isn't an absolute web or mail URL or an allowed onenote: or file: link, or CSS that could load something), so nothing was written."),
+                string.Create(CultureInfo.InvariantCulture, $"{subject} has {refused} new or changed text(s) whose HTML page writes don't accept yet, so nothing was written.{found}"),
                 RefusedHtmlUserAction);
         }
 
         return null;
     }
+
+    /// <summary>
+    /// One fixed sentence per <see cref="HtmlRefusalCause"/> (GitHub #265): what the scan found and how to fix it. Never holds
+    /// anything from the page.
+    /// </summary>
+    internal static string HtmlRefusalFix(HtmlRefusalCause cause) => cause switch
+    {
+        HtmlRefusalCause.Entity => "An entity reference that doesn't decode (or text that still changes after five rounds of decoding): write the character itself or a numeric reference such as &#233;.",
+        HtmlRefusalCause.Equation => "An equation that isn't in OneNote's own form or holds more than MathML presentation markup: send it as OneNote wrote it, with no URL or other markup inside.",
+        HtmlRefusalCause.Comment => "A comment, declaration or processing instruction (<! or <?): remove it; only an equation in OneNote's own form may stay. Markup sent escaped (&lt;...&gt;) is checked as markup too; to show a < in text, put a space after it.",
+        HtmlRefusalCause.NonAsciiTagStart => "A < or </ right before a non-ASCII letter (sent as is or escaped as &lt;): put a space after the < or </.",
+        HtmlRefusalCause.EndTag => "An end tag that isn't exactly an allowed tag's name followed by >: close only allowed tags, with nothing else inside the end tag. Markup sent escaped (&lt;...&gt;) is checked as markup too; to show a < in text, put a space after it.",
+        HtmlRefusalCause.Tag => "A tag outside the allowed list: use only the tags the user action lists, or plain text. Markup sent escaped (&lt;...&gt;) is checked as markup too; to show a < in text, put a space after it.",
+        HtmlRefusalCause.Attribute => "An attribute outside the allowed list: use only style, lang and dir, plus href on a, and face, size and color on font.",
+        HtmlRefusalCause.AttributeBacktick => "An attribute value with a backtick: remove it from the value.",
+        HtmlRefusalCause.FileOutsideLink => "A file: URL outside a link's href, such as a link whose visible text is its file: URL: show the path itself (a full path is fine as text) or a name as the link text instead.",
+        HtmlRefusalCause.FileLinkBackslash => "A backslash in a file: link: write the path with / separators, as file:///C:/folder/file.txt or file://server/share/file.txt.",
+        HtmlRefusalCause.FileLinkForm => "A file: link in a form the check doesn't allow: write file:///C:/... for a local drive or file://server/share/... for a network share, with no query, fragment or &.",
+        HtmlRefusalCause.OneNoteLinkForm => "An onenote: link in a form the check doesn't allow: write it exactly as OneNote writes it, for example as get_hyperlink_to_object returns it.",
+        HtmlRefusalCause.Link => "A link that isn't an absolute http, https or mailto URL: use an absolute web or mail URL, or drop the link and keep its text.",
+        HtmlRefusalCause.Css => "A style with a CSS function other than an rgb()/hsl() colour, a backslash escape or an at-rule: use plain CSS values.",
+        HtmlRefusalCause.ScanTimedOut => "Text the check couldn't finish scanning in time: send it shorter or simpler, or split it across texts.",
+        _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
+    };
 
     /// <summary>The canonical forms of the new paths not yet confirmed in this call; a network, device or relative path is refused.</summary>
     private List<string> Unconfirmed(string? readXml)

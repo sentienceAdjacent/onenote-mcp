@@ -12,6 +12,9 @@
   p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   fieldset { border: 0; margin: 8px 0; padding: 0; }
   label { display: block; margin: 2px 0; }
+  /* The hidden attribute must win over the display rules above (label, input): a label with display: block stays visible otherwise. */
+  [hidden] { display: none !important; }
+  input[type=text] { display: block; width: 100%; box-sizing: border-box; margin: 4px 0; font: inherit; padding: 3px 5px; }
   .row { margin: 10px 0 4px; display: flex; gap: 8px; }
   button { padding: 5px 16px; font: inherit; cursor: pointer; }
   #status { font-size: 12px; opacity: .85; overflow-wrap: anywhere; }
@@ -21,6 +24,8 @@
 <h2 id="title">OneNote permission</h2>
 <p id="message">Loading the request...</p>
 <fieldset id="lifetimes" hidden></fieldset>
+<fieldset id="locations" hidden></fieldset>
+<label id="folderRow" hidden>Folder on this PC <input id="folder" type="text" autocomplete="off" spellcheck="false"></label>
 <div class="row">
   <button id="allow" type="button" disabled>Allow</button>
   <button id="deny" type="button" disabled>Deny</button>
@@ -65,13 +70,61 @@
   }
 
   var requestId = null;
+  var revokeGrant = null;
   var kind = null;
   var answered = false;
+  // A local folder that doesn't exist yet (Phill, 2026-12-06): the place to create, after the user's yes.
+  var createFolderFor = null;
+
+  // What each kind's chat line names: fixed words chosen by the kind alone, never a value from the request.
+  var WHAT = {
+    write: "the write",
+    read: "the read",
+    "delete": "the permanent delete",
+    files: "the files or links",
+    folder: "the new notebook's location",
+    revoke: "removing the permission"
+  };
+
+  // Which kind each optional row belongs to: every row is hidden for every other kind (showRows).
+  var ROWS = { lifetimes: "read", locations: "folder", folderRow: "folder" };
+  function showRows(kind) {
+    for (var id in ROWS) document.getElementById(id).hidden = ROWS[id] !== kind;
+  }
+
+  function radios(box, legendText, name, choices) {
+    while (box.firstChild) box.removeChild(box.firstChild);
+    var legend = document.createElement("legend");
+    legend.textContent = legendText;
+    box.appendChild(legend);
+    for (var i = 0; i < choices.length; i++) {
+      var label = document.createElement("label");
+      var input = document.createElement("input");
+      input.type = "radio";
+      input.name = name;
+      input.value = String(choices[i].value);
+      if (i === 0) input.checked = true;
+      label.appendChild(input);
+      label.appendChild(document.createTextNode(" " + String(choices[i].title)));
+      box.appendChild(label);
+    }
+  }
 
   function show(view) {
     kind = view.kind;
+    if (!requestId && view.permissionRequestId) requestId = String(view.permissionRequestId);
     document.getElementById("title").textContent = view.title || "OneNote permission";
     document.getElementById("message").textContent = view.message || "";
+    document.getElementById("allow").textContent = view.allowLabel || "Allow";
+    document.getElementById("deny").textContent = view.denyLabel || "Deny";
+    var locations = document.getElementById("locations");
+    if (view.kind === "folder") {
+      var choices = [{ value: "local", title: "A folder on this PC" }];
+      var drives = view.oneDriveFolders || [];
+      for (var d = 0; d < drives.length; d++) choices.push({ value: String(d), title: drives[d] });
+      radios(locations, "Location", "location", choices);
+      document.getElementById("folder").value = view.prefill ? String(view.prefill) : "";
+    }
     var box = document.getElementById("lifetimes");
     while (box.firstChild) box.removeChild(box.firstChild);
     if (view.kind === "read" && view.lifetimes && view.lifetimes.length) {
@@ -89,10 +142,8 @@
         label.appendChild(document.createTextNode(" " + String(view.lifetimes[i].title)));
         box.appendChild(label);
       }
-      box.hidden = false;
-    } else {
-      box.hidden = true;
     }
+    showRows(view.kind);
     if (view.status !== "pending") {
       status(view.status === "allowed" ? "Already answered: allowed." : "Already answered: denied.");
       return;
@@ -102,30 +153,54 @@
     status("");
   }
 
+  var fetching = false;
+  var grantLookupDue = false;
   function fetchRequest() {
-    if (!initialized || !requestId) return;
-    request("tools/call", { name: "get_permission_request", arguments: { permissionRequestId: requestId } }, 30000)
+    if (!initialized || fetching || kind) return;
+    var args = requestId ? { permissionRequestId: requestId } : (grantLookupDue ? revokeGrant : null);
+    if (!args) return;
+    fetching = true;
+    request("tools/call", { name: "get_permission_request", arguments: args }, 30000)
       .then(function (r) {
         var env = envelope(r);
         if (!env || !env.ok) { document.getElementById("message").textContent = errorText(env); status(""); return; }
         show(env.meta.permissionRequest);
       })
-      .catch(function () { status("The request couldn't be loaded."); });
+      .catch(function () { status("The request couldn't be loaded."); })
+      .then(function () {
+        fetching = false;
+        // An ID that arrived (tool-result) while a lookup by grant was in flight gets its own fetch.
+        if (!kind && requestId && !args.permissionRequestId) fetchRequest();
+      });
   }
 
-  function chosenLifetime() {
-    var inputs = document.getElementsByName("lifetime");
+  function checked(name) {
+    var inputs = document.getElementsByName(name);
     for (var i = 0; i < inputs.length; i++) if (inputs[i].checked) return inputs[i].value;
     return null;
   }
 
+
   // One visible chat line that says where it came from and names nothing (AD-6 The form).
   function tellChat(allow) {
-    var what = kind === "read" ? "the read" : "the write";
-    var chatLine = "Permission form: you " + (allow ? "allowed " : "denied ") + what + " Claude asked for." + (allow ? " Claude will retry." : "");
+    var what = WHAT[kind] || "the change";
+    var chatLine = "Permission form: you " + (allow ? "allowed " : "denied ") + what + " Claude asked for." + (allow && kind !== "revoke" ? " Claude will retry." : "");
     request("ui/message", { role: "user", content: { type: "text", text: chatLine } }, 10000)
       .catch(function () { return request("ui/message", { role: "user", content: [{ type: "text", text: chatLine }] }, 10000); })
-      .catch(function () { status("Answer saved. Tell Claude to retry."); });
+      .catch(function () { status(allow && kind !== "revoke" ? "Answer saved. Tell Claude to retry." : "Answer saved."); });
+  }
+
+  // The confirmation for a missing folder: the server's words (with the full path), its two buttons, no other row.
+  function askCreateFolder(view) {
+    document.getElementById("title").textContent = view.title || "OneNote permission";
+    document.getElementById("message").textContent = view.message || "";
+    document.getElementById("allow").textContent = view.allowLabel || "Allow";
+    document.getElementById("deny").textContent = view.denyLabel || "Deny";
+    showRows("confirm");
+    answered = false;
+    document.getElementById("allow").disabled = false;
+    document.getElementById("deny").disabled = false;
+    status("");
   }
 
   function answer(allow) {
@@ -134,7 +209,15 @@
     document.getElementById("allow").disabled = true;
     document.getElementById("deny").disabled = true;
     var args = { permissionRequestId: requestId, answer: allow ? "allow" : "deny" };
-    if (allow && kind === "read") args.lifetime = chosenLifetime();
+    if (allow && kind === "read") args.lifetime = checked("lifetime");
+    if (allow && kind === "folder" && createFolderFor) {
+      args.location = createFolderFor.location;
+      args.folder = createFolderFor.folder;
+      args.createFolder = true;
+    } else if (allow && kind === "folder") {
+      args.location = checked("location");
+      if (args.location === "local") args.folder = document.getElementById("folder").value;
+    }
     status("Saving...");
     request("tools/call", { name: "answer_permission", arguments: args }, 60000)
       .then(function (r) {
@@ -146,8 +229,16 @@
           status(errorText(env));
           return;
         }
-        status(allow ? "Allowed." : "Denied.");
-        tellChat(allow);
+        var view = env.meta && env.meta.permissionRequest;
+        if (view && view.missingFolder && view.status === "pending" && !createFolderFor) {
+          // The folder doesn't exist: ask before creating it; nothing was recorded.
+          createFolderFor = { location: args.location, folder: args.folder };
+          askCreateFolder(view);
+          return;
+        }
+        var done = view && view.status === "allowed";
+        status(done ? "Done." : "Done: nothing was allowed.");
+        tellChat(done);
       })
       .catch(function () {
         answered = false;
@@ -173,6 +264,15 @@
     if (m.method === "ui/notifications/tool-input") {
       var a = (m.params && m.params.arguments) || {};
       if (a.permissionRequestId && !requestId) { requestId = String(a.permissionRequestId); fetchRequest(); }
+      else if (a.kind === "revoke" && a.grantKind && a.grantKey && !requestId) {
+        // A revoke's ID is in the tool's result (decision 2); if that doesn't come, look the request up by its grant.
+        revokeGrant = { grantKind: String(a.grantKind), grantKey: String(a.grantKey) };
+        setTimeout(function () { grantLookupDue = true; if (!requestId) fetchRequest(); }, 3000);
+      }
+    } else if (m.method === "ui/notifications/tool-result") {
+      var env = envelope(m.params);
+      var made = env && env.ok && env.meta && env.meta.permissionRequest;
+      if (made && made.permissionRequestId && !requestId) { requestId = String(made.permissionRequestId); fetchRequest(); }
     }
   });
 

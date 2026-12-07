@@ -290,25 +290,183 @@ public sealed class CreateHierarchyToolTests : IDisposable
         Assert.Empty(gateway.Calls); // before settings or the hierarchy are read
     }
 
-    [Theory]
-    [InlineData("Notes 2.0")]
-    [InlineData("Create 5.3 Group")]
-    [InlineData("v1.one")]
-    public async Task Group_ANameWithAPeriod_IsInvalidArgument_NotRetryable_BeforeTheLock_AndNoCom(string name)
-    {
-        // Sitting 2026-11-15: OpenHierarchy with cftFolder fails 0x80042018 (hrFolderDoesNotExist) for any '.' in the
-        // name. Phill chose to refuse it before COM, with advice to create it without the '.' and then, with the user's
-        // OK, rename it to the dotted name with rename_hierarchy_object (5.7 plan Q4 b).
-        Grant();
+    // --- A section group's name with a '.' (#233; Phill, 2026-12-06, Q1-Q3) ------------------------------------------
 
-        var error = Error(await GroupTool().CreateSectionGroup(NotebookId, name, Ct), "InvalidArgument");
+    [Theory]
+    [InlineData("Notes 2.0", "Notes 20")]
+    [InlineData("Create 5.3 Group", "Create 53 Group")]
+    [InlineData("v1.one", "v1one")]
+    [InlineData("A.B.C", "ABC")]
+    public async Task Group_Dotted_Local_IsCreatedUnderTheStandIn_ThenRenamed_AndReadBack(string name, string standIn)
+    {
+        // Sitting 2026-11-15: OpenHierarchy with cftFolder fails 0x80042018 for any '.', but a rename keeps one. The server
+        // runs that recipe itself in one call (Q1 a): create under the name without the '.', then UpdateHierarchy the name.
+        Grant();
+        var id = FakeGateway.CreatedGroupId(1);
+        ReadsBackAs(id, name);
+
+        var root = Ok(await GroupTool().CreateSectionGroup(NotebookId, name, Ct));
+
+        Assert.Equal(id, root.GetProperty("meta").GetProperty("objectId").GetString());
+        Assert.Equal(NotebookId, root.GetProperty("meta").GetProperty("parentId").GetString());
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Equal([(NotebookId, standIn)], gateway.CreateGroupCalls);
+        var sent = System.Xml.Linq.XElement.Parse(Assert.Single(gateway.UpdateHierarchyCalls));
+        Assert.Equal(OneNoteXml.One + "SectionGroup", sent.Name);
+        Assert.Equal(id, (string?)sent.Attribute("ID"));
+        Assert.Equal(name, (string?)sent.Attribute("name"));
+        Assert.Contains((id, HierarchyScope.Self), gateway.Calls);
+        Assert.Single(holds);
+        await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData("<one:SectionGroup name=\"Notes 20\" ID=\"{G2000000-0000-4000-8000-000000000001}{1}{B0}\" path=\"C:\\notebooks\\W\\Notes 20\" />", "Notes 20 2")]
+    [InlineData("<one:Section name=\"notes 20\" ID=\"{S4000000-0000-4000-8000-000000000001}{1}{B0}\" path=\"C:\\notebooks\\W\\notes 20.one\" /><one:SectionGroup name=\"NOTES 20 2\" ID=\"{G2000000-0000-4000-8000-000000000001}{1}{B0}\" path=\"C:\\notebooks\\W\\NOTES 20 2\" />", "Notes 20 3")]
+    public async Task Group_Dotted_StandInTaken_TakesTheFirstFreeNumber(string siblings, string standIn)
+    {
+        // Q3: a live sibling of either kind, ignoring case, already uses the name without the '.'.
+        Grant();
+        WithChildren(siblings);
+        ReadsBackAs(FakeGateway.CreatedGroupId(1), "Notes 2.0");
+
+        Ok(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct));
+
+        Assert.Equal([(NotebookId, standIn)], gateway.CreateGroupCalls);
+        Assert.Single(gateway.UpdateHierarchyCalls);
+    }
+
+    [Fact]
+    public async Task Group_Dotted_AlreadyThere_IsAlreadyExisted_WithNoCom()
+    {
+        const string existing = "{G2000000-0000-4000-8000-000000000001}{1}{B0}";
+        Grant();
+        WithChildren($"<one:SectionGroup name=\"notes 2.0\" ID=\"{existing}\" path=\"C:\\notebooks\\W\\notes 2.0\" />");
+
+        var root = Ok(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct));
+
+        Assert.Equal(existing, root.GetProperty("meta").GetProperty("objectId").GetString());
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.AlreadyExisted, warning.GetProperty("code").GetString());
+        AssertNoCreate();
+        Assert.Empty(gateway.UpdateHierarchyCalls);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task Group_Dotted_ASectionOfThatName_IsInvalidArgument_WithNoCom()
+    {
+        Grant();
+        WithChildren("<one:Section name=\"Notes 2.0\" ID=\"{S4000000-0000-4000-8000-000000000001}{1}{B0}\" path=\"C:\\notebooks\\W\\Notes 2.0.one\" />");
+
+        var error = Error(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct), "InvalidArgument");
+
+        Assert.DoesNotContain("Notes 2.0", error.GetRawText(), StringComparison.Ordinal);
+        AssertNoCreate();
+        Assert.Empty(gateway.UpdateHierarchyCalls);
+        await AssertLockFreeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Group_Dotted_InAOneDriveNotebook_IsNotSupported_BeforeCom_ButAnUndottedOneIsCreated(bool underAGroup)
+    {
+        // Q2: refused where rename_hierarchy_object refuses a section group (AD-7), at the notebook's root or in a group.
+        var parent = CloudNotebook(underAGroup);
+
+        var error = Error(await GroupTool().CreateSectionGroup(parent, "Notes 2.0", Ct), "NotSupported");
 
         Assert.Equal(CreateHierarchyUseCase.GroupPeriodUserAction, error.GetProperty("userAction").GetString());
         Assert.False(error.GetProperty("retryable").GetBoolean());
-        Assert.DoesNotContain(name, error.GetRawText(), StringComparison.Ordinal);
+        Assert.False(error.TryGetProperty("outcomeUnknown", out var unknown) && unknown.GetBoolean());
+        Assert.DoesNotContain("Notes 2.0", error.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains(parent, error.GetProperty("message").GetString(), StringComparison.Ordinal);
         AssertNoCreate();
-        Assert.Empty(holds);
-        Assert.Empty(gateway.Calls); // before settings or the hierarchy are read
+        Assert.Empty(gateway.UpdateHierarchyCalls);
+        await AssertLockFreeAsync();
+
+        Ok(await GroupTool().CreateSectionGroup(parent, "Notes 2", Ct));
+        Assert.Equal([(parent, "Notes 2")], gateway.CreateGroupCalls);
+        Assert.Empty(gateway.UpdateHierarchyCalls);
+    }
+
+    [Fact]
+    public async Task Group_Dotted_RenameFails_KeepsTheMappedCode_AndNamesTheNewGroup()
+    {
+        Grant();
+        gateway.UpdateHierarchyFailure = new OneNoteException(ErrorCode.ModalDialogOpen, "UpdateHierarchy failed: a dialog is open.", unchecked((int)0x80042030), retryable: true);
+
+        var error = Error(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct), "ModalDialogOpen");
+
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains(FakeGateway.CreatedGroupId(1), message, StringComparison.Ordinal);
+        Assert.Contains("without the '.'", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Notes 2.0", error.GetRawText(), StringComparison.Ordinal);
+        Assert.False(error.TryGetProperty("outcomeUnknown", out var unknown) && unknown.GetBoolean());
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        Assert.Equal(CreateHierarchyUseCase.StandInKeptUserAction, error.GetProperty("userAction").GetString());
+        Assert.Single(gateway.CreateGroupCalls);
+        Assert.Single(gateway.UpdateHierarchyCalls); // never retried (AD-3)
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task Group_Dotted_RenameDisconnects_IsOutcomeUnknown_AndNamesTheNewGroup()
+    {
+        Grant();
+        gateway.UpdateHierarchyFailure = new OneNoteException(ErrorCode.ComUnavailable, "UpdateHierarchy failed: OneNote went away.");
+
+        var error = Error(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct), "ComUnavailable");
+
+        Assert.True(error.GetProperty("outcomeUnknown").GetBoolean());
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+
+        // #233 (Phill, 2026-12-06): the write's own advice wins over ToolErrors' shared re-read text (AD-9).
+        Assert.Equal(CreateHierarchyUseCase.StandInKeptUserAction, error.GetProperty("userAction").GetString());
+        Assert.Contains("don't call create_section_group again", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains(FakeGateway.CreatedGroupId(1), error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Single(gateway.UpdateHierarchyCalls);
+    }
+
+    [Fact]
+    public async Task Group_Dotted_ReadBackDiffers_IsOk_WithTheWarning()
+    {
+        Grant();
+        var id = FakeGateway.CreatedGroupId(1);
+        ReadsBackAs(id, "Notes 20");
+
+        var root = Ok(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct));
+
+        Assert.Equal(id, root.GetProperty("meta").GetProperty("objectId").GetString());
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.ReadBackDiffers, warning.GetProperty("code").GetString());
+        Assert.Contains(id, warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Group_Dotted_ReadBackFails_IsOk_WithReadBackFailed()
+    {
+        // No fixture for the new group's read: the create and rename stand.
+        Grant();
+
+        var root = Ok(await GroupTool().CreateSectionGroup(NotebookId, "Notes 2.0", Ct));
+
+        var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray());
+        Assert.Equal(ToolWarnings.ReadBackFailed, warning.GetProperty("code").GetString());
+        Assert.Single(gateway.UpdateHierarchyCalls);
+    }
+
+    [Fact]
+    public async Task Group_Undotted_IsOneOpenHierarchy_WithNoRenameOrReadBack()
+    {
+        Grant();
+
+        Ok(await GroupTool().CreateSectionGroup(NotebookId, "Notes", Ct));
+
+        Assert.Equal([(NotebookId, "Notes")], gateway.CreateGroupCalls);
+        Assert.Empty(gateway.UpdateHierarchyCalls);
+        Assert.DoesNotContain(gateway.Calls, c => c.StartNodeId == FakeGateway.CreatedGroupId(1));
     }
 
     [Fact]
@@ -400,7 +558,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
     public async Task Ungranted_TheGrantDialogTypedRight_GrantsTheParentNotebook_ThenCreates()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted, "W");
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Accepted);
 
         var result = await RunWithGrantPrompt(prompt, (useCase, context, ct) => useCase.CreateSectionAsync(context, NotebookId, "New", ct));
 
@@ -414,7 +572,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
     public async Task Ungranted_TheGrantDialogDeclined_IsWriteNotGranted_NoLock_NoCom()
     {
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Declined, null);
+        var prompt = new ScriptedGrantPrompt(GrantPromptStatus.Declined);
 
         Error(await RunWithGrantPrompt(prompt, (useCase, context, ct) => useCase.CreateSectionGroupAsync(context, GroupId, "New", ct)), "WriteNotGranted");
 
@@ -752,10 +910,101 @@ public sealed class CreateHierarchyToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Notebook_AChosenFolderThatDoesntExist_IsInvalidArgument()
+    public async Task Notebook_AChosenFolderThatDoesntExist_WithAPromptThatCantAsk_IsInvalidArgument_AndCreatesNothing()
     {
-        Error(await NotebookTool(Location(temp.Combine("missing"))).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "InvalidArgument");
+        var missing = temp.Combine("missing");
 
+        Error(await NotebookTool(Location(missing)).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "InvalidArgument");
+
+        Assert.Empty(gateway.CreateNotebookCalls);
+        Assert.False(Directory.Exists(missing));
+    }
+
+    [Fact]
+    public async Task Notebook_AMissingFolder_AsksWithTheFullPath_AndOnYes_CreatesEveryLevel_ThenTheNotebook()
+    {
+        // Phill, 2026-12-06 (story #255): any depth; created only after the user's yes, right before the notebook.
+        var missing = temp.Combine(Path.Combine("new", "deeper", "deepest"));
+        var target = FilePathGate.Canonical(Path.Combine(missing, NewNotebook), out _)!;
+        ReadBackAt(target);
+        var prompt = Location(missing, confirm: GrantPromptStatus.Accepted);
+
+        Ok(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct));
+
+        var asked = Assert.Single(prompt.CreateFolderQuestions);
+        Assert.Equal(FilePathGate.Canonical(missing, out _), asked.Folder);
+        Assert.Equal(target, FilePathGate.Canonical(asked.NotebookFolder, out _));
+        Assert.True(Directory.Exists(missing));
+        Assert.Equal([target], gateway.CreateNotebookCalls);
+    }
+
+    [Theory]
+    [InlineData(GrantPromptStatus.Declined)]
+    [InlineData(GrantPromptStatus.Cancelled)]
+    public async Task Notebook_AMissingFolder_OnNo_IsCancelled_AndNothingIsCreated(GrantPromptStatus answer)
+    {
+        var missing = temp.Combine(Path.Combine("new", "level"));
+
+        var error = Error(await NotebookTool(Location(missing, confirm: answer)).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "Cancelled");
+
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        Assert.False(Directory.Exists(temp.Combine("new")));
+        Assert.Empty(gateway.CreateNotebookCalls);
+        Assert.Empty(holds);
+    }
+
+    [Fact]
+    public async Task Notebook_AMissingFolderTooLongForWindows_IsInvalidArgument_WithoutAsking()
+    {
+        var missing = temp.Combine(Path.Combine("long", new string('d', 120), new string('e', 120)));
+        var prompt = Location(missing, confirm: GrantPromptStatus.Accepted);
+
+        var error = Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "InvalidArgument");
+
+        Assert.Contains("too long for Windows", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(prompt.CreateFolderQuestions);
+        Assert.False(Directory.Exists(temp.Combine("long")));
+        Assert.Empty(gateway.CreateNotebookCalls);
+    }
+
+    [Fact]
+    public async Task Notebook_AMissingFolderInsideANotebook_IsInvalidArgument_WithoutAsking()
+    {
+        var missing = Path.Combine(ClosedNotebook(), "inside", "deeper");
+        var prompt = Location(missing, confirm: GrantPromptStatus.Accepted);
+
+        Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "InvalidArgument");
+
+        Assert.Empty(prompt.CreateFolderQuestions);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(missing)));
+        Assert.Empty(gateway.CreateNotebookCalls);
+    }
+
+    [Fact]
+    public async Task Notebook_AMissingFolderTheUserAgreedToInTheForm_IsCreated_WithoutAskingAgain()
+    {
+        var missing = temp.Combine("from-form");
+        var target = FilePathGate.Canonical(Path.Combine(missing, NewNotebook), out _)!;
+        ReadBackAt(target);
+        var prompt = new ScriptedLocationPrompt(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, missing, CreateFolder: true));
+
+        Ok(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct));
+
+        Assert.Empty(prompt.CreateFolderQuestions);
+        Assert.True(Directory.Exists(missing));
+        Assert.Equal([target], gateway.CreateNotebookCalls);
+    }
+
+    [Fact]
+    public async Task Notebook_AFileWhereTheFolderShouldBe_IsInvalidArgument_WithoutAsking()
+    {
+        var file = temp.Combine("a-file");
+        File.WriteAllText(file, "x");
+        var prompt = Location(file, confirm: GrantPromptStatus.Accepted);
+
+        Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, NotebooksFolder, Ct), "InvalidArgument");
+
+        Assert.Empty(prompt.CreateFolderQuestions);
         Assert.Empty(gateway.CreateNotebookCalls);
     }
 
@@ -1096,7 +1345,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
         var request = ElicitationNotebookLocationPrompt.Request(new NotebookLocationQuestion("Notebook A", @"C:\Users\x\Notebooks", []));
 
         Assert.Equal(
-            "Claude wants to create a new OneNote notebook. Choose where it goes: it is created in a new folder of its own inside the folder you enter, which must exist and must not be inside another notebook. "
+            "Claude wants to create a new OneNote notebook. Choose where it goes: it is created in a new folder of its own inside the folder you enter, which must not be inside another notebook; if that folder doesn't exist yet, you are asked before it is created. "
             + "Claude will be able to write to this notebook until you revoke it with " + GrantCli.Run("--revoke --write \"<notebook name>\"") + ". "
             + "Decline to create nothing. Only you choose the location: the model can't. The new notebook's name, which its folder also takes, is \"Notebook A\".",
             request.Message);
@@ -1231,6 +1480,41 @@ public sealed class CreateHierarchyToolTests : IDisposable
         gateway.Hierarchies[(string.Empty, HierarchyScope.Sections)] = text;
     }
 
+    /// <summary>Notebook W's children: Ideas, Archive and the recycle bin, plus <paramref name="extra"/> (XML) before the bin.</summary>
+    private void WithChildren(string extra) =>
+        Children(NotebookId, $"""
+            <one:Notebook {Ns} name="W" nickname="W" ID="{NotebookId}" path="{NotebookPath}">
+              <one:Section name="Ideas" ID="{SectionId}" path="C:\notebooks\W\Ideas.one" />
+              <one:SectionGroup name="Archive" ID="{GroupId}" path="C:\notebooks\W\Archive" />
+              {extra}
+              <one:SectionGroup name="OneNote_RecycleBin" ID="{RecycleBinId}" path="C:\notebooks\W\OneNote_RecycleBin" isRecycleBin="true" />
+            </one:Notebook>
+            """);
+
+    /// <summary>The new group <paramref name="id"/> reads back named <paramref name="name"/>.</summary>
+    private void ReadsBackAs(string id, string name) =>
+        Self(id, $"<one:SectionGroup {Ns} name=\"{name}\" ID=\"{id}\" path=\"C:\\notebooks\\W\\{name}\" />");
+
+    /// <summary>
+    /// A notebook stored on OneDrive, granted, with a group in it: the ID of the notebook, or of the group when
+    /// <paramref name="group"/>.
+    /// </summary>
+    private string CloudNotebook(bool group)
+    {
+        const string cloudId = "{NBC00000-0000-4000-8000-000000000001}{1}{B0}";
+        const string cloudGroupId = "{GC000000-0000-4000-8000-000000000001}{1}{B0}";
+        const string cloudPath = "https://d.docs.live.net/0123abcd/Cloud/";
+        Parents[cloudId] = string.Empty;
+        Parents[cloudGroupId] = cloudId;
+        Self(cloudId, $"<one:Notebook {Ns} name=\"Cloud\" nickname=\"Cloud\" ID=\"{cloudId}\" path=\"{cloudPath}\" />");
+        Self(cloudGroupId, $"<one:SectionGroup {Ns} name=\"Shared\" ID=\"{cloudGroupId}\" path=\"{cloudPath}Shared\" />");
+        Children(cloudId, $"<one:Notebook {Ns} name=\"Cloud\" nickname=\"Cloud\" ID=\"{cloudId}\" path=\"{cloudPath}\"><one:SectionGroup name=\"Shared\" ID=\"{cloudGroupId}\" path=\"{cloudPath}Shared\" /></one:Notebook>");
+        Children(cloudGroupId, $"<one:SectionGroup {Ns} name=\"Shared\" ID=\"{cloudGroupId}\" path=\"{cloudPath}Shared\" />");
+        new SettingsWriter(Store, clock).SaveWriteGrant(
+            new NotebookGrant(GrantKeys.NotebookKey(cloudPath), "Cloud", cloudId, Write: true, PermanentDelete: false, clock.GetUtcNow(), GrantedVia.Cli));
+        return group ? cloudGroupId : cloudId;
+    }
+
     private void Grant() =>
         new SettingsWriter(Store, clock).SaveWriteGrant(
             new NotebookGrant(GrantKeys.NotebookKey(NotebookPath), "W", NotebookId, Write: true, PermanentDelete: false, clock.GetUtcNow(), GrantedVia.Cli));
@@ -1276,21 +1560,29 @@ public sealed class CreateHierarchyToolTests : IDisposable
         return Runner().RunAsync(CreateSectionTool.Name, useCase, (context, ct) => run(useCase, context, ct), Ct, prompt);
     }
 
-    private static ScriptedLocationPrompt Location(string folder) =>
-        new(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, folder));
+    private static ScriptedLocationPrompt Location(string folder, GrantPromptStatus confirm = GrantPromptStatus.Unsupported) =>
+        new(new NotebookLocationResult(GrantPromptStatus.Accepted, NotebookLocation.Local, folder), confirm);
 
-    private sealed class ScriptedLocationPrompt(NotebookLocationResult answer) : INotebookLocationPrompt
+    private sealed class ScriptedLocationPrompt(NotebookLocationResult answer, GrantPromptStatus confirm = GrantPromptStatus.Unsupported) : INotebookLocationPrompt
     {
         public List<NotebookLocationQuestion> Questions { get; } = [];
+
+        public List<MissingFolderQuestion> CreateFolderQuestions { get; } = [];
 
         public Task<NotebookLocationResult> AskAsync(NotebookLocationQuestion question, CancellationToken ct)
         {
             Questions.Add(question);
             return Task.FromResult(answer);
         }
+
+        public Task<GrantPromptStatus> ConfirmCreateFolderAsync(MissingFolderQuestion question, CancellationToken ct)
+        {
+            CreateFolderQuestions.Add(question);
+            return Task.FromResult(confirm);
+        }
     }
 
-    private sealed class ScriptedGrantPrompt(GrantPromptStatus status, string? typed) : IGrantPrompt
+    private sealed class ScriptedGrantPrompt(GrantPromptStatus status) : IGrantPrompt
     {
         public int Asked { get; private set; }
 
@@ -1300,7 +1592,7 @@ public sealed class CreateHierarchyToolTests : IDisposable
         public Task<GrantPromptResult> AskWriteAsync(WriteGrantQuestion question, CancellationToken ct)
         {
             Asked++;
-            return Task.FromResult(new GrantPromptResult(status, typed));
+            return Task.FromResult(new GrantPromptResult(status));
         }
     }
 

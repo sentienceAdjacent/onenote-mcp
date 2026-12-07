@@ -157,53 +157,86 @@ internal static class HtmlStopgap
 
     private sealed record Tag(string Name, IReadOnlyList<(string Name, string? Value)> Attributes);
 
-    public static bool IsRefused(string text)
+    public static bool IsRefused(string text) => Refusal(text) is not null;
+
+    /// <summary>
+    /// Why the scan refuses <paramref name="text"/>: the first cause it hits, in the order the checks run, or null when it
+    /// passes (GitHub #265). <see cref="IsRefused(string)"/> is exactly this being non-null.
+    /// </summary>
+    public static HtmlRefusalCause? Refusal(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         try
         {
-            return IsRefusedText(text);
+            return RefusalOfText(text);
         }
         catch (RegexMatchTimeoutException)
         {
-            return true; // a scan that can't finish in time refuses the text (review of backlog 48)
+            return HtmlRefusalCause.ScanTimedOut; // a scan that can't finish in time refuses the text (review of backlog 48)
         }
     }
 
-    private static bool IsRefusedText(string text)
+    private static HtmlRefusalCause? RefusalOfText(string text)
     {
         // An entity left after the last stage is one .NET can't decode but an HTML5 parser may, into anything. Inside an
         // equation, MathML's invisible operators by name are read as their code points first (backlog 48).
         if (Stages(WithMathEntities(text)) is not { } stages || UnknownReference.IsMatch(stages[^1]))
         {
-            return true;
+            return HtmlRefusalCause.Entity;
         }
 
         // Backlog 48: OneNote's equations, checked against the MathML allowlist, are then scanned with their text in their
         // place and again with nothing there, so no tag, declaration or file: can straddle one.
-        return stages.Any(decoded => WithoutEquations(decoded, keepText: true) is not { } withText || IsRefusedStage(withText)
-            || IsRefusedStage(WithoutEquations(decoded, keepText: false)!));
+        foreach (var decoded in stages)
+        {
+            if (WithoutEquations(decoded, keepText: true) is not { } withText)
+            {
+                return HtmlRefusalCause.Equation;
+            }
+
+            if ((RefusalOfStage(withText) ?? RefusalOfStage(WithoutEquations(decoded, keepText: false)!)) is { } cause)
+            {
+                return cause;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The scan of one decoding stage, with its equations already checked and taken out.</summary>
-    private static bool IsRefusedStage(string stage)
+    private static HtmlRefusalCause? RefusalOfStage(string stage)
     {
-        if (MarkupDeclaration.IsMatch(stage) || NonAsciiTagStart.IsMatch(stage) || DisallowedEndTag.IsMatch(stage))
+        if (MarkupDeclaration.IsMatch(stage))
         {
-            return true;
+            return HtmlRefusalCause.Comment;
+        }
+
+        if (NonAsciiTagStart.IsMatch(stage))
+        {
+            return HtmlRefusalCause.NonAsciiTagStart;
+        }
+
+        if (DisallowedEndTag.IsMatch(stage))
+        {
+            return HtmlRefusalCause.EndTag;
         }
 
         var tokenized = Tokenize(stage);
         var naive = NaiveTags(stage).ToList();
-        if (tokenized.Concat(naive).Any(IsRefused))
+        foreach (var tag in tokenized.Concat(naive))
         {
-            return true;
+            if (Refusal(tag) is { } cause)
+            {
+                return cause;
+            }
         }
 
-        // Backlog 47 (Phill, 2026-12-02): a file: URL may stand only as the href of an a tag, which IsRefused(Tag) has
+        // Backlog 47 (Phill, 2026-12-02): a file: URL may stand only as the href of an a tag, which Refusal(Tag) has
         // checked as a file link. Every file: in this stage must be inside such an href, as both scans see them.
         var files = FileUrl.Count(stage);
-        return files > 0 && (files != FileUrlsInHrefs(tokenized) || files != FileUrlsInHrefs(naive));
+        return files > 0 && (files != FileUrlsInHrefs(tokenized) || files != FileUrlsInHrefs(naive))
+            ? HtmlRefusalCause.FileOutsideLink
+            : null;
     }
 
     /// <summary>
@@ -408,11 +441,11 @@ internal static class HtmlStopgap
             .Where(a => a.Name.Equals("href", StringComparison.OrdinalIgnoreCase) && a.Value is not null)
             .Sum(a => FileUrl.Count(a.Value!));
 
-    private static bool IsRefused(Tag tag)
+    private static HtmlRefusalCause? Refusal(Tag tag)
     {
         if (!AllowedTags.Contains(tag.Name))
         {
-            return true;
+            return HtmlRefusalCause.Tag;
         }
 
         foreach (var (name, value) in tag.Attributes)
@@ -421,21 +454,64 @@ internal static class HtmlStopgap
             var allowed = GlobalAttributes.Contains(name)
                 || (isHref && tag.Name.Equals("a", StringComparison.OrdinalIgnoreCase))
                 || (FontAttributes.Contains(name) && tag.Name.Equals("font", StringComparison.OrdinalIgnoreCase));
-            if (!allowed || Stages(value ?? string.Empty) is not { } stages
-                || stages.Any(v => v.Contains('`', StringComparison.Ordinal)) || UnknownReference.IsMatch(stages[^1]))
+            if (!allowed)
             {
-                return true;
+                return HtmlRefusalCause.Attribute;
             }
 
-            if ((isHref && stages.Any(v => !IsAllowedUrl(v)))
-                || (name.Equals("style", StringComparison.OrdinalIgnoreCase) && stages.Any(IsRefusedCss)))
+            if (Stages(value ?? string.Empty) is not { } stages)
             {
-                return true;
+                return HtmlRefusalCause.Entity;
+            }
+
+            if (stages.Any(v => v.Contains('`', StringComparison.Ordinal)))
+            {
+                return HtmlRefusalCause.AttributeBacktick;
+            }
+
+            if (UnknownReference.IsMatch(stages[^1]))
+            {
+                return HtmlRefusalCause.Entity;
+            }
+
+            if (isHref && stages.FirstOrDefault(v => !IsAllowedUrl(v)) is { } refusedUrl)
+            {
+                return HrefRefusal(refusedUrl);
+            }
+
+            if (name.Equals("style", StringComparison.OrdinalIgnoreCase) && stages.Any(IsRefusedCss))
+            {
+                return HtmlRefusalCause.Css;
             }
         }
 
-        return false;
+        return null;
     }
+
+    /// <summary>
+    /// Which kind of link an href the scan refused is (GitHub #265), from the value at the stage it was refused, trimmed as
+    /// <see cref="IsAllowedUrl"/> trims it: a <c>file:</c> link with a backslash (as sent or fully percent-decoded), another
+    /// <c>file:</c> link, an <c>onenote:</c> link, or any other link. Only the kind leaves here, never the value.
+    /// </summary>
+    private static HtmlRefusalCause HrefRefusal(string value)
+    {
+        var url = TrimmedUrl(value);
+        if (url.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            return url.Contains('\\', StringComparison.Ordinal) || FullyDecoded(url)?.Contains('\\', StringComparison.Ordinal) == true
+                ? HtmlRefusalCause.FileLinkBackslash
+                : HtmlRefusalCause.FileLinkForm;
+        }
+
+        return url.StartsWith("onenote:", StringComparison.OrdinalIgnoreCase) ? HtmlRefusalCause.OneNoteLinkForm : HtmlRefusalCause.Link;
+    }
+
+    /// <summary>An href as a browser reads it: tabs and newlines anywhere, and controls and spaces at either end, removed.</summary>
+    private static string TrimmedUrl(string value) =>
+        value.Replace("\t", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", string.Empty, StringComparison.Ordinal)
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Trim(Enumerable.Range(0, 0x21).Select(c => (char)c).ToArray());
 
     /// <summary>
     /// True for an absolute http, https or mailto URL, an allowed onenote link, or (backlog 47) a file: link or an onenote:
@@ -445,10 +521,7 @@ internal static class HtmlStopgap
     /// </summary>
     private static bool IsAllowedUrl(string value)
     {
-        var url = value.Replace("\t", string.Empty, StringComparison.Ordinal)
-            .Replace("\n", string.Empty, StringComparison.Ordinal)
-            .Replace("\r", string.Empty, StringComparison.Ordinal)
-            .Trim(Enumerable.Range(0, 0x21).Select(c => (char)c).ToArray());
+        var url = TrimmedUrl(value);
         if (url.Length == 0 || url.Any(c => c < 0x20 || c is >= '\u007f' and <= '\u009f'))
         {
             return false;

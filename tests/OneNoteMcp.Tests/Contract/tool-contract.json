@@ -983,6 +983,92 @@
                     "null"
                   ],
                   "default": null
+                },
+                "objectKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "objectName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "paths": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "links": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "prefill": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "oneDriveFolders": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": null
+                },
+                "grantKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "missingFolder": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "notebookFolder": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "allowLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "denyLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
                 }
               },
               "required": [
@@ -1050,6 +1136,27 @@
               "null"
             ],
             "default": null
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "createFolder": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
@@ -1068,7 +1175,7 @@
       "_meta": {
         "anthropic/maxResultSizeChars": 500000,
         "ui": {
-          "resourceUri": "ui://onenote/permission-form.html",
+          "resourceUri": "ui://onenote/permission-form-{sha256-12}.html",
           "visibility": [
             "app"
           ]
@@ -1571,12 +1678,27 @@
         "type": "object",
         "properties": {
           "permissionRequestId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
-        "required": [
-          "permissionRequestId"
-        ],
         "additionalProperties": false
       },
       "outputSchema": "envelope",
@@ -1589,7 +1711,7 @@
       "_meta": {
         "anthropic/maxResultSizeChars": 500000,
         "ui": {
-          "resourceUri": "ui://onenote/permission-form.html",
+          "resourceUri": "ui://onenote/permission-form-{sha256-12}.html",
           "visibility": [
             "app"
           ]
@@ -2361,12 +2483,34 @@
         "type": "object",
         "properties": {
           "permissionRequestId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "grantKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
-        "required": [
-          "permissionRequestId"
-        ],
         "additionalProperties": false
       },
       "outputSchema": "envelope",
@@ -2379,7 +2523,7 @@
       "_meta": {
         "anthropic/maxResultSizeChars": 500000,
         "ui": {
-          "resourceUri": "ui://onenote/permission-form.html"
+          "resourceUri": "ui://onenote/permission-form-{sha256-12}.html"
         }
       }
     },

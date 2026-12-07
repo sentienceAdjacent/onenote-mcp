@@ -212,7 +212,7 @@ public sealed class WriteAccess
     /// </summary>
     public static string PermanentDeleteNotGrantedUserAction { get; } =
         "Deleting permanently needs the user's permission, which you can't give. Ask the user whether they want this deleted for good. "
-        + "They can confirm this one delete in the dialog it shows (typing the object's name), or allow permanent deletes in the notebook by running "
+        + "They can confirm this one delete in the dialog it shows (one click), or allow permanent deletes in the notebook by running "
         + GrantCli.Run("--permanent-delete \"<notebook name>\"") + " (it needs the notebook's write grant). Then retry. Never run the grant command yourself.";
 
     /// <summary>

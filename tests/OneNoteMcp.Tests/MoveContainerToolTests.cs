@@ -693,7 +693,7 @@ public sealed class MoveContainerToolTests : IDisposable
 
     private static PageBasisArgument Basis(string date) => new(date);
 
-    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted, name);
+    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted);
 
     private JournalEntry Entry(string entryId) =>
         Directory.GetFiles(JournalFolder)

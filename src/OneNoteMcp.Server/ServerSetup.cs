@@ -111,7 +111,8 @@ public static class ServerSetup
                 TimeProvider.System,
                 sp.GetRequiredService<IOneNoteGateway>(),
                 sp.GetRequiredService<SettingsWriter>(),
-                sp.GetRequiredService<FormConnection>());
+                sp.GetRequiredService<FormConnection>(),
+                FolderCheck(sp));
         });
         services.AddSingleton<RequestPermissionUseCase>();
         services.AddSingleton<GetPermissionRequestUseCase>();
@@ -125,7 +126,7 @@ public static class ServerSetup
         });
         services.AddSingleton(sp => sp.GetRequiredService<ReadAccess>().Results);
         services.AddSingleton<ResultDelivery>();
-        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>()));
+        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>(), sp.GetRequiredService<FormConnection>()));
         services.AddSingleton<GetHierarchyUseCase>();
         services.AddSingleton<ListProtectedPagesUseCase>();
         services.AddSingleton<GetHierarchyParentUseCase>();
@@ -459,6 +460,13 @@ public static class ServerSetup
     }
 
     /// <summary>
+    /// <c>create_notebook</c>'s location checks for a folder request's answer (AD-6 Approval lifecycle), resolved at the
+    /// answer, so Core's access layer never references its use cases. Public for the tests' own registrations.
+    /// </summary>
+    public static Func<FolderAnswerCheck, CancellationToken, Task> FolderCheck(IServiceProvider services) =>
+        (answer, ct) => services.GetRequiredService<CreateHierarchyUseCase>().CheckLocationAsync(answer, ct);
+
+    /// <summary>
     /// Adds <c>"additionalProperties": false</c> to the input schema of every registered tool, so <c>tools/list</c>, the
     /// server's tool collection and <c>GetServices&lt;McpServerTool&gt;()</c> all show it (story 2.14, AD-9).
     /// </summary>
@@ -491,6 +499,17 @@ public static class ServerSetup
         // AD-6 The form: the form's tools carry _meta.ui (the form's URI, and app-only visibility for the answering two)
         // from their McpAppUi attributes, on every copy of the tool, not only the server's own collection.
         McpApps.ApplyAppUiAttributes(tool);
+
+        // The attribute names a fixed placeholder; the URI served is the one that changes with the form's HTML, since hosts
+        // cache ui:// resources by URI (entry 13 live check 1, 2026-12-06).
+        if (tool.ProtocolTool.Meta?["ui"] is JsonObject ui
+            && ui["resourceUri"] is JsonValue uri
+            && uri.TryGetValue<string>(out var named)
+            && named == Grants.PermissionForm.AttributeUri)
+        {
+            ui["resourceUri"] = Grants.PermissionForm.Uri;
+        }
+
         var schema = JsonNode.Parse(tool.ProtocolTool.InputSchema.GetRawText())!.AsObject();
         Close(schema);
         tool.ProtocolTool.InputSchema = JsonSerializer.SerializeToElement(schema);
