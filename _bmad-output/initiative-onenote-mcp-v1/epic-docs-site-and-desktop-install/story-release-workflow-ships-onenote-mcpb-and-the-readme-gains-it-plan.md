@@ -78,3 +78,5 @@ baseline_revision: '4f9574718f57f1b47d9ab41b095d65e85a8e71c3'
 
 **Manual checks (if no CLI):**
 - Only a release-candidate run proves the attach and both verify steps; only the desktop app proves the default-true toggle.
+
+- 2026-12-06, Phill (Inbox): keep_colours_in_dark_mode defaults to true in the .mcpb manifest, so the switch shows its real state and the server gives no start-up warning. In the desktop app the switch decides and settings.json's keepColoursInDarkMode is ignored (README says so).
