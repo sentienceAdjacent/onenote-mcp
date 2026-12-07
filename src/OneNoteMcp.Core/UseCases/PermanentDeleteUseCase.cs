@@ -9,7 +9,7 @@ using OneNoteMcp.Xml;
 namespace OneNoteMcp.Core.UseCases;
 
 /// <summary>
-/// <c>permanently_delete_hierarchy_object</c> (story 5.6): <c>DeleteHierarchy</c> with <c>permanent=true</c> through the
+/// <c>permanently_delete_object</c> (story 5.6): <c>DeleteHierarchy</c> with <c>permanent=true</c> through the
 /// write pipeline (AD-7) as a <c>PermanentDelete</c>, under its 600 s deadline (<see cref="PermanentDeleteWrite"/>). A
 /// live page gets its page snapshot; a section, live or recycled, its page entries (5.6 plan Q3 b) and then a
 /// <c>Publish</c> backup with its <c>onenoteBackup</c> entry (<see cref="SectionBackup"/>); an empty section group a
@@ -106,7 +106,7 @@ public sealed record PermanentDeleteServices(
 public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarning>>
 {
     /// <summary>The tool's name, recorded in the journal entries.</summary>
-    public const string OperationName = "permanently_delete_hierarchy_object";
+    public const string OperationName = "permanently_delete_object";
 
     /// <summary>AD-7's notebook <c>userAction</c>, word for word.</summary>
     public const string NotebookUserAction =

@@ -6,7 +6,7 @@ namespace OneNoteMcp.Tests;
 
 /// <summary>
 /// Entry 3 (#240): the checked-in Claude desktop app extension manifest, its pack script and the release workflow stay
-/// consistent: the release ships the staged exe's exact bytes as onenote.mcpb, with a .sha256 checked before and after publishing.
+/// consistent: the release ships the staged exe's exact bytes as onenote-com-mcp.mcpb, with a .sha256 checked before and after publishing.
 /// </summary>
 public sealed class McpbPackagingTests
 {
@@ -36,7 +36,7 @@ public sealed class McpbPackagingTests
     {
         // The pack script writes <Version> into the staged copy, as pack-plugin.ps1 does for plugin.json.
         var manifest = ReadJson(Manifest);
-        Assert.Equal("onenote", manifest.GetProperty("name").GetString());
+        Assert.Equal("onenote-com-mcp", manifest.GetProperty("name").GetString());
         Assert.False(manifest.TryGetProperty("version", out _), $"{Manifest} must not carry a 'version'.");
     }
 
@@ -98,11 +98,11 @@ public sealed class McpbPackagingTests
 
         var create = Regex.Match(yaml, @"gh release create(?:[^\n]*\\\n)*[^\n]*");
         Assert.True(create.Success, $"{ReleaseWorkflow} must create the release with gh release create.");
-        Assert.Contains("onenote.mcpb onenote.mcpb.sha256", create.Value, StringComparison.Ordinal);
+        Assert.Contains("onenote-com-mcp.mcpb onenote-com-mcp.mcpb.sha256", create.Value, StringComparison.Ordinal);
 
         // Both verify steps, before and after publishing, check the bundle's hash.
         var checks = Regex.Matches(yaml, @"(?m)^\s*sha256sum -c .*$").Select(m => m.Value).ToList();
         Assert.Equal(2, checks.Count);
-        Assert.All(checks, line => Assert.Contains("onenote.mcpb.sha256", line, StringComparison.Ordinal));
+        Assert.All(checks, line => Assert.Contains("onenote-com-mcp.mcpb.sha256", line, StringComparison.Ordinal));
     }
 }

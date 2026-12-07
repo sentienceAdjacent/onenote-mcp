@@ -17,7 +17,7 @@ using static OneNoteMcp.Tests.PageWriteCheckTests;
 namespace OneNoteMcp.Tests;
 
 /// <summary>
-/// Story 5.6: <c>permanently_delete_hierarchy_object</c> through the AD-7 write pipeline, one test per row of the plan's
+/// Story 5.6: <c>permanently_delete_object</c> through the AD-7 write pipeline, one test per row of the plan's
 /// I/O matrix and each acceptance criterion, against <see cref="FakeGateway"/>: notebook <c>W</c> with a live section
 /// (two pages), a section holding a page with a subpage, a protected section, a locked one, the recycle bin with Deleted
 /// Pages (one recycled page) and a recycled section, an empty and a non-empty section group; a temporary

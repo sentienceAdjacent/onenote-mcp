@@ -15,7 +15,7 @@ public static class GuideSkill
 
     /// <summary>The plugin's tool-name prefix. Without the plugin the client names the server itself, so the served text
     /// uses bare tool names (Phill, 2026-12-06, decision 1).</summary>
-    public const string PluginToolPrefix = "mcp__plugin_onenote_desktop__";
+    public const string PluginToolPrefix = "mcp__plugin_onenote-com-mcp_desktop__";
 
     private const string ResourcePrefix = "OneNoteMcp.Server.Guide/";
 

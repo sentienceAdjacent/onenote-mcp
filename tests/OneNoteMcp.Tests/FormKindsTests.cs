@@ -74,7 +74,7 @@ public sealed class FormKindsTests : IDisposable
     {
         try
         {
-            await PermanentDeleteDialog.AskAsync(new FormGrantPrompt(asker, "permanently_delete_hierarchy_object"), Unconfirmed(question ?? DeleteQuestion()), Ct);
+            await PermanentDeleteDialog.AskAsync(new FormGrantPrompt(asker, "permanently_delete_object"), Unconfirmed(question ?? DeleteQuestion()), Ct);
             return null;
         }
         catch (OneNoteException ex)
@@ -120,7 +120,7 @@ public sealed class FormKindsTests : IDisposable
         var id = (await AskerDeleteAsync())!.PermissionRequestId!;
         var answered = await answerer.AnswerAsync(id, new PermissionAnswer(true), Ct);
 
-        await PermanentDeleteDialog.AskAsync(new FormGrantPrompt(asker, "permanently_delete_hierarchy_object"), Unconfirmed(DeleteQuestion()), Ct);
+        await PermanentDeleteDialog.AskAsync(new FormGrantPrompt(asker, "permanently_delete_object"), Unconfirmed(DeleteQuestion()), Ct);
         var again = await AskerDeleteAsync();
 
         Assert.Equal("allowed", answered.Status);

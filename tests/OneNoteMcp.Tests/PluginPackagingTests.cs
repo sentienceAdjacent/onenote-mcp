@@ -18,7 +18,7 @@ public sealed class PluginPackagingTests
     private const string RepoUrl = "https://github.com/sentienceAdjacent/onenote-mcp";
 
     private static readonly Regex ArchiveUrlVersion =
-        new(@"/releases/download/v(?<ver>[^/]+)/onenote-\k<ver>-win-x64\.zip$", RegexOptions.CultureInvariant);
+        new(@"/releases/download/v(?<ver>[^/]+)/onenote-com-mcp-\k<ver>-win-x64\.zip$", RegexOptions.CultureInvariant);
 
     private static string ReadText(string relativePath) => File.ReadAllText(RepoPaths.Combine(relativePath.Split('/')));
 
@@ -32,7 +32,7 @@ public sealed class PluginPackagingTests
         XDocument.Load(RepoPaths.Combine("Directory.Build.props")).Descendants("Version").Single().Value.Trim();
 
     /// <summary>The release-asset URL suffix for a version, which the sentienceAdjacent/plugins catalog pins.</summary>
-    private static string ArchiveUrlSuffix(string version) => $"/releases/download/v{version}/onenote-{version}-win-x64.zip";
+    private static string ArchiveUrlSuffix(string version) => $"/releases/download/v{version}/onenote-com-mcp-{version}-win-x64.zip";
 
     /// <summary>The version an archive URL names, or null when its tag and file name disagree.</summary>
     private static string? VersionOfArchiveUrl(string url)
@@ -56,9 +56,9 @@ public sealed class PluginPackagingTests
     }
 
     [Fact]
-    public void PluginName_IsOnenote()
+    public void PluginName_IsOnenoteComMcp()
     {
-        Assert.Equal("onenote", ReadJson(PluginManifest).GetProperty("name").GetString());
+        Assert.Equal("onenote-com-mcp", ReadJson(PluginManifest).GetProperty("name").GetString());
     }
 
     [Fact]
@@ -122,8 +122,8 @@ public sealed class PluginPackagingTests
         Assert.Equal("\"${CLAUDE_PLUGIN_ROOT}/OneNoteMcp.exe\" hook guard-settings", hook.GetProperty("command").GetString());
         Assert.Contains("Copy-Item -Recurse -Force -Destination $stageDir", ReadText(PackScript), StringComparison.Ordinal);
 
-        var staged = RepoPaths.Combine("dist", "stage", "onenote", "hooks", "hooks.json");
-        if (Directory.Exists(RepoPaths.Combine("dist", "stage", "onenote")))
+        var staged = RepoPaths.Combine("dist", "stage", "onenote-com-mcp", "hooks", "hooks.json");
+        if (Directory.Exists(RepoPaths.Combine("dist", "stage", "onenote-com-mcp")))
         {
             Assert.True(File.Exists(staged), "The staged plugin must carry hooks/hooks.json; rerun scripts/pack-plugin.ps1.");
         }
@@ -133,7 +133,7 @@ public sealed class PluginPackagingTests
     public void ArchiveUrl_ForAPrereleaseVersion_IsTheExpectedUrl()
     {
         var url = RepoUrl + ArchiveUrlSuffix("0.4.0-rc.1");
-        Assert.Equal("https://github.com/sentienceAdjacent/onenote-mcp/releases/download/v0.4.0-rc.1/onenote-0.4.0-rc.1-win-x64.zip", url);
+        Assert.Equal("https://github.com/sentienceAdjacent/onenote-mcp/releases/download/v0.4.0-rc.1/onenote-com-mcp-0.4.0-rc.1-win-x64.zip", url);
         Assert.Equal("0.4.0-rc.1", VersionOfArchiveUrl(url));
     }
 
@@ -147,9 +147,9 @@ public sealed class PluginPackagingTests
     }
 
     [Theory]
-    [InlineData(RepoUrl + "/releases/download/v0.4.0-rc.1/onenote-0.4.0-rc.2-win-x64.zip")]
-    [InlineData(RepoUrl + "/releases/download/0.4.0/onenote-0.4.0-win-x64.zip")]
-    [InlineData(RepoUrl + "/releases/download/v0.4.0/onenote-0.4.0.zip")]
+    [InlineData(RepoUrl + "/releases/download/v0.4.0-rc.1/onenote-com-mcp-0.4.0-rc.2-win-x64.zip")]
+    [InlineData(RepoUrl + "/releases/download/0.4.0/onenote-com-mcp-0.4.0-win-x64.zip")]
+    [InlineData(RepoUrl + "/releases/download/v0.4.0/onenote-com-mcp-0.4.0.zip")]
     public void ArchiveUrl_WhoseTagAndFileDisagree_HasNoVersion(string url)
     {
         Assert.Null(VersionOfArchiveUrl(url));
@@ -228,7 +228,7 @@ public sealed class PluginPackagingTests
         // The repo root is no longer a marketplace, so neither workflow validates it as one.
         foreach (var yaml in new[] { ci, release })
         {
-            Assert.Matches(@"(?m)claude plugin validate --strict dist/stage/onenote\s*$", yaml);
+            Assert.Matches(@"(?m)claude plugin validate --strict dist/stage/onenote-com-mcp\s*$", yaml);
             Assert.DoesNotMatch(@"(?m)claude plugin validate --strict \.\s*$", yaml);
         }
 
@@ -266,7 +266,7 @@ public sealed class PluginPackagingTests
     }
 
     private const string GuideSkill = "plugin/skills/guide/SKILL.md";
-    private const string ToolPrefix = "mcp__plugin_onenote_desktop__";
+    private const string ToolPrefix = "mcp__plugin_onenote-com-mcp_desktop__";
 
     private static IReadOnlyList<string> ContractToolNames() =>
         ContractSnapshot.Tools().Select(t => t!["name"]!.GetValue<string>()).ToList();
@@ -327,6 +327,46 @@ public sealed class PluginPackagingTests
         var named = NamedTools();
         Assert.NotEmpty(named);
         Assert.All(named, name => Assert.True(names.Contains(name), $"{GuideSkill} or its references/*.md names '{ToolPrefix}{name}', which is not in the tool contract."));
+    }
+
+    /// <summary>
+    /// The prefix Claude Code gives the plugin's tools, built from the manifests: <c>mcp__plugin_&lt;plugin name&gt;_&lt;server key&gt;__</c>.
+    /// Hyphens in the plugin name stay as they are (story 1.10 called <c>mcp__plugin_onenote-mcp_onenote__get_hierarchy</c>).
+    /// </summary>
+    private static string ManifestToolPrefix()
+    {
+        var plugin = ReadJson(PluginManifest).GetProperty("name").GetString();
+        var server = Assert.Single(ReadJson(McpConfig).GetProperty("mcpServers").EnumerateObject()).Name;
+        return $"mcp__plugin_{plugin}_{server}__";
+    }
+
+    [Fact]
+    public void ToolPrefix_IsTheOneTheManifestsGive()
+    {
+        // #275: renaming the plugin or its server key fails here until GuideSkill's prefix (which the guide zip reads)
+        // and this file's own literal follow.
+        var prefix = ManifestToolPrefix();
+        Assert.Equal(ToolPrefix, prefix);
+        Assert.Equal(OneNoteMcp.Server.GuideSkill.PluginToolPrefix, prefix);
+
+        // The guide also names the plugin's server on its own (plugin_<name>_desktop), without the mcp__ around it.
+        var server = prefix["mcp__".Length..^"__".Length];
+        var named = GuideSkillTexts().SelectMany(text => Regex.Matches(text, @"plugin_[A-Za-z0-9-]+_desktop")).Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
+        Assert.All(named, name => Assert.Equal(server, name));
+    }
+
+    [Fact]
+    public void PluginToolNames_FitTheSixtyFourCharacterLimit()
+    {
+        // #275: a tool name may be 1 to 64 letters, digits, '_' or '-', and the plugin's names carry the prefix. Every
+        // tool any connection role sees counts, so the form's request_permission and answer_permission do too.
+        var prefix = ManifestToolPrefix();
+        var roles = ContractSnapshot.ReadCompact()["roles"]!.AsObject().Select(r => r.Key);
+        var names = ContractToolNames().Concat(roles.SelectMany(ContractSnapshot.RoleTools)).Distinct(StringComparer.Ordinal).ToList();
+        Assert.NotEmpty(names);
+        var valid = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
+        var tooLong = names.Select(n => prefix + n).Where(n => !valid.IsMatch(n)).Select(n => $"{n} ({n.Length})").ToList();
+        Assert.True(tooLong.Count == 0, $"Over 64 characters or not [A-Za-z0-9_-]: {string.Join(", ", tooLong)}.");
     }
 
     /// <summary>

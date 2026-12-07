@@ -1,6 +1,6 @@
 {
   "manifest_version": "0.2",
-  "name": "onenote",
+  "name": "onenote-com-mcp",
   "display_name": "OneNote MCP",
   "description": "Read and manage OneNote desktop notebooks on this Windows machine through OneNote's COM automation API.",
   "author": {

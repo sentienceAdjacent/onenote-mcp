@@ -156,7 +156,7 @@ One Worker serves the built pages as static assets and answers **four routes**. 
 - Values that are too long are cut at the field's cap, with a visible note. An unknown `kind` is ignored.
 - Nothing is ever sent automatically: the person sees the filled form and presses Send.
 
-**`GET /api/release`** returns the newest release's `onenote.mcpb` link, prereleases included, cached like the lists. The download button uses it.
+**`GET /api/release`** returns the newest release's `onenote-com-mcp.mcpb` link, prereleases included, cached like the lists. The download button uses it.
 
 ### When things fail
 
@@ -207,11 +207,11 @@ The site isn't blocked: it documents what 1.0 actually ships.
 - The `.mcpb` wraps the **same exe bytes** that are hashed in the release. Nothing is rebuilt, per the release workflow's own rule.
 - It is built with a pinned version of the MCPB packer.
 - It ships with its own `.sha256` and joins both of the workflow's verify steps.
-- It has a **fixed, version-less name**, `onenote.mcpb`.
+- It has a **fixed, version-less name**, `onenote-com-mcp.mcpb` (`onenote.mcpb` until #275 renamed it, 2026-12-06).
 
 **Download links:**
 - Until 1.0, every release is a prerelease, so `/releases/latest` returns 404 (checked 2026-12-04).
-- The site's download button asks the Worker for the newest release's `onenote.mcpb`, prereleases included.
+- The site's download button asks the Worker for the newest release's `onenote-com-mcp.mcpb`, prereleases included.
 
 **Desktop-app uninstall:**
 - The ticket writes purge steps for a desktop-app install, using the exe path found in the live check.

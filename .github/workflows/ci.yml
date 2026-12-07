@@ -45,4 +45,4 @@ jobs:
         run: pwsh -NoProfile -File scripts/pack-plugin.ps1
 
       - name: Validate staged plugin
-        run: claude plugin validate --strict dist/stage/onenote
+        run: claude plugin validate --strict dist/stage/onenote-com-mcp

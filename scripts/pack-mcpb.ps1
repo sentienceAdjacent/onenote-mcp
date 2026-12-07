@@ -1,14 +1,14 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Builds the Claude desktop app extension: dist/onenote.mcpb.
+  Builds the Claude desktop app extension: dist/onenote-com-mcp.mcpb.
 
 .DESCRIPTION
-  Wraps the exe that scripts/pack-plugin.ps1 staged (dist/stage/onenote/OneNoteMcp.exe, the same bytes the release
-  ships as its bare OneNoteMcp.exe) with mcpb/manifest.json into dist/onenote.mcpb, using a pinned packer. Writes
+  Wraps the exe that scripts/pack-plugin.ps1 staged (dist/stage/onenote-com-mcp/OneNoteMcp.exe, the same bytes the release
+  ships as its bare OneNoteMcp.exe) with mcpb/manifest.json into dist/onenote-com-mcp.mcpb, using a pinned packer. Writes
   <Version> from Directory.Build.props into the staged manifest, validates and packs it, then opens the archive and
   checks it holds exactly manifest.json and server/OneNoteMcp.exe, with the staged bytes. Writes the bundle's
-  SHA-256 beside it as dist/onenote.mcpb.sha256 (sha256sum format: "<hex>  onenote.mcpb"). The release workflow
+  SHA-256 beside it as dist/onenote-com-mcp.mcpb.sha256 (sha256sum format: "<hex>  onenote-com-mcp.mcpb"). The release workflow
   (.github/workflows/release.yml) runs it after pack-plugin.ps1 and uploads exactly these bytes.
 
   Run scripts/pack-plugin.ps1 first.
@@ -21,11 +21,11 @@ Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
-$stagedExe = Join-Path $dist 'stage/onenote/OneNoteMcp.exe'
+$stagedExe = Join-Path $dist 'stage/onenote-com-mcp/OneNoteMcp.exe'
 $sourceManifest = Join-Path $root 'mcpb/manifest.json'
 $stageDir = Join-Path $dist 'mcpb'
 $checkDir = Join-Path $dist 'mcpb-check'
-$bundleName = 'onenote.mcpb'
+$bundleName = 'onenote-com-mcp.mcpb'
 $bundle = Join-Path $dist $bundleName
 $shaFile = "$bundle.sha256"
 # Pinned so a packer change can't alter a release unannounced. Bump it deliberately.

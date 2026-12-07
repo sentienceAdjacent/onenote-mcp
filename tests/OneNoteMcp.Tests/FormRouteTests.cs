@@ -412,7 +412,7 @@ public sealed class FormRouteTests : IAsyncDisposable
         var answerer = await ConnectAsync(FormClients.Answerer(), gateway, new ProcessIdentity(5902, new DateTime(2026, 12, 6, 9, 0, 1, DateTimeKind.Utc)));
         var args = new Dictionary<string, object?> { ["objectId"] = V.OpenPageId };
 
-        var first = ErrorOf(await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct));
+        var first = ErrorOf(await asker.CallToolAsync("permanently_delete_object", args, cancellationToken: Ct));
         Assert.Equal(("PermanentDeleteNotGranted", true), (first.GetProperty("code").GetString(), first.GetProperty("retryable").GetBoolean()));
         var id = first.GetProperty("permissionRequestId").GetString();
         var view = (await answerer.CallToolAsync(FormRoute.GetPermissionRequest, new Dictionary<string, object?> { ["permissionRequestId"] = id }, cancellationToken: Ct))
@@ -421,13 +421,13 @@ public sealed class FormRouteTests : IAsyncDisposable
         Assert.NotEqual(true, (await answerer.CallToolAsync(FormRoute.AnswerPermission, new Dictionary<string, object?> { ["permissionRequestId"] = id, ["answer"] = "allow" }, cancellationToken: Ct)).IsError);
 
         // The retry gets past the confirmation (the scripted OneNote then can't delete); the next one asks again.
-        var retry = await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct);
+        var retry = await asker.CallToolAsync("permanently_delete_object", args, cancellationToken: Ct);
         if (retry.IsError == true)
         {
             Assert.NotEqual("PermanentDeleteNotGranted", ErrorOf(retry).GetProperty("code").GetString());
         }
 
-        var again = ErrorOf(await asker.CallToolAsync("permanently_delete_hierarchy_object", args, cancellationToken: Ct));
+        var again = ErrorOf(await asker.CallToolAsync("permanently_delete_object", args, cancellationToken: Ct));
         Assert.Equal("PermanentDeleteNotGranted", again.GetProperty("code").GetString());
         Assert.NotEqual(id, again.GetProperty("permissionRequestId").GetString());
     }

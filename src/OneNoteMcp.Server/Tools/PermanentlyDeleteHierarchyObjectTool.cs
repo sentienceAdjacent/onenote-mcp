@@ -14,7 +14,7 @@ namespace OneNoteMcp.Server.Tools;
 [McpServerToolType]
 public sealed class PermanentlyDeleteHierarchyObjectTool(ToolRunner runner, PermanentDeleteUseCase useCase)
 {
-    public const string Name = "permanently_delete_hierarchy_object";
+    public const string Name = "permanently_delete_object";
 
     [McpServerTool(
         Name = Name,
