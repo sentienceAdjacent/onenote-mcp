@@ -21,6 +21,7 @@ public sealed partial class ToolRunner
     private readonly ILogger<ToolRunner> logger;
     private readonly ResultDelivery delivery;
     private readonly Core.Access.FormConnection? connection;
+    private readonly Core.Updates.UpdateCheck? updates;
 
     /// <param name="logger">The stderr log.</param>
     /// <param name="delivery">The result store and sizing (AD-20).</param>
@@ -28,13 +29,18 @@ public sealed partial class ToolRunner
     /// This process's form-route role (AD-6): on an asker, every <c>userAction</c> that names the grant command points to
     /// the in-chat permission form instead (<see cref="Core.Access.FormRouteWords"/>).
     /// </param>
-    public ToolRunner(ILogger<ToolRunner> logger, ResultDelivery delivery, Core.Access.FormConnection? connection = null)
+    /// <param name="updates">
+    /// The update notice (#279, AD-22): a successful result takes its `updateAvailable` warning, if one is due. Memory only;
+    /// a call never waits on the check. Null adds none.
+    /// </param>
+    public ToolRunner(ILogger<ToolRunner> logger, ResultDelivery delivery, Core.Access.FormConnection? connection = null, Core.Updates.UpdateCheck? updates = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(delivery);
         this.logger = logger;
         this.delivery = delivery;
         this.connection = connection;
+        this.updates = updates;
     }
 
     private bool Asker => connection?.Role == Core.Access.ConnectionRole.Asker;
@@ -70,6 +76,12 @@ public sealed partial class ToolRunner
             if (Asker && success.Warnings.Any(w => w.UserAction is not null))
             {
                 success = success with { Warnings = [.. success.Warnings.Select(w => w with { UserAction = Core.Access.FormRouteWords.ForAsker(w.UserAction) })] };
+            }
+
+            // #279: the update notice goes on a success only, after the asker rewrite (it names no grant command).
+            if (updates?.TakeNotice() is { } notice)
+            {
+                success = success with { Warnings = [.. success.Warnings, notice] };
             }
 
             searchCache = success.SearchCache;

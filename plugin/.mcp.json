@@ -5,7 +5,8 @@
       "command": "${CLAUDE_PLUGIN_ROOT}/OneNoteMcp.exe",
       "env": {
         "ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE": "${user_config.keep_colours_in_dark_mode}",
-        "ONENOTE_MCP_PLUGIN": "1"
+        "ONENOTE_MCP_PLUGIN": "1",
+        "ONENOTE_MCP_UPDATE_CHECK": "${user_config.update_check}"
       }
     }
   }

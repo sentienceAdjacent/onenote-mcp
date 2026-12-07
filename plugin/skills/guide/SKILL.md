@@ -319,6 +319,7 @@ Warnings (`ok: true`, with `warnings[]`) mean the result is usable but degraded.
 | `landedElsewhere` | From `mcp__plugin_onenote-com-mcp_desktop__navigate_to_url`: OneNote took the link but its current page, section or notebook isn't the one the link names (the target may be gone; a locked section shows no page). Tell the user, and relay `userAction`. Don't retry the link. |
 | `landingUnconfirmed` | From `mcp__plugin_onenote-com-mcp_desktop__navigate_to_url`: OneNote took the link, but where it landed couldn't be checked. Ask the user whether it shows what they wanted. |
 | `restoredNotMoved` | From `mcp__plugin_onenote-com-mcp_desktop__restore_from_recycle_bin`: the section is restored in its own notebook, but the move to the other notebook was refused or failed (its error is in the message). Tell the user, and move it with `move_hierarchy_object` if they still want. |
+| `updateAvailable` | On any successful result, at most once a day: a newer OneNoteMcp release is out than this server. The result itself is fine. Tell the user once, in a sentence, and relay its `userAction` (in Claude Code, the plugin's update command; elsewhere, the release page); don't repeat it later in the conversation, and never update anything yourself. The user turns the check off with the plugin option "Check for updates" or `updateCheck: false` in settings.json. |
 
 ## User-visible actions and limits
 

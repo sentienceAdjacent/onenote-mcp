@@ -19,7 +19,8 @@
       "command": "${__dirname}/server/OneNoteMcp.exe",
       "args": [],
       "env": {
-        "ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE": "${user_config.keep_colours_in_dark_mode}"
+        "ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE": "${user_config.keep_colours_in_dark_mode}",
+        "ONENOTE_MCP_UPDATE_CHECK": "${user_config.update_check}"
       }
     }
   },
@@ -28,6 +29,13 @@
       "type": "boolean",
       "title": "Keep colours on a dark page background",
       "description": "When OneNote shows pages on a dark background, briefly switch the background to light while a page is written, so the colours sent are kept.",
+      "default": true,
+      "required": false
+    },
+    "update_check": {
+      "type": "boolean",
+      "title": "Check for updates",
+      "description": "Once a day, ask GitHub's public releases page whether a newer OneNote MCP is out, and say so once in a tool result. The request carries no notebook data and nothing about you.",
       "default": true,
       "required": false
     }

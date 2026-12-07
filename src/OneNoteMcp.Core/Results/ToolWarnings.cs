@@ -324,4 +324,12 @@ public static class ToolWarnings
     /// Writes go on.
     /// </summary>
     public const string JournalPathInAppData = "journalPathInAppData";
+
+    /// <summary>
+    /// #279 (spine AD-22): a newer release of OneNoteMcp is out than this server. On a successful tool result only, at most
+    /// once per 24 h per server process, found by a background check that never delays a call. Names the release's tag and
+    /// this server's version; its userAction says to tell the user once, with the plugin's update command in the Claude Code
+    /// plugin, else the release page. Turned off by the setting `updateCheck` (AD-10).
+    /// </summary>
+    public const string UpdateAvailable = "updateAvailable";
 }

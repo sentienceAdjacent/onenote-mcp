@@ -185,13 +185,15 @@ public sealed class SettingsSnapshot
         IReadOnlyList<NotebookGrant>? notebookEntries = null,
         bool duplicateSectionKeys = false,
         bool duplicateNotebookKeys = false,
-        bool keepColoursInDarkMode = true)
+        bool keepColoursInDarkMode = true,
+        bool updateCheck = true)
     {
         Path = path;
         Status = status;
         Reason = reason;
         AllowSilentActivation = allowSilentActivation;
         KeepColoursInDarkMode = keepColoursInDarkMode;
+        UpdateCheck = updateCheck;
         Timeouts = timeouts;
         Journal = journal;
         Results = results;
@@ -251,8 +253,15 @@ public sealed class SettingsSnapshot
     public bool KeepColoursInDarkMode { get; internal set; }
 
     /// <summary>
-    /// Why an environment variable the store reads was ignored (backlog 63), or null. It names the variable and never
-    /// quotes its value; the server logs it once, at startup.
+    /// `updateCheck` (AD-10, AD-22; #279): true, the default, lets the server ask GitHub's public releases API for a newer
+    /// release in the background and add the `updateAvailable` warning to a tool result at most once a day. False makes no
+    /// request at all. An invalid or newer file reads as false (fail closed). The environment variable, when set, wins over the file (<see cref="SettingsStore.UpdateCheckVariable"/>).
+    /// </summary>
+    public bool UpdateCheck { get; internal set; }
+
+    /// <summary>
+    /// Why an environment variable the store reads was ignored (backlog 63; #279), or null. It names each ignored variable,
+    /// joined with `; ` when both are, and never quotes a value; the server logs it once, at startup.
     /// </summary>
     public string? EnvironmentWarning { get; internal set; }
 

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Extensions.Apps;
@@ -16,12 +17,14 @@ using OneNoteMcp.Core.AppState;
 using OneNoteMcp.Core.Journal;
 using OneNoteMcp.Core.LargeResults;
 using OneNoteMcp.Core.Settings;
+using OneNoteMcp.Core.Updates;
 using OneNoteMcp.Core.UseCases;
 using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Server.Grants;
 using OneNoteMcp.Server.Journal;
 using OneNoteMcp.Server.Logging;
 using OneNoteMcp.Server.Tools;
+using OneNoteMcp.Server.Updates;
 
 namespace OneNoteMcp.Server;
 
@@ -61,7 +64,7 @@ public static class ServerSetup
 
     /// <param name="services">The service collection.</param>
     /// <param name="environment">Reads <see cref="GuideSkill.PluginVariable"/> only (AD-15), so tests can pick whether the
-    /// guide is served; <see cref="Environment.GetEnvironmentVariable(string)"/> when null. The other environment reads here
+    /// guide is served and which update route the update notice names (#279); <see cref="Environment.GetEnvironmentVariable(string)"/> when null. The other environment reads here
     /// still use the process environment.</param>
     public static IMcpServerBuilder AddOneNoteMcp(this IServiceCollection services, Func<string, string?>? environment = null)
     {
@@ -132,7 +135,16 @@ public static class ServerSetup
         });
         services.AddSingleton(sp => sp.GetRequiredService<ReadAccess>().Results);
         services.AddSingleton<ResultDelivery>();
-        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>(), sp.GetRequiredService<FormConnection>()));
+        // #279 (AD-22): the update notice's in-memory state. Building it makes no request: only the hosted service that
+        // AddUpdateCheck registers runs a check, so test hosts never call out. The setting updateCheck is read at every check.
+        services.TryAddSingleton<IReleaseSource>(_ => new GitHubReleaseSource());
+        var plugin = environment(GuideSkill.PluginVariable) == "1";
+        services.AddSingleton(sp =>
+        {
+            var settings = sp.GetRequiredService<SettingsStore>();
+            return new UpdateCheck(Version, plugin, () => settings.Read().UpdateCheck, sp.GetRequiredService<IReleaseSource>(), TimeProvider.System);
+        });
+        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>(), sp.GetRequiredService<FormConnection>(), sp.GetRequiredService<UpdateCheck>()));
         services.AddSingleton<GetHierarchyUseCase>();
         services.AddSingleton<ListProtectedPagesUseCase>();
         services.AddSingleton<GetHierarchyParentUseCase>();
@@ -460,6 +472,19 @@ public static class ServerSetup
             sp.GetRequiredService<JournalPruner>(),
             TimeProvider.System,
             sp.GetRequiredService<ILogger<JournalPruneService>>()));
+    }
+
+    /// <summary>
+    /// #279 (AD-22): the update check at startup and then every 24 h, as a hosted service. <c>Program</c> adds it to the
+    /// server's host; test hosts built with <see cref="AddOneNoteMcp"/> leave it out, so they never call GitHub.
+    /// </summary>
+    public static IServiceCollection AddUpdateCheck(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return services.AddHostedService(sp => new UpdateCheckService(
+            sp.GetRequiredService<UpdateCheck>(),
+            TimeProvider.System,
+            sp.GetRequiredService<ILogger<UpdateCheckService>>()));
     }
 
     /// <summary>

@@ -85,6 +85,9 @@ builder.Services
 builder.Services.AddJournalPruning();
 builder.Services.AddOpenedCopiesSweep();
 
+// #279 (AD-22): the update check at startup, in the background, then daily. Only this host adds it.
+builder.Services.AddUpdateCheck();
+
 var host = builder.Build();
 
 var startupLogger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OneNoteMcp.Startup");
