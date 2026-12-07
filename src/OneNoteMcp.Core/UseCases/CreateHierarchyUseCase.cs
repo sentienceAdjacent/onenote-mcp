@@ -12,12 +12,14 @@ namespace OneNoteMcp.Core.UseCases;
 /// (AD-7) as a <c>Create</c>.
 /// <list type="bullet">
 /// <item><b>Section and section group</b>, by parent ID plus a relative name, never an absolute path. Step 1 checks the
-/// name (<see cref="SectionFileNames"/>; a section group's may hold no <c>.</c>, sitting 2026-11-15), then the write grant on the parent's notebook, the parent itself when it is a
+/// name (<see cref="SectionFileNames"/>), then the write grant on the parent's notebook, the parent itself when it is a
 /// notebook (with AD-6's grant dialog). Step 3 reads the parent at <c>Children</c>; step 4 refuses a parent that isn't a
 /// live notebook or section group with <see cref="ErrorCode.ObjectNotFound"/>. A live child of the same kind and name
 /// (ignoring case) is returned with the warning <c>alreadyExisted</c> and no COM call; one of the other kind is refused with
 /// <see cref="ErrorCode.InvalidArgument"/> (Phill, 2026-11-13, 5.3 Q4). A section's name gets <c>.one</c> unless it ends
-/// with it (Q2). The result is <c>meta.objectId</c> and <c>meta.parentId</c> (Q5).</item>
+/// with it (Q2). A section group's name with a <c>.</c> is created under a stand-in name and then renamed, and refused
+/// with <see cref="ErrorCode.NotSupported"/> in a notebook stored on OneDrive (Phill, 2026-12-06, #233). The result is
+/// <c>meta.objectId</c> and <c>meta.parentId</c> (Q5).</item>
 /// <item><b>Notebook</b>, in a local folder the user chose in a dialog (Q3): <c>&lt;folder&gt;\&lt;name&gt;</c>, made
 /// canonical. It needs no grant, but <c>settings.json</c> must be writable. Under the lock the server checks the folder is
 /// absent or empty (<see cref="ErrorCode.FileExists"/> otherwise), and not inside or around an open notebook or inside
@@ -47,7 +49,11 @@ public sealed class CreateHierarchyUseCase : IUseCase
     public const string NameUserAction =
         "Use a name of at most 128 characters with no path separators, no '..', no characters a Windows file name can't hold (< > : \" | ? *), no control, invisible or text-direction characters, no leading or trailing space or dot, and not a reserved name such as CON or OneNote_RecycleBin.";
 
-    /// <summary>What to do about a new section group's name with a '.', which OneNote can't create (sitting 2026-11-15).</summary>
+    /// <summary>What to do when a dotted section group was created under its stand-in name but the rename failed (#233).</summary>
+    public const string StandInKeptUserAction =
+        "The section group exists, under the ID the message names, with a name without the '.'. Don't call create_section_group again: it would make a second group. With the user's OK, rename it with rename_hierarchy_object (once any OneNote dialog is closed), or delete it. If outcomeUnknown is true, re-read the parent with get_hierarchy first.";
+
+    /// <summary>What to do about a new section group's name with a '.' in a notebook stored on OneDrive (#233 Q2).</summary>
     public const string GroupPeriodUserAction = SectionFileNames.GroupPeriodUserAction;
 
     /// <summary>What to do when the client can't show the notebook-location dialog (story 5.3 build directions, an assumption).</summary>
@@ -135,10 +141,10 @@ public sealed class CreateHierarchyUseCase : IUseCase
     {
         ArgumentNullException.ThrowIfNull(context);
         var operation = new CreateInParent(gateway, access, kind, parentId ?? string.Empty, name ?? string.Empty);
-        var (id, existed) = await pipeline.RunAsync(context, operation, ct).ConfigureAwait(false);
+        var (id, existed, created) = await pipeline.RunAsync(context, operation, ct).ConfigureAwait(false);
         IReadOnlyList<ToolWarning> warnings = existed
             ? [new ToolWarning(ToolWarnings.AlreadyExisted, $"A {Noun(kind)} with this name already exists under {parentId}, so nothing was created: meta.objectId is {id}.")]
-            : [];
+            : created;
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ParentId: parentId, ObjectId: id), warnings);
     }
 
@@ -470,16 +476,38 @@ public sealed class CreateHierarchyUseCase : IUseCase
     private static OneNoteException NotAContainer(string parentId, string why) =>
         new(ErrorCode.ObjectNotFound, $"Object {parentId} {why}, so nothing was created.", userAction: NotAContainerUserAction);
 
-    /// <summary>The <c>Create</c> class's steps for one section or section group (story 5.3).</summary>
-    private sealed class CreateInParent(IOneNoteGateway gateway, WriteAccess access, HierarchyKind kind, string parentId, string name) : WriteOperation<(string Id, bool Existed)>
+    /// <summary>What a section or section-group create made: its ID, whether it already existed, and its warnings.</summary>
+    private sealed record ParentCreated(string Id, bool Existed, IReadOnlyList<ToolWarning> Warnings);
+
+    /// <summary>
+    /// The <c>Create</c> class's steps for one section or section group (story 5.3). A section group whose name holds a
+    /// <c>.</c> can't be made by <c>OpenHierarchy</c> (<c>0x80042018</c>, sitting 2026-11-15), so step 7 runs the recipe proven
+    /// live on 2026-11-15 itself (Phill, 2026-12-06, #233 Q1 a): it creates the group under a stand-in name without the
+    /// <c>.</c> (<see cref="SectionFileNames.GroupStandIn"/>, Q3), then renames it to the asked name with one
+    /// <c>UpdateHierarchy</c>, as <c>rename_hierarchy_object</c> would, and reads it back. In a notebook stored on OneDrive,
+    /// where that rename never reaches OneDrive, it is refused before COM with <see cref="ErrorCode.NotSupported"/>, as the
+    /// rename is (Q2). Neither write is retried (AD-3), and the create has no journal entry (AD-7).
+    /// </summary>
+    private sealed class CreateInParent(IOneNoteGateway gateway, WriteAccess access, HierarchyKind kind, string parentId, string name) : WriteOperation<ParentCreated>
     {
         private HierarchyParent? parent;
         private string? existingId;
+        private string notebookPath = string.Empty;
+        private string? standIn;
+        private string? createdId;
 
         public override OperationClass Class => OperationClass.Create;
 
+        /// <summary>After the create, a failure names the new group, which kept the stand-in name (#233).</summary>
+        public override string? FailureNote => createdId is { } id && standIn is not null
+            ? $"Section group {id} was created, but with a name without the '.', which it keeps; don't call create_section_group again, but rename it with rename_hierarchy_object or delete it."
+            : null;
+
         /// <summary>The name as OneNote shows it: a section's file name without <c>.one</c>.</summary>
         private string ShownName => kind == HierarchyKind.Section ? SectionFileNames.SectionName(name) : name;
+
+        /// <summary>A section group whose name holds a <c>.</c>: made under a stand-in name, then renamed (#233).</summary>
+        private bool Dotted => kind == HierarchyKind.SectionGroup && SectionFileNames.GroupPeriodProblem(name) is not null;
 
         public override Task AuthorizeAsync(CancellationToken ct)
         {
@@ -495,12 +523,6 @@ public sealed class CreateHierarchyUseCase : IUseCase
                 throw BadName(Noun(kind), problem);
             }
 
-            // A '.' in a section group's name: OneNote's cftFolder create fails with 0x80042018 (sitting 2026-11-15).
-            if (kind == HierarchyKind.SectionGroup && SectionFileNames.GroupPeriodProblem(name) is { } period)
-            {
-                throw new OneNoteException(ErrorCode.InvalidArgument, $"The new section group's name {period}, so nothing was created.", userAction: GroupPeriodUserAction, retryable: false);
-            }
-
             return access.CheckContainerAsync(parentId, () => NotAContainer(parentId, "isn't inside a notebook"), ct);
         }
 
@@ -508,6 +530,19 @@ public sealed class CreateHierarchyUseCase : IUseCase
         {
             var xml = await gateway.GetHierarchyAsync(parentId, HierarchyScope.Children, ct).ConfigureAwait(false);
             parent = XmlReads.Readable(() => HierarchyChildren.Read(xml), "GetHierarchy");
+            if (!Dotted)
+            {
+                return;
+            }
+
+            // AD-7: the notebook's path says whether it is stored on OneDrive, where the rename half never reaches OneDrive.
+            var node = XmlReads.Readable(() => HierarchyNode.Root(xml), "GetHierarchy");
+            notebookPath = node.Kind switch
+            {
+                HierarchyKind.Notebook => node.Path,
+                HierarchyKind.SectionGroup => (await new HierarchyWalk(gateway).OwningNotebookAsync(parentId, ct).ConfigureAwait(false))?.Path ?? string.Empty,
+                _ => string.Empty,
+            };
         }
 
         public override void Validate()
@@ -540,20 +575,101 @@ public sealed class CreateHierarchyUseCase : IUseCase
                     userAction: "Choose another name: a section and a section group can't share a name under one parent.",
                     retryable: false);
             }
+
+            if (!Dotted)
+            {
+                return;
+            }
+
+            // Phill, 2026-12-06, #233 Q2: refused where rename_hierarchy_object refuses a section group.
+            if (CloudNotebookCreate.IsUrl(notebookPath))
+            {
+                throw new OneNoteException(
+                    ErrorCode.NotSupported,
+                    $"The new section group's name contains a '.', which OneNote can't create a section group with, and {parentId} is in a notebook stored on OneDrive, where the rename that would give it the '.' never reaches OneDrive, so nothing was created.",
+                    userAction: GroupPeriodUserAction,
+                    retryable: false);
+            }
+
+            // Q3: the name without its '.', then " 2", " 3"… on a live sibling of either kind, ignoring case.
+            standIn = SectionFileNames.GroupStandIn(name, candidate => HierarchyRules.Named(node, candidate).Count > 0)
+                ?? throw new OneNoteException(ErrorCode.Internal, $"The server found no free name without the '.' to create the section group under {parentId} with, so nothing was created.");
         }
 
-        public override async Task<(string Id, bool Existed)> CallAsync(CancellationToken ct)
+        public override async Task<ParentCreated> CallAsync(CancellationToken ct)
         {
             // An existing name makes no COM call (AD-7 Create).
             if (existingId is { } existing)
             {
-                return (existing, true);
+                return new ParentCreated(existing, true, []);
             }
 
-            var id = kind == HierarchyKind.Section
-                ? await gateway.CreateSectionAsync(parentId, SectionFileNames.ToSectionFileName(name), ct).ConfigureAwait(false)
-                : await gateway.CreateSectionGroupAsync(parentId, name, ct).ConfigureAwait(false);
-            return (id, false);
+            if (kind == HierarchyKind.Section)
+            {
+                return new ParentCreated(await gateway.CreateSectionAsync(parentId, SectionFileNames.ToSectionFileName(name), ct).ConfigureAwait(false), false, []);
+            }
+
+            if (standIn is not { } first)
+            {
+                return new ParentCreated(await gateway.CreateSectionGroupAsync(parentId, name, ct).ConfigureAwait(false), false, []);
+            }
+
+            // #233: create under the stand-in, then rename to the asked name, as the recipe proven live on 2026-11-15.
+            var id = await gateway.CreateSectionGroupAsync(parentId, first, ct).ConfigureAwait(false);
+            createdId = id;
+            try
+            {
+                var xml = HierarchyUpdate.Rename(HierarchyKind.SectionGroup, id, name);
+                HierarchyWriteSteps.EnsureSchemaValid(xml);
+                await gateway.UpdateHierarchyAsync(xml, ct).ConfigureAwait(false);
+            }
+            catch (OneNoteException ex)
+            {
+                // Never retryable: calling create_section_group again would make a second group under the next stand-in,
+                // since alreadyExisted matches the asked name, not the stand-in (#233 review).
+                throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, StandInKeptUserAction, retryable: false, userActionCoversUnknownOutcome: true);
+            }
+
+            return new ParentCreated(id, false, []);
+        }
+
+        /// <summary>Between 7 and 8, for a dotted group only: re-reads it and adds <c>readBackDiffers</c> when its name isn't the one sent.</summary>
+        public override async Task<ParentCreated> AfterCallAsync(ParentCreated result, CancellationToken ct)
+        {
+            if (result.Existed || standIn is null)
+            {
+                return result;
+            }
+
+            var xml = await gateway.GetHierarchyAsync(result.Id, HierarchyScope.Self, ct).ConfigureAwait(false);
+            var after = XmlReads.Readable(() => HierarchyTarget.Read(xml), "GetHierarchy");
+            return string.Equals(after.Name, name, StringComparison.Ordinal)
+                ? result
+                : result with
+                {
+                    Warnings = [new ToolWarning(
+                        ToolWarnings.ReadBackDiffers,
+                        $"Section group {result.Id} reads back with a name other than the one sent: OneNote changed or didn't apply it.",
+                        "Read it with get_hierarchy (scope self) to see the name OneNote kept.")],
+                };
+        }
+
+        /// <summary>The read-back threw: the group stands, with the warning <c>readBackFailed</c>.</summary>
+        public override ParentCreated AfterCallFailed(ParentCreated result, Exception exception)
+        {
+            var why = exception switch
+            {
+                OneNoteException one => one.Code.ToString(),
+                OperationCanceledException => "the write's deadline or a cancel",
+                _ => exception.GetType().Name,
+            };
+            return result with
+            {
+                Warnings = [new ToolWarning(
+                    ToolWarnings.ReadBackFailed,
+                    $"Section group {result.Id} was created and renamed, but it couldn't be re-read afterwards ({why}), so the name OneNote kept wasn't checked.",
+                    "Re-read it with get_hierarchy to check the change.")],
+            };
         }
     }
 

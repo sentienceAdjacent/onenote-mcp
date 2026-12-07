@@ -409,6 +409,32 @@ public sealed class UpdateHierarchyToolTests : IDisposable
         await AssertLockFreeAsync();
     }
 
+    [Theory]
+    [InlineData("A.B")]
+    [InlineData("Notes 2.0")]
+    [InlineData("v1.2")]
+    public async Task ADottedGroupName_CreateAndRenameAgree_OkLocally_NotSupportedOnOneDrive(string name)
+    {
+        // #233 (Phill, 2026-12-06, Q1 a, Q2): create_section_group gives rename_hierarchy_object's answer for a '.'.
+        Grant();
+        Grant(CloudPath, CloudId);
+        ApplyWrites();
+        var created = FakeGateway.CreatedGroupId(1);
+        Self(created, $"<one:SectionGroup {Ns} name=\"x\" ID=\"{created}\" path=\"C:\\notebooks\\A\\x\" lastModifiedTime=\"{Lmt}\" />");
+
+        Ok(await CreateGroupTool().CreateSectionGroup(NotebookId, name, Ct));
+        Ok(await RenameTool().RenameHierarchyObject(ArchiveId, name, Basis(Lmt), Ct));
+        Assert.Equal(2, gateway.UpdateHierarchyCalls.Count);
+        Assert.All(gateway.UpdateHierarchyCalls, sent => Assert.Equal(name, (string?)XElement.Parse(sent).Attribute("name")));
+
+        var create = Error(await CreateGroupTool().CreateSectionGroup(CloudId, name, Ct), "NotSupported");
+        var rename = Error(await RenameTool().RenameHierarchyObject(CloudGroupId, name, Basis(Lmt), Ct), "NotSupported");
+        Assert.Equal(rename.GetProperty("retryable").GetBoolean(), create.GetProperty("retryable").GetBoolean());
+        Assert.Single(gateway.CreateGroupCalls);
+        Assert.Equal(2, gateway.UpdateHierarchyCalls.Count);
+        await AssertLockFreeAsync();
+    }
+
     [Fact]
     public async Task RenameAProtectedSection_NeedsOnlyTheWriteGrant_AndItsEntryIsProtected()
     {
@@ -1340,6 +1366,16 @@ public sealed class UpdateHierarchyToolTests : IDisposable
     private static ToolRunner Runner() => new(NullLogger<ToolRunner>.Instance);
 
     private RenameHierarchyObjectTool RenameTool() => new(Runner(), UseCase());
+
+    /// <summary><c>create_section_group</c> on this test's gateway, settings and write lock (#233's agreement check).</summary>
+    private CreateSectionGroupTool CreateGroupTool() =>
+        new(Runner(), new CreateHierarchyUseCase(
+            gateway,
+            new WriteAccess(gateway, Store.Read),
+            new WritePipeline(writeLock, gateway, cache, Store.Read, TimeProvider.System),
+            Store.Read,
+            new SettingsWriter(Store, clock),
+            clock));
 
     private ReorderHierarchyChildrenTool ReorderTool() => new(Runner(), UseCase());
 

@@ -22,12 +22,11 @@ Only when the user asks for a new one. Nothing is journaled: a create only adds.
 
 **A section:** `mcp__plugin_onenote_desktop__create_section` with `parentId` = the notebook's or section group's ID and `name` as OneNote shows it (`.one` is added). Tell the user it's there; `meta.objectId` is its ID. With the warning `alreadyExisted`, a section of that name was already there: nothing was created, and `meta.objectId` is the existing one, so say so. A section group of that name in the same place is `InvalidArgument`: ask the user for another name.
 
-**A section group:** `mcp__plugin_onenote_desktop__create_section_group`, with the same arguments and rules. OneNote can't create a section group whose name has a `.` in it, so such a name is refused before anything is written (`InvalidArgument`). For a name like "v1.2":
+**A section group:** `mcp__plugin_onenote_desktop__create_section_group`, with the same arguments and rules. A name with a `.` in it (such as "v1.2") works in one call: OneNote can't create a group named with a `.` directly, so the server creates it under the name without the `.` and renames it to the name given straight away.
 
-1. Tell the user OneNote can't create a group named with a `.` directly, then create it without the `.` (such as "v12" or "v1-2").
-2. Ask whether you should rename it to "v1.2". If they decline, leave it as it is and tell them its name.
-3. If they agree, read the new group (`mcp__plugin_onenote_desktop__get_hierarchy`, `startNodeId` = its `meta.objectId`, `scope: self`) and rename it with `mcp__plugin_onenote_desktop__rename_hierarchy_object` to "v1.2" (recipe 2). OneNote keeps the `.` in a rename, and it survives a sync and a restart. It is a write straight after the create, so it may get `StaleWrite` once (see The basis).
-4. Check the result: with `readBackDiffers`, OneNote kept another name; tell the user, who can rename it in OneNote.
+- With the warning `readBackDiffers`, OneNote kept another name: tell the user, who can rename it in OneNote.
+- `NotSupported`: the notebook is stored on OneDrive, where the rename that adds the `.` never reaches OneDrive, so nothing was created. Ask the user to create it in OneNote, or whether a name without the `.` will do.
+- If the call fails after the create, the message names the new group's ID: it exists with the name without the `.`. Tell the user; with their OK, rename it (recipe 2) or delete it. With `outcomeUnknown: true`, re-read the parent first.
 
 **A notebook:** `mcp__plugin_onenote_desktop__create_notebook` with `name`. It shows the user a dialog to choose where it goes: a folder on this PC, or a folder of their personal OneDrive that holds an open notebook (offered only when there is one); the notebook gets a new folder named `name` there. `folder` (a folder on this PC, never a web address) only prefills the dialog: pass it only when the user named a place, and never pick or insist on one for them.
 
