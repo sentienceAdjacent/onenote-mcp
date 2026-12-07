@@ -44,7 +44,7 @@ public sealed class GuideZipTests(PackedGuide packed) : IClassFixture<PackedGuid
         return match.Groups["name"].Value;
     }
 
-    internal static (int ExitCode, string Output) RunPackScript(string outputDirectory, string? guideDirectory = null)
+    internal static (int ExitCode, string Output) RunPackScript(string outputDirectory, string? guideDirectory = null, string? pluginDirectory = null)
     {
         var start = new ProcessStartInfo("pwsh")
         {
@@ -61,6 +61,13 @@ public sealed class GuideZipTests(PackedGuide packed) : IClassFixture<PackedGuid
         {
             start.ArgumentList.Add("-GuideDirectory");
             start.ArgumentList.Add(guideDirectory);
+        }
+
+        if (pluginDirectory is not null)
+        {
+            start.ArgumentList.Add("-Plugin");
+            start.ArgumentList.Add("-PluginDirectory");
+            start.ArgumentList.Add(pluginDirectory);
         }
 
         using var process = Process.Start(start)!;
@@ -82,7 +89,7 @@ public sealed class GuideZipTests(PackedGuide packed) : IClassFixture<PackedGuid
     }
 
     /// <summary>What each zipped file must hold: the served guide, with SKILL.md's name line set to the skill's name.</summary>
-    private static Dictionary<string, string> ExpectedFiles()
+    internal static Dictionary<string, string> ExpectedFiles()
     {
         var name = SkillName();
         return GuideSkill.Files().ToDictionary(

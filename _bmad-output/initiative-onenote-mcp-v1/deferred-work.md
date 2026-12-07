@@ -704,3 +704,6 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-server-says-when-a-newer-version-is-out-plan.md`
   summary: The README, the guide skill and the keep-colours option description still say `/plugin configure onenote` after the plugin was renamed to `onenote-com-mcp` (#275).
   evidence: Pre-existing, seen while building #279: README's colours paragraph and SKILL.md's update_page_content row name `/plugin configure onenote`; the plugin's name is `onenote-com-mcp` (plugin.json). The #279 paragraph uses the new name.
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-desktop-users-get-the-guide-as-a-plugin-that-stays-current-plan.md`
+  summary: Add to CLAUDE.md's Build section that a version bump also runs `pwsh -File scripts/pack-guide.ps1 -Plugin`, so guide-plugin's manifest carries the new version (#278).
+  evidence: GuidePluginTests.Manifest_NamesTheSkill_AndCarriesTheReleaseVersion fails a bump PR that skips it; the README release steps say so, but CLAUDE.md is an agent-context file this build doesn't edit (quick review 2026-12-07, finding 3).
