@@ -724,6 +724,211 @@ public sealed class PageWriteSecurityTests : IDisposable
         Assert.Null(LinkTargetGate.Shown(new LinkTarget(LinkTargetKind.File, "C:\\a\u200B.docx"), Local));
     }
 
+    // --- Backlog 67: a local-looking link target that leads to the network through a link --------------------------------
+
+    private const string ThroughLinkMark = " (leads to a network location)";
+
+    private static bool AllLocal(string root) => false;
+
+    private static FakeLinks Links(params (string Link, string Target)[] hops) =>
+        new(hops.ToDictionary(h => h.Link, h => h.Target, StringComparer.OrdinalIgnoreCase));
+
+    [Fact]
+    public void LinkTargetGate_APlainLocalTarget_DoesNotAsk()
+    {
+        var links = Links();
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\n\S.one");
+
+        Assert.False(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\n\S.one", LinkTargetGate.Shown(target, AllLocal, links));
+    }
+
+    [Theory]
+    [InlineData(@"\\host\share")]
+    [InlineData(@"\??\UNC\host\share")]
+    [InlineData(@"\\?\UNC\host\share")]
+    [InlineData("//host/share")]
+    public void LinkTargetGate_ALinkToAShare_Asks_AndIsMarked_WithoutTouchingTheShare(string share)
+    {
+        var links = Links((@"C:\j", share));
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\j\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\j\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, links));
+        Assert.All(links.Asked, p => Assert.Equal(@"C:\j", p));
+    }
+
+    [Fact]
+    public void LinkTargetGate_AChainOfLinksToAShare_Asks_AndIsMarked_WithoutTouchingTheShare()
+    {
+        var links = Links((@"C:\a", @"C:\b"), (@"C:\b", @"\\host\s"));
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\a\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\a\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, links));
+        Assert.DoesNotContain(links.Asked, p => p.Contains("host", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void LinkTargetGate_ALinkToAnotherLocalFolder_DoesNotAsk()
+    {
+        var links = Links((@"C:\a", @"C:\b"));
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\a\n\S.one");
+
+        Assert.False(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\a\n\S.one", LinkTargetGate.Shown(target, AllLocal, links)); // as written, not resolved
+    }
+
+    [Fact]
+    public void LinkTargetGate_ALinkToAMappedOrUnknownDrive_Asks_AndIsMarked()
+    {
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\a\n\S.one");
+
+        // Z: reads as a mapped network drive: Canonical refuses the hop.
+        var mapped = new FakeLinks(new(StringComparer.OrdinalIgnoreCase) { [@"C:\a"] = @"Z:\x" }) { NetworkDrive = root => root == @"Z:\" };
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, mapped));
+        Assert.Equal(@"link to a OneNote notebook: C:\a\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, mapped));
+        Assert.DoesNotContain(mapped.Asked, p => p.StartsWith("Z:", StringComparison.OrdinalIgnoreCase));
+
+        // Z:'s type isn't known to be local (it may not exist): the resolved root fails the drive check.
+        static bool ZNotLocal(string root) => root.Equals(@"Z:\", StringComparison.OrdinalIgnoreCase);
+        var unknown = Links((@"C:\a", @"Z:\x"));
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, ZNotLocal, unknown));
+        Assert.Equal(@"link to a OneNote notebook: C:\a\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, ZNotLocal, unknown));
+    }
+
+    [Fact]
+    public void LinkTargetGate_AChainThroughADriveNotKnownToBeLocal_BackToALocalOne_Asks_AndIsMarked_WithoutTouchingThatDrive()
+    {
+        static bool ZNotLocal(string root) => root.Equals(@"Z:\", StringComparison.OrdinalIgnoreCase);
+        var links = Links((@"C:\a", @"Z:\x"), (@"Z:\x", @"C:\y"));
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\a\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, ZNotLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\a\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, ZNotLocal, links));
+        Assert.DoesNotContain(links.Asked, p => p.StartsWith("Z:", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(@"C:\b")] // a cycle with C:\b -> C:\a
+    [InlineData(@"\??\Volume{00000000-0000-0000-0000-000000000000}\x")] // a device target
+    public void LinkTargetGate_ALinkThatCantBeResolved_Asks_AndIsMarked_FailingClosed(string first)
+    {
+        var links = Links((@"C:\a", first), (@"C:\b", @"C:\a"));
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\a\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\a\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, links));
+        Assert.DoesNotContain(links.Asked, p => p.Contains("Volume", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void LinkTargetGate_MoreLinksThanTheHopCap_Ask_AndAreMarked()
+    {
+        var chain = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i <= FilePathGate.MaxLinkHops; i++)
+        {
+            chain[$@"C:\l{i}"] = $@"C:\l{i + 1}";
+        }
+
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\l0\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, new FakeLinks(chain)));
+        Assert.EndsWith(ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, new FakeLinks(chain)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LinkTargetGate_ATargetWithCharactersAPathCantHold_Asks_AndIsMarked()
+    {
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\n\a|b.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, Links()));
+        Assert.Equal(@"link to a OneNote notebook: C:\n\a|b.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, Links()));
+    }
+
+    [Fact]
+    public void LinkTargetGate_AReparsePointWithNoReadableTarget_Asks_AndIsMarked_WithoutReadingBelowIt()
+    {
+        // A cloud-files placeholder, an app execution alias or an unknown tag: .NET reads no link target for it (measured 2026-12-06).
+        var links = Links();
+        links.OtherReparsePoints.Add(@"C:\p");
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"C:\p\n\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a OneNote notebook: C:\p\n\S.one" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, links));
+        Assert.DoesNotContain(links.Asked, p => p.StartsWith(@"C:\p\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void LinkTargetGate_AReparsePointOnTheRealFileSystem_IsSeen_AndAPlainFolderIsNot()
+    {
+        var folder = Directory.CreateDirectory(temp.Combine("plain-folder")).FullName;
+
+        Assert.False(FilePathGate.FileSystem.IsReparsePoint(folder));
+        Assert.False(FilePathGate.FileSystem.IsReparsePoint(temp.Combine("missing")));
+        var link = temp.Combine("rp-junction");
+        using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{folder}\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!)
+        {
+            mklink.WaitForExit();
+            Assert.Equal(0, mklink.ExitCode);
+        }
+
+        try
+        {
+            Assert.True(FilePathGate.FileSystem.IsReparsePoint(link));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
+    public void LinkTargetGate_AFileLinkThroughALinkToAShare_StillAsks_AndIsNowMarked()
+    {
+        var links = Links((@"C:\j", @"\\host\share"));
+        var target = new LinkTarget(LinkTargetKind.File, @"C:\j\a.docx");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, AllLocal, links));
+        Assert.Equal(@"link to a file: C:\j\a.docx" + ThroughLinkMark, LinkTargetGate.Shown(target, AllLocal, links));
+        Assert.DoesNotContain(links.Asked, p => p.Contains("host", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void LinkTargetGate_ANetworkDriveKeepsItsOwnMark_AndIsNeverResolved()
+    {
+        var links = Links((@"Z:\a", @"\\host\share"));
+        var target = new LinkTarget(LinkTargetKind.OneNote, @"Z:\a\S.one");
+
+        Assert.True(LinkTargetGate.NeedsConfirmation(target, root => root == @"Z:\", links));
+        Assert.Equal(@"link to a OneNote notebook: Z:\a\S.one (network drive)", LinkTargetGate.Shown(target, root => root == @"Z:\", links));
+        Assert.Empty(links.Asked);
+    }
+
+    [Fact]
+    public void LinkTargetGate_ALocalJunctionToALocalFolder_DoesNotAsk()
+    {
+        var folder = Directory.CreateDirectory(temp.Combine("junction-target")).FullName;
+        var link = temp.Combine("junction-link");
+        using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{folder}\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!)
+        {
+            mklink.WaitForExit();
+            Assert.Equal(0, mklink.ExitCode);
+        }
+
+        try
+        {
+            var target = new LinkTarget(LinkTargetKind.OneNote, Path.Combine(link, "n", "S.one"));
+
+            Assert.False(LinkTargetGate.NeedsConfirmation(target));
+            Assert.Equal("link to a OneNote notebook: " + target.Path, LinkTargetGate.Shown(target));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
     [Fact]
     public void HtmlProblems_CountsNewBlocksAndReferences_ButNotUnchangedOnesOnTheSameElement()
     {
@@ -785,6 +990,16 @@ public sealed class PageWriteSecurityTests : IDisposable
     private sealed class FakeLinks(Dictionary<string, string> links) : FilePathGate.ILinkReader
     {
         public List<string> Asked { get; } = [];
+
+        /// <summary>Drive roots (<c>X:\</c>) that read as mapped network drives; none by default, so tests don't depend on this machine's drives.</summary>
+        public Func<string, bool> NetworkDrive { get; init; } = _ => false;
+
+        public bool IsNetworkDrive(string root) => NetworkDrive(root);
+
+        /// <summary>Paths that are reparse points with no target the reader can name (a cloud-files placeholder, an unknown tag).</summary>
+        public HashSet<string> OtherReparsePoints { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool IsReparsePoint(string path) => OtherReparsePoints.Contains(path) || links.ContainsKey(path);
 
         public string? ImmediateTarget(string path)
         {
