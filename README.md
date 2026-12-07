@@ -463,8 +463,8 @@ Issues and pull requests are welcome. Every pull request needs the contributor a
 `.github/workflows/release.yml` then:
 
 - refuses the tag unless it is exactly `v<Version>` and its commit is on `main`, before building anything. It also refuses a version that already has a release;
-- reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing);
-- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote.mcpb`, and a `.sha256` for each. It downloads them back and checks the hashes.
+- reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing), and packs the desktop guide skill with `scripts/pack-guide.ps1`;
+- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote.mcpb`, the guide skill `onenote-com-mcp-guide.zip`, and a `.sha256` for each. It downloads them back and checks the hashes.
 
 **Then pin the catalog:** run the `sync` workflow in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins) with `gh workflow run sync -R sentienceAdjacent/plugins`. Its daily run is only a backstop: GitHub pauses scheduled workflows in a public repo after 60 days without activity (re-enable it from the Actions tab). It checks the new zip against its `.sha256` and commits the pin to that repo's `main`. The pin only moves forward by semver, so an older release never replaces a newer one.
 
