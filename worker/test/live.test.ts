@@ -435,9 +435,14 @@ describe('cached()', () => {
     const kv = new FakeKV();
     kv.store.set('cache:k', JSON.stringify({ v: 1, saved: '2026-12-06T00:00:00Z', data: 'old' }));
     const deps = { kv: kv as unknown as KVNamespace, origin, now: () => Date.parse('2026-12-07T00:00:00Z'), staleOn: isOutage };
+    const seed = () => kv.store.set('cache:k', JSON.stringify({ v: 1, saved: '2026-12-06T00:00:00Z', data: 'old' }));
     for (const status of [401, 403, 404, 429]) {
+      seed();
       await expect(cached('k', async () => { throw new GitHubError(status); }, deps)).rejects.toBeInstanceOf(GitHubError);
+      // A refused answer also drops the copy, so a later outage can't serve it.
+      expect(kv.store.has('cache:k')).toBe(false);
     }
+    seed();
     for (const status of [0, 500, 503]) {
       expect(await cached('k', async () => { throw new GitHubError(status); }, deps)).toMatchObject({ stale: true });
     }
@@ -595,6 +600,39 @@ describe('GET /api/report/<n>', () => {
     const response = await call('/api/report/12', makeEnv(kv));
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: 'unavailable' });
+  });
+
+  it('a 403 on a report deletes its stored copy, so a later 503 gives 502', async () => {
+    const kv = new FakeKV();
+    let phase: 'ok' | 'refused' | 'down' = 'ok';
+    mockGitHub(
+      routes(() =>
+        phase === 'ok'
+          ? Response.json(issue(12, ['from-site']))
+          : new Response('x', { status: phase === 'refused' ? 403 : 503 }),
+      ),
+    );
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(200);
+    expect(kv.store.has('cache:report:12')).toBe(true);
+    cache.store.clear();
+    phase = 'refused';
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(502);
+    expect(kv.store.has('cache:report:12')).toBe(false);
+    phase = 'down';
+    expect((await call('/api/report/12', makeEnv(kv))).status).toBe(502);
+  });
+
+  it('a list keeps its stored copy on a 403', async () => {
+    const kv = new FakeKV();
+    let refused = false;
+    mockGitHub({ ['/repos/' + REPO + '/issues']: () => (refused ? new Response('x', { status: 403 }) : Response.json([issue(1, ['bug'])])) });
+    expect((await call('/api/issues?list=bugs', makeEnv(kv))).status).toBe(200);
+    cache.store.clear();
+    refused = true;
+    const response = await call('/api/issues?list=bugs', makeEnv(kv));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ stale: true });
+    expect(kv.deletes).toEqual([]);
   });
 
   it('a report that became not found is not served stale on a later outage', async () => {

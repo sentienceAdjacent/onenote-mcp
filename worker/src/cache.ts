@@ -177,7 +177,13 @@ export async function cached<T>(key: string, load: Loader<T>, deps: CacheDeps): 
   try {
     data = await load();
   } catch (error) {
-    if (!isUpstreamFailure(error) || !(deps.staleOn ?? isUpstreamFailure)(error)) throw error;
+    if (!isUpstreamFailure(error)) throw error;
+    if (!(deps.staleOn ?? isUpstreamFailure)(error)) {
+      // GitHub answered, but not with the content (for reports, a 4xx: access or visibility changed).
+      // Drop the old copy so a later outage can't bring it back.
+      await deleteStored(deps.kv, key);
+      throw error;
+    }
     const stored = await readStored(deps.kv, key, now);
     if (stored) return { found: true, data: stored.data as T, updated: stored.saved, stale: true };
     throw error;

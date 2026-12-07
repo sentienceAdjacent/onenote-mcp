@@ -111,8 +111,9 @@ Security review (coordinator, 2026-12-07, PR open). Verdict: medium, real: a rep
 | S1 | `cache.ts` `cached()`: a not-found load leaves `cache:<key>` in KV | medium | the null branch only wrote the Cache API; the next upstream failure read KV and returned the old report | patch: a not-found result deletes the KV copy; tests in `live.test.ts` (cached() and an ok, gone, down report sequence) |
 | S2 | A stored copy had no age limit | medium | `readStored` returned any v1 copy however old | patch: `STALE_MAX_MS` = 7 days; an older copy is deleted and not served; boundary test |
 | S3 | Reports fell back to stale on any upstream failure, 4xx included | medium | 401/403/429 from the token mint or the issue read meant the copy was served after access or visibility changed | patch: `CacheDeps.staleOn`; reports pass `isOutage` (GitHub 5xx or network `GitHubError(0)` only); lists keep the wider rule; tests for 401/403/404/429 vs 0/500/503 |
+| S4 | `cached()`: a report load refused by `staleOn` (a non-outage 4xx) rethrew but left the KV copy, so a later outage could still serve it | medium | after a 403 the copy stayed under `cache:report:<n>`; the next 503 would return it stale | patch: an upstream error that `staleOn` rejects deletes the stored copy before rethrowing; lists are unaffected (their `staleOn` is the default). Tests: a 403 deletes the report copy and the next 503 gives 502; a list keeps its copy on a 403 |
 
-Checks after the patch: `npm test` in `worker/` 96/96, `npx tsc --noEmit` clean.
+Checks after the patch: `npm test` in `worker/` 96/96, `npx tsc --noEmit` clean. After S4: 98/98, `tsc` clean.
 
 ## Design Notes
 
