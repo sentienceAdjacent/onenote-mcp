@@ -110,4 +110,26 @@ public sealed class ToolErrorsTests
         Assert.True(error.Retryable);
         Assert.Equal("Start OneNote desktop, then retry.", error.UserAction);
     }
+    [Fact]
+    public void OutcomeUnknown_KeepsTheSharedUserAction_OverAnExceptionsOwn_UnlessItCoversTheUnknownOutcome()
+    {
+        // AD-9: a mapped or check-specific userAction (such as "Restart OneNote, then retry.") still gives way to the
+        // shared re-read advice on an unknown outcome.
+        var plain = ToolErrors.From(new OneNoteException(ErrorCode.ComUnavailable, "m", outcomeUnknown: true, userAction: "Restart OneNote, then retry."), OperationClass.Create);
+        Assert.Equal(ToolErrors.OutcomeUnknownUserAction, plain.UserAction);
+
+        // #233 (Phill, 2026-12-06): a write's own advice written for the unknown outcome too wins.
+        var own = ToolErrors.From(new OneNoteException(ErrorCode.ComUnavailable, "m", outcomeUnknown: true, userAction: "own advice", retryable: false, userActionCoversUnknownOutcome: true), OperationClass.Create);
+        Assert.Equal("own advice", own.UserAction);
+        Assert.False(own.Retryable);
+        Assert.True(own.OutcomeUnknown);
+
+        // The flag without a userAction falls back to the shared text.
+        var empty = ToolErrors.From(new OneNoteException(ErrorCode.Timeout, "m", outcomeUnknown: true, userActionCoversUnknownOutcome: true), OperationClass.Create);
+        Assert.Equal(ToolErrors.OutcomeUnknownUserAction, empty.UserAction);
+
+        // Without an unknown outcome the flag changes nothing.
+        var known = ToolErrors.From(new OneNoteException(ErrorCode.ModalDialogOpen, "m", userAction: "own advice", userActionCoversUnknownOutcome: true), OperationClass.Create);
+        Assert.Equal("own advice", known.UserAction);
+    }
 }

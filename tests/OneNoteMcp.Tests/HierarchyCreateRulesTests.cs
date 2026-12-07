@@ -55,6 +55,34 @@ public sealed class HierarchyCreateRulesTests
         Assert.Equal(ok, SectionFileNames.NameProblem(name) is null);
 
     [Theory]
+    [InlineData("Notes 2.0", "", "Notes 20")]
+    [InlineData("A.B.C", "", "ABC")]
+    [InlineData("Notes 2.0", "notes 20", "Notes 20 2")]
+    [InlineData("Notes 2.0", "Notes 20|NOTES 20 2", "Notes 20 3")]
+    [InlineData("CO.N", "", "CON 2")]
+    [InlineData("A .B", "", "A B")]
+    public void GroupStandIn_DropsEveryDot_ThenTakesTheFirstFreeNumber(string name, string taken, string expected)
+    {
+        // #233 Q3. A reserved device name (CO.N -> CON) is skipped like a taken one.
+        var used = taken.Split('|', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(expected, SectionFileNames.GroupStandIn(name, used.Contains));
+    }
+
+    [Fact]
+    public void GroupStandIn_ForALongName_StaysWithinTheLimit()
+    {
+        var name = new string('a', SectionFileNames.MaxNameLength - 2) + ".b";
+        var stem = name.Replace(".", string.Empty, StringComparison.Ordinal);
+
+        var standIn = SectionFileNames.GroupStandIn(name, n => n == stem);
+
+        Assert.NotNull(standIn);
+        Assert.True(standIn.Length <= SectionFileNames.MaxNameLength);
+        Assert.EndsWith(" 2", standIn, StringComparison.Ordinal);
+        Assert.Null(SectionFileNames.NameProblem(standIn));
+    }
+
+    [Theory]
     [InlineData("a/b")]
     [InlineData("CON")]
     [InlineData("OneNote_RecycleBin")]
