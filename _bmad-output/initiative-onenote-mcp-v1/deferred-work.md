@@ -704,3 +704,6 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-server-says-when-a-newer-version-is-out-plan.md`
   summary: The README, the guide skill and the keep-colours option description still say `/plugin configure onenote` after the plugin was renamed to `onenote-com-mcp` (#275).
   evidence: Pre-existing, seen while building #279: README's colours paragraph and SKILL.md's update_page_content row name `/plugin configure onenote`; the plugin's name is `onenote-com-mcp` (plugin.json). The #279 paragraph uses the new name.
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-permissions-undo-limits-and-troubleshooting-pages-plan.md`
+  summary: Check which button labels Claude Code shows on the read-grant dialog (it has a lifetime list), and correct the Permissions page picture if they aren't Accept and Decline.
+  evidence: Unverified, medium if wrong. Accept/Decline was seen only for field-less asks (spike-in-chat-form-safety-findings.md check 7); entry 12's live check 3 calls the read dialog "Allow/Deny plus the lifetime list". One look at the read dialog in Claude Code settles it.
