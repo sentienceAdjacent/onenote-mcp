@@ -143,3 +143,13 @@ After the patches (2026-12-06): build 0 warnings, 0 errors; unit tests 6528 pass
 
 **Manual checks (hitl, Phill):**
 - Claude Code with the new zip: tool list and `/skills` as in the criteria; desktop app: install the renamed `.mcpb` and call `get_hierarchy`. Record the result, dated, here.
+
+## Live check results (2026-12-07, Phill)
+
+- **Claude Code with the renamed plugin zip (`--plugin-dir`).**
+  - Pass: `/skills` listed `onenote-com-mcp:guide` (locked by plugin).
+  - Pass: the tool list showed 37 tools with the prefix `mcp__plugin_onenote-com-mcp_desktop__`. The longest, `mcp__plugin_onenote-com-mcp_desktop__get_web_hyperlink_to_object`, is 64 characters.
+  - Pass: calling that 64-character tool on a local test page succeeded and returned the expected `webLinkUnavailable` warning. So Claude Code accepts a 64-character name.
+- **Claude desktop app with `onenote-com-mcp.mcpb`.**
+  - Pass: listing the notebooks called Get hierarchy and returned the notebook list.
+  - Pass: the extension folder is `local.mcpb.sentienceadjacent.onenote-com-mcp`, which matches the inferred ID and the README's purge paths.
