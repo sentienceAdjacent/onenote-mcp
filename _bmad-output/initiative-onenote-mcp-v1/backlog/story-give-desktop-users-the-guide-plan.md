@@ -121,3 +121,9 @@ Pass 1 (quick lens, one reviewer): 0 high, 0 medium, 4 low, 1 false, 1 maybe-fal
 
 **Manual checks (hitl, Phill):**
 - In the Claude desktop app with the `.mcpb` installed and code execution on, upload the zip under Customize > Skills; in a new chat ask "list my OneNote notebooks" then "how do I undo a page change?": the skill shows as loaded, and Claude names `restore_from_journal` from the guide. Record the result, dated, here.
+
+## Live check results (2026-12-06, Phill, Claude desktop app)
+
+1. Uploaded onenote-com-mcp-guide.zip: the app lists "Onenote com mcp guide" holding the onenote-com-mcp-guide skill. Pass.
+2. A read of a test page through the .mcpb extension worked and the answer was correct. Pass.
+3. Asked what to do before a permanent delete: the answer came from the guide (ask in the chat first, read with get_page_content and pass meta.basis, the dialog or permission form, the journal's 30 days, bare tool names). Pass.
