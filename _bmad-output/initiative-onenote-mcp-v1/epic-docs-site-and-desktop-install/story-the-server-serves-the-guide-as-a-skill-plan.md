@@ -132,3 +132,11 @@ Pass 1 (quick lens, two reviewers: A code and tests, B guide and docs): 2 medium
 3. Without the plugin, same session: ask Claude to permanently delete a test page (then Cancel in the dialog): Claude calls `permanently_delete_hierarchy_object` under the server's own prefix, found from the bare name in the guide, and asks in the chat first.
 4. With the plugin: `claude --plugin-dir dist/onenote-<ver>-win-x64.zip`, with onenote-dev removed; `/skills` lists only `onenote:guide`.
 5. Stop the old OneNoteMcp.exe after each re-point; record results, dated, in Implementation Notes.
+
+## Live check results (2026-12-06, Phill)
+
+1. Without the plugin (onenote-dev on this build, interactive Claude Code): `/skills` listed `onenote-dev:guide` as an MCP skill. Asked "how do I permanently delete a OneNote page?", Claude answered with OneNote's own menus from memory (the wording reads as a UI question); check 3 shows the skill loading for OneNote work. Pass.
+2. Instructions quoted word for word: whole text arrived, none cut. Pass.
+3. Asked to permanently delete a test page: Claude loaded `onenote-dev:guide` itself, read `skill://guide/references/hierarchy-writes.md` from the server, asked in the chat first, then the server's one-click dialog appeared in the terminal; Decline gave `PermanentDeleteNotGranted` and nothing was deleted. Pass. Minor: after the refusal Claude guessed the confirmation "may open behind other windows", wording not in the server or guide.
+4. With the plugin (`claude --plugin-dir` on this build's zip, onenote-dev removed): `/skills` listed only `onenote:guide`; the process list showed the zip's 0.13.0-rc.1 OneNoteMcp.exe running under that session, so the plugin's server held back its own copy. Pass.
+5. onenote-dev re-pointed back after the checks.
