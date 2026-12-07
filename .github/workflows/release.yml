@@ -23,6 +23,9 @@ env:
   # Semver, optionally with a prerelease suffix; no build metadata. Keep in sync with
   # scripts/pack-plugin.ps1 (PluginPackagingTests checks both, and the props, against this).
   VERSION_PATTERN: '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+  # The desktop guide skill's name: its folder and the asset <name>.zip. Keep in sync with $SkillName in
+  # scripts/pack-guide.ps1 (GuideZipTests checks it).
+  GUIDE_NAME: onenote-com-mcp-guide
 
 jobs:
   build:
@@ -98,6 +101,10 @@ jobs:
       - name: Pack desktop extension
         run: pwsh -NoProfile -File scripts/pack-mcpb.ps1
 
+      # The guide as a skill desktop-app users upload (#251), from the same plugin/skills/guide files.
+      - name: Pack the desktop guide
+        run: pwsh -NoProfile -File scripts/pack-guide.ps1
+
       # The assets: the zip and its .sha256 from the pack script, the bare exe that is inside the
       # zip, and a .sha256 for it, and onenote.mcpb and its .sha256 from pack-mcpb.ps1. Every hash is
       # of these bytes; nothing is rebuilt after this.
@@ -124,6 +131,17 @@ jobs:
           "zip-sha256=$zipHash" >> $env:GITHUB_OUTPUT
           "mcpb-sha256=$mcpbHash" >> $env:GITHUB_OUTPUT
           Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Add the desktop guide to the release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zipName = "$env:GUIDE_NAME.zip"
+          Copy-Item "dist/$zipName", "dist/$zipName.sha256" dist/release
+          $hash = (Get-FileHash -Algorithm SHA256 (Join-Path dist/release $zipName)).Hash.ToLowerInvariant()
+          $recorded = ((Get-Content -Raw (Join-Path dist/release "$zipName.sha256")) -split '\s+')[0]
+          if ($recorded -cne $hash) { throw "The pack script's $zipName.sha256 ($recorded) does not match the zip ($hash)." }
+          Get-ChildItem dist/release | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
@@ -156,7 +174,7 @@ jobs:
       - name: Verify the assets against their .sha256 files
         working-directory: assets
         run: |
-          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote.mcpb.sha256
+          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
           test "$(sha256sum onenote.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
 
@@ -175,7 +193,8 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
           gh release create "$TAG" "${flags[@]}" \
             "$ZIP" "$ZIP.sha256" OneNoteMcp.exe OneNoteMcp.exe.sha256 \
-            onenote.mcpb onenote.mcpb.sha256
+            onenote.mcpb onenote.mcpb.sha256 \
+            "$GUIDE_NAME.zip" "$GUIDE_NAME.zip.sha256"
 
       # Hash what ships: download what GitHub now serves and check it against the hashes.
       - name: Verify the published assets
@@ -183,6 +202,6 @@ jobs:
           mkdir served
           gh release download "$TAG" --dir served
           cd served
-          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote.mcpb.sha256
+          sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
           test "$(sha256sum onenote.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
