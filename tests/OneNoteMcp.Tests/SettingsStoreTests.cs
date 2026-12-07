@@ -23,6 +23,7 @@ public sealed class SettingsStoreTests : IDisposable
     {
         Assert.False(s.AllowSilentActivation);
         Assert.True(s.KeepColoursInDarkMode);
+        Assert.Equal(s.Status is not (SettingsStatus.Invalid or SettingsStatus.NewerSchema), s.UpdateCheck); // #279: an unusable file fails closed
         Assert.Equal(Timeouts.Default, s.Timeouts);
         Assert.Equal(JournalSettings.Default(), s.Journal);
         Assert.Equal(ResultSettings.Default, s.Results);
@@ -240,6 +241,116 @@ public sealed class SettingsStoreTests : IDisposable
         });
 
         Assert.False(store.Read().KeepColoursInDarkMode);
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion": 1}""", true)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": true}""", true)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false}""", false)]
+    public void UpdateCheck_IsOnWhenMissing_AndReadAsWritten(string json, bool expected)
+    {
+        // #279 (AD-10): a boolean, true when missing.
+        var s = ReadWith(json);
+
+        Assert.Equal(SettingsStatus.Ok, s.Status);
+        Assert.Equal(expected, s.UpdateCheck);
+    }
+
+    [Fact]
+    public void UpdateCheck_NotABoolean_MakesTheFileInvalid()
+    {
+        var s = ReadWith("""{"schemaVersion": 1, "updateCheck": "no"}""");
+
+        Assert.Equal(SettingsStatus.Invalid, s.Status);
+        Assert.Equal("updateCheck: must be true or false", s.Reason);
+        Assert.False(s.UpdateCheck);
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false, "timeouts": 5}""", null, false)]
+    [InlineData("""{"schemaVersion": 2, "updateCheck": true}""", null, false)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false, "timeouts": 5}""", "true", true)]
+    [InlineData("""{"schemaVersion": 2}""", "false", false)]
+    [InlineData("""{"schemaVersion": 2}""", "TRUE", true)]
+    public void UpdateCheck_UnusableFile_FailsClosed_UnlessTheVariableIsSet(string json, string? variable, bool expected)
+    {
+        var s = ReadWithUpdateCheckVariable(json, variable);
+
+        Assert.NotEqual(SettingsStatus.Ok, s.Status);
+        Assert.Equal(expected, s.UpdateCheck);
+    }
+
+    private SettingsSnapshot ReadWithUpdateCheckVariable(string? json, string? updateCheck)
+    {
+        if (json is not null)
+        {
+            File.WriteAllText(SettingsPath, json);
+        }
+
+        return new SettingsStore(SettingsPath, getEnvironmentVariable: name => name == SettingsStore.UpdateCheckVariable ? updateCheck : null).Read();
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(null, "", true)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false}""", null, false)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false}""", "  ", false)]
+    [InlineData(null, "false", false)]
+    [InlineData(null, " FALSE ", false)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false}""", "true", true)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": true}""", "false", false)]
+    public void UpdateCheckVariable_WinsWhenSet_ElseTheFileDecides(string? json, string? updateCheck, bool expected)
+    {
+        var s = ReadWithUpdateCheckVariable(json, updateCheck);
+
+        Assert.Equal(expected, s.UpdateCheck);
+        Assert.Null(s.EnvironmentWarning);
+        Assert.True(s.KeepColoursInDarkMode);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("""{"schemaVersion": 1, "updateCheck": false}""", false)]
+    public void UpdateCheckVariable_Invalid_IsIgnored_WithAWarningNamingIt(string? json, bool expected)
+    {
+        foreach (var invalid in new[] { "yes", "1", "off" })
+        {
+            var s = ReadWithUpdateCheckVariable(json, invalid);
+
+            Assert.Equal(expected, s.UpdateCheck);
+            Assert.Equal($"{SettingsStore.UpdateCheckVariable}: must be true or false, so it was ignored", s.EnvironmentWarning);
+        }
+    }
+
+    [Fact]
+    public void BothVariablesInvalid_TheWarningNamesBoth()
+    {
+        var s = new SettingsStore(SettingsPath, getEnvironmentVariable: name => name switch
+        {
+            SettingsStore.KeepColoursVariable => "maybe",
+            SettingsStore.UpdateCheckVariable => "yes",
+            _ => null,
+        }).Read();
+
+        Assert.True(s.KeepColoursInDarkMode);
+        Assert.True(s.UpdateCheck);
+        Assert.Equal(
+            $"{SettingsStore.KeepColoursVariable}: must be true or false, so it was ignored; {SettingsStore.UpdateCheckVariable}: must be true or false, so it was ignored",
+            s.EnvironmentWarning);
+    }
+
+    [Fact]
+    public void FromEnvironment_ReadsTheUpdateCheckVariable()
+    {
+        var path = SettingsPath;
+        var store = SettingsStore.FromEnvironment(name => name switch
+        {
+            SettingsStore.PathOverrideVariable => path,
+            SettingsStore.UpdateCheckVariable => "false",
+            _ => null,
+        });
+
+        Assert.False(store.Read().UpdateCheck);
     }
 
     [Fact]

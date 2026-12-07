@@ -56,12 +56,25 @@ public sealed class McpbPackagingTests
         var env = McpConfig().GetProperty("env");
         Assert.Equal("${user_config.keep_colours_in_dark_mode}", env.GetProperty(Core.Settings.SettingsStore.KeepColoursVariable).GetString());
         Assert.False(env.TryGetProperty(Server.GuideSkill.PluginVariable, out _), $"{Manifest} must not set {Server.GuideSkill.PluginVariable}.");
-        Assert.Equal([Core.Settings.SettingsStore.KeepColoursVariable], env.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal([Core.Settings.SettingsStore.KeepColoursVariable, Core.Settings.SettingsStore.UpdateCheckVariable], env.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
 
         // Default true: the desktop app then passes "true" rather than a value the server warns about (entry 3, Design Notes).
         var option = ReadJson(Manifest).GetProperty("user_config").GetProperty("keep_colours_in_dark_mode");
         Assert.Equal("boolean", option.GetProperty("type").GetString());
         Assert.True(option.GetProperty("default").GetBoolean());
+    }
+
+    [Fact]
+    public void Manifest_PassesTheUpdateCheckSwitch_OnByDefault()
+    {
+        // #279: a switch with default true, so the desktop app passes "true" or "false", never a value the server warns about.
+        Assert.Equal("${user_config.update_check}", McpConfig().GetProperty("env").GetProperty(Core.Settings.SettingsStore.UpdateCheckVariable).GetString());
+        var option = ReadJson(Manifest).GetProperty("user_config").GetProperty("update_check");
+        Assert.Equal("boolean", option.GetProperty("type").GetString());
+        Assert.True(option.GetProperty("default").GetBoolean());
+        Assert.False(option.GetProperty("required").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(option.GetProperty("title").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(option.GetProperty("description").GetString()));
     }
 
     [Fact]

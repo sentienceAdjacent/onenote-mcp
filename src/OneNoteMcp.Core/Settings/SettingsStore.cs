@@ -11,7 +11,7 @@ namespace OneNoteMcp.Core.Settings;
 /// </summary>
 public sealed class SettingsStore
 {
-    /// <summary>Test-only override of the settings file path (Conventions: env vars only for test overrides of paths; <see cref="KeepColoursVariable"/> is the one exception, AD-10).</summary>
+    /// <summary>Test-only override of the settings file path (Conventions: env vars only for test overrides of paths; <see cref="KeepColoursVariable"/> and <see cref="UpdateCheckVariable"/> are the two exceptions, AD-10).</summary>
     public const string PathOverrideVariable = "ONENOTE_MCP_SETTINGS_PATH";
 
     /// <summary>
@@ -20,6 +20,13 @@ public sealed class SettingsStore
     /// is ignored and reported in <see cref="SettingsSnapshot.EnvironmentWarning"/>. Read at every <see cref="Read"/>.
     /// </summary>
     public const string KeepColoursVariable = "ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE";
+
+    /// <summary>
+    /// The plugin's and the desktop extension's option for `updateCheck` (AD-10, AD-22; #279), read as
+    /// <see cref="KeepColoursVariable"/> is: `true` or `false` wins over the file, unset or empty leaves the file in charge,
+    /// anything else is ignored and reported in <see cref="SettingsSnapshot.EnvironmentWarning"/>.
+    /// </summary>
+    public const string UpdateCheckVariable = "ONENOTE_MCP_UPDATE_CHECK";
 
     private readonly Func<string, string?> getEnvironmentVariable;
 
@@ -39,7 +46,7 @@ public sealed class SettingsStore
     /// (<see cref="Writes.OpenedCopies.DefaultFolder"/>). Not a <c>settings.json</c> setting.
     /// </param>
     /// <param name="getEnvironmentVariable">
-    /// Where <see cref="KeepColoursVariable"/> is read at every <see cref="Read"/>; null is this process's environment.
+    /// Where <see cref="KeepColoursVariable"/> and <see cref="UpdateCheckVariable"/> are read at every <see cref="Read"/>; null is this process's environment.
     /// </param>
     /// <param name="legacy">
     /// The folders used before the move (AD-10 Where the files live), or null for none, as when
@@ -90,6 +97,13 @@ public sealed class SettingsStore
     {
         var snapshot = ReadFile(Path);
         snapshot.OpenedCopies = OpenedCopiesFolder;
+
+        // #279 (AD-10): an unusable file may hold "updateCheck": false, so the check fails closed; the variable still wins.
+        if (snapshot.Status is SettingsStatus.Invalid or SettingsStatus.NewerSchema)
+        {
+            snapshot.UpdateCheck = false;
+        }
+
         ApplyEnvironment(snapshot);
         ApplyLocations(snapshot);
         return snapshot;
@@ -154,26 +168,46 @@ public sealed class SettingsStore
     }
 
     /// <summary>
-    /// <see cref="KeepColoursVariable"/> over the file (Phill, 2026-12-03, backlog 63 Q1): a set option wins whatever the
-    /// file says or whether it could be read; unset or empty changes nothing; anything else changes nothing and sets
-    /// <see cref="SettingsSnapshot.EnvironmentWarning"/>, which names the variable and never quotes its value.
+    /// <see cref="KeepColoursVariable"/> (Phill, 2026-12-03, backlog 63 Q1) and <see cref="UpdateCheckVariable"/> (#279) over
+    /// the file: a set option wins whatever the file says or whether it could be read; unset or empty changes nothing;
+    /// anything else changes nothing and adds to <see cref="SettingsSnapshot.EnvironmentWarning"/>, which names each ignored
+    /// variable and never quotes its value.
     /// </summary>
     private void ApplyEnvironment(SettingsSnapshot snapshot)
     {
-        var value = getEnvironmentVariable(KeepColoursVariable)?.Trim();
-        if (string.IsNullOrEmpty(value))
-        {
-            return;
-        }
-
-        if (bool.TryParse(value, out var keep))
+        var ignored = new List<string>();
+        if (EnvironmentBool(KeepColoursVariable, ignored) is { } keep)
         {
             snapshot.KeepColoursInDarkMode = keep;
         }
-        else
+
+        if (EnvironmentBool(UpdateCheckVariable, ignored) is { } check)
         {
-            snapshot.EnvironmentWarning = $"{KeepColoursVariable}: must be true or false, so it was ignored";
+            snapshot.UpdateCheck = check;
         }
+
+        if (ignored.Count > 0)
+        {
+            snapshot.EnvironmentWarning = string.Join("; ", ignored);
+        }
+    }
+
+    /// <summary>The variable as `true` or `false` (case and surrounding spaces ignored), or null when unset, empty or invalid; an invalid one is added to <paramref name="ignored"/>.</summary>
+    private bool? EnvironmentBool(string variable, List<string> ignored)
+    {
+        var value = getEnvironmentVariable(variable)?.Trim();
+        if (string.IsNullOrEmpty(value))
+        {
+            return null;
+        }
+
+        if (bool.TryParse(value, out var parsed))
+        {
+            return parsed;
+        }
+
+        ignored.Add($"{variable}: must be true or false, so it was ignored");
+        return null;
     }
 
     private SettingsSnapshot ReadFile(string path)
@@ -243,6 +277,7 @@ public sealed class SettingsStore
 
         var allowSilentActivation = ReadAllowSilentActivation(root);
         var keepColoursInDarkMode = ReadKeepColoursInDarkMode(root);
+        var updateCheck = ReadUpdateCheck(root);
         var timeouts = ReadTimeouts(root);
         var journal = ReadJournal(root, defaultJournal);
         var results = ReadResults(root);
@@ -279,7 +314,7 @@ public sealed class SettingsStore
         }
 
         return new SettingsSnapshot(
-            path, SettingsStatus.Ok, reason: null, allowSilentActivation, timeouts, journal, results, search, exportRoots, grants, readGrants: readGrants, notebookEntries: notebooks, keepColoursInDarkMode: keepColoursInDarkMode);
+            path, SettingsStatus.Ok, reason: null, allowSilentActivation, timeouts, journal, results, search, exportRoots, grants, readGrants: readGrants, notebookEntries: notebooks, keepColoursInDarkMode: keepColoursInDarkMode, updateCheck: updateCheck);
     }
 
     /// <summary>
@@ -407,6 +442,22 @@ public sealed class SettingsStore
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             _ => throw new InvalidSettingException("keepColoursInDarkMode: must be true or false"),
+        };
+    }
+
+    /// <summary>`updateCheck` (AD-10, AD-22; #279): a boolean, true when missing; anything else makes the file invalid.</summary>
+    private static bool ReadUpdateCheck(JsonElement root)
+    {
+        if (!root.TryGetProperty("updateCheck", out var check))
+        {
+            return true;
+        }
+
+        return check.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidSettingException("updateCheck: must be true or false"),
         };
     }
 

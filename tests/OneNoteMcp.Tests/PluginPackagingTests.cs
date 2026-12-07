@@ -102,12 +102,27 @@ public sealed class PluginPackagingTests
     }
 
     [Fact]
+    public void UpdateCheckOption_IsABooleanWithNoDefault_PassedToTheServerInItsVariable()
+    {
+        // #279: as keep_colours_in_dark_mode, an unset option reaches the server as "" and leaves settings.json in charge.
+        var option = ReadJson(PluginManifest).GetProperty("userConfig").GetProperty("update_check");
+        Assert.Equal("boolean", option.GetProperty("type").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(option.GetProperty("title").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(option.GetProperty("description").GetString()));
+        Assert.False(option.TryGetProperty("default", out _), "update_check must have no default.");
+        Assert.False(option.TryGetProperty("required", out _), "update_check must not be required.");
+
+        var env = ReadJson(McpConfig).GetProperty("mcpServers").GetProperty("desktop").GetProperty("env");
+        Assert.Equal("${user_config.update_check}", env.GetProperty(Core.Settings.SettingsStore.UpdateCheckVariable).GetString());
+    }
+
+    [Fact]
     public void McpConfig_TellsTheServerItRunsInThePlugin_SoItServesNoSecondGuide()
     {
         // AD-15: the plugin ships its own guide skill, so its server must not serve the guide over MCP too.
         var env = ReadJson(McpConfig).GetProperty("mcpServers").GetProperty("desktop").GetProperty("env");
         Assert.Equal("1", env.GetProperty(Server.GuideSkill.PluginVariable).GetString());
-        Assert.Equal(["ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE", "ONENOTE_MCP_PLUGIN"], env.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(["ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE", "ONENOTE_MCP_PLUGIN", "ONENOTE_MCP_UPDATE_CHECK"], env.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
     }
 
     [Fact]

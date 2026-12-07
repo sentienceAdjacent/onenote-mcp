@@ -700,3 +700,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-give-desktop-users-the-guide-plan.md`
   summary: Check that the sentienceAdjacent/plugins sync workflow picks the release's plugin zip by its exact name, now that each release also carries onenote-com-mcp-guide.zip and its .sha256 (#251).
   evidence: maybe-false, high if true (unverified): the sync workflow lives outside this repo and wasn't read; if it selects a release asset by "*.zip" or by position, it could pin or hash-check the guide zip. Settle it by reading the sync workflow's asset selection before the first release-candidate run with the guide.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-server-says-when-a-newer-version-is-out-plan.md`
+  summary: The README, the guide skill and the keep-colours option description still say `/plugin configure onenote` after the plugin was renamed to `onenote-com-mcp` (#275).
+  evidence: Pre-existing, seen while building #279: README's colours paragraph and SKILL.md's update_page_content row name `/plugin configure onenote`; the plugin's name is `onenote-com-mcp` (plugin.json). The #279 paragraph uses the new name.
