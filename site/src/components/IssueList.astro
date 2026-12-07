@@ -2,7 +2,7 @@
 // A live issue list. The page is static; the browser asks the Worker for the rows.
 // Titles are written with textContent only, never innerHTML.
 interface Props {
-  list: 'bugs';
+  list: 'bugs' | 'backlog';
   githubUrl: string;
 }
 const { list, githubUrl } = Astro.props;
@@ -10,6 +10,7 @@ const { list, githubUrl } = Astro.props;
 
 <div class="issue-list" data-list={list} data-github-url={githubUrl}>
   <p class="issue-list-status" role="status">Loading the list…</p>
+  <p class="issue-list-stale" hidden></p>
   <ul class="issue-list-rows" hidden></ul>
   <p class="issue-list-github">
     <a href={githubUrl}>See this list on GitHub</a>
@@ -17,9 +18,10 @@ const { list, githubUrl } = Astro.props;
 </div>
 
 <script>
-  type Row = { number: number; title: string; created: string; url: string };
+  type Row = { number: number; title: string; status?: string | null; created: string; url: string };
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   function showFailure(status: HTMLElement, githubUrl: string) {
     status.textContent = "The list can't be loaded right now. ";
@@ -36,8 +38,17 @@ const { list, githubUrl } = Astro.props;
     try {
       const response = await fetch('/api/issues?list=' + encodeURIComponent(root.dataset.list ?? ''));
       if (!response.ok) throw new Error('status ' + response.status);
-      const data = (await response.json()) as { items?: Row[] };
+      const data = (await response.json()) as { items?: Row[]; updated?: string; stale?: boolean };
       const items = Array.isArray(data.items) ? data.items : [];
+      if (data.stale === true) {
+        // GitHub can't be reached; this is the last good copy.
+        const stale = root.querySelector<HTMLElement>('.issue-list-stale')!;
+        const updated = new Date(data.updated ?? '');
+        stale.textContent = Number.isNaN(updated.getTime())
+          ? "GitHub can't be reached right now, so this list may be out of date."
+          : "GitHub can't be reached right now. Last updated " + timeFormat.format(updated) + '.';
+        stale.hidden = false;
+      }
       if (items.length === 0) {
         status.textContent = 'Nothing open right now.';
         return;
@@ -51,7 +62,14 @@ const { list, githubUrl } = Astro.props;
         when.className = 'issue-list-date';
         const created = new Date(item.created);
         when.textContent = Number.isNaN(created.getTime()) ? '' : ' (opened ' + dateFormat.format(created) + ')';
-        li.append(link, when);
+        li.append(link);
+        if (typeof item.status === 'string' && item.status !== '') {
+          const status = document.createElement('span');
+          status.className = 'issue-list-state';
+          status.textContent = item.status;
+          li.append(' ', status);
+        }
+        li.append(when);
         rows.append(li);
       }
       status.textContent = items.length === 1 ? '1 open.' : items.length + ' open.';
@@ -67,6 +85,17 @@ const { list, githubUrl } = Astro.props;
 </script>
 
 <style>
+  .issue-list-state {
+    font-size: var(--sl-text-xs);
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.75rem;
+    padding: 0 0.5rem;
+    white-space: nowrap;
+  }
+  .issue-list-stale {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+  }
   .issue-list-date {
     color: var(--sl-color-gray-3);
     font-size: var(--sl-text-sm);

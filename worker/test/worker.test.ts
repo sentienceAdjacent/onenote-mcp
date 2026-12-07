@@ -35,9 +35,9 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
 }
 
 const ISSUES = [
-  { number: 9, title: 'Newest <b>bug</b>', created_at: '2026-12-03T10:00:00Z', html_url: 'https://github.com/x/9' },
-  { number: 8, title: 'A pull request', created_at: '2026-12-02T10:00:00Z', html_url: 'https://github.com/x/8', pull_request: {} },
-  { number: 7, title: 'Older bug', created_at: '2026-12-01T10:00:00Z', html_url: 'https://github.com/x/7' },
+  { number: 9, title: 'Newest <b>bug</b>', created_at: '2026-12-03T10:00:00Z', html_url: 'https://github.com/x/9', labels: [{ name: 'bug' }, { name: 'in-progress' }, { name: 'P2' }] },
+  { number: 8, title: 'A pull request', created_at: '2026-12-02T10:00:00Z', html_url: 'https://github.com/x/8', labels: [{ name: 'bug' }], pull_request: {} },
+  { number: 7, title: 'Older bug', created_at: '2026-12-01T10:00:00Z', html_url: 'https://github.com/x/7', labels: [{ name: 'bug' }] },
 ];
 
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
@@ -138,12 +138,13 @@ describe('GET /api/issues?list=bugs', () => {
     const response = await call('/api/issues?list=bugs');
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toContain('application/json');
-    expect(await response.json()).toEqual({
-      items: [
-        { number: 9, title: 'Newest <b>bug</b>', created: '2026-12-03T10:00:00Z', url: 'https://github.com/x/9' },
-        { number: 7, title: 'Older bug', created: '2026-12-01T10:00:00Z', url: 'https://github.com/x/7' },
-      ],
-    });
+    const body = (await response.json()) as { items: unknown[]; updated: string; stale?: boolean };
+    expect(body.items).toEqual([
+      { number: 9, title: 'Newest <b>bug</b>', status: 'being worked on', created: '2026-12-03T10:00:00Z', url: 'https://github.com/x/9' },
+      { number: 7, title: 'Older bug', status: null, created: '2026-12-01T10:00:00Z', url: 'https://github.com/x/7' },
+    ]);
+    expect(Number.isNaN(Date.parse(body.updated))).toBe(false);
+    expect(body.stale).toBeUndefined();
     const list = calls.find((c) => c.url.includes('/repos/'))!;
     const url = new URL(list.url);
     expect(url.pathname).toBe('/repos/' + REPO + '/issues');
@@ -199,7 +200,7 @@ describe('GET /api/issues?list=bugs', () => {
 });
 
 describe('routing', () => {
-  it.each(['/api/issues?list=backlog', '/api/issues', '/api/issues?list=nope'])('%s gives 400 unknown list', async (path) => {
+  it.each(['/api/issues', '/api/issues?list=nope', '/api/issues?list=BUGS'])('%s gives 400 unknown list', async (path) => {
     const { fetchMock } = mockGitHub();
     const response = await call(path);
     expect(response.status).toBe(400);
@@ -207,7 +208,7 @@ describe('routing', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each(['/api/anything-else', '/api/', '/api/report/1'])('%s gives 404 JSON', async (path) => {
+  it.each(['/api/anything-else', '/api/', '/api/report', '/api/report/', '/api/report/abc', '/api/report/0', '/api/report/1/x', '/api/report/1234567890'])('%s gives 404 JSON', async (path) => {
     const response = await call(path);
     expect(response.status).toBe(404);
     expect(response.headers.get('Content-Type')).toContain('application/json');
@@ -218,6 +219,20 @@ describe('routing', () => {
     expect(response.status).toBe(405);
     expect(response.headers.get('Allow')).toBe('GET');
     expect(response.headers.get('Content-Type')).toContain('application/json');
+  });
+
+  it.each(['POST', 'DELETE'])('%s on /api/report/1 gives 405 JSON', async (method) => {
+    const response = await call('/api/report/1', makeEnv(), method);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('GET');
+  });
+
+  it.each(['/report/12', '/report/', '/report/anything/at/all'])('%s serves the static /report/ page', async (path) => {
+    const env = makeEnv();
+    const response = await call(path, env);
+    expect(await response.text()).toBe('asset');
+    const asked = (env.ASSETS.fetch as unknown as { mock: { calls: [Request][] } }).mock.calls[0]![0];
+    expect(new URL(asked.url).pathname).toBe('/report/');
   });
 
   it('sends every other path to the static assets', async () => {
