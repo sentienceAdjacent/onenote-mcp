@@ -10,3 +10,10 @@ TestResults/
 
 # Plugin pack output (scripts/pack-plugin.ps1)
 dist/
+
+# Docs site (site/) and its Worker (worker/)
+node_modules/
+site/dist/
+site/.astro/
+worker/.wrangler/
+worker/.dev.vars

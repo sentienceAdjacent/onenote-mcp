@@ -1,0 +1,23 @@
+// The docs site Worker: serves ../site/dist and answers /api/*.
+// Secrets (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY) are set in Cloudflare,
+// never here. See the story plan's owner steps.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "onenote-com-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "routes": [{ "pattern": "onenote-com-mcp.sentienceadjacent.com", "custom_domain": true }],
+  "assets": {
+    "directory": "../site/dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api", "/api/*"],
+    // Unknown paths get Starlight's own 404 page.
+    "not_found_handling": "404-page"
+  },
+  "vars": { "GITHUB_REPO": "sentienceAdjacent/onenote-mcp" },
+  // Previews don't inherit vars or secrets. Preview secrets: wrangler preview base-config secret put NAME.
+  "previews": {
+    "vars": { "GITHUB_REPO": "sentienceAdjacent/onenote-mcp" }
+  }
+}
