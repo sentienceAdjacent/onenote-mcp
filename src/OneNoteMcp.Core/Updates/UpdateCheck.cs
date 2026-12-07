@@ -35,7 +35,7 @@ public sealed record UpdateCheckOutcome(UpdateCheckResult Result, string? Tag = 
 /// </remarks>
 public sealed class UpdateCheck
 {
-    /// <summary>The repository whose releases are checked.</summary>
+    /// <summary>The repository whose releases are checked. Frozen in every shipped binary: renaming or moving it breaks the check in every released server (AD-22).</summary>
     public const string Repository = "sentienceAdjacent/onenote-mcp";
 
     /// <summary>What a plugin user runs to update (README, AD-15).</summary>
@@ -153,35 +153,9 @@ public sealed class UpdateCheck
     /// </summary>
     public ToolWarning? TakeNotice()
     {
+        // No settings read here: the setting is read at each check, which drops a found notice when it is off.
         lock (gate)
         {
-            if (newerTag is null)
-            {
-                return null;
-            }
-        }
-
-        // The setting turned off since the check drops the pending notice. Read outside the lock; a read that throws counts as off.
-        bool on;
-        try
-        {
-            on = enabled();
-        }
-#pragma warning disable CA1031 // A tool call never fails on the update notice.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            on = false;
-        }
-
-        lock (gate)
-        {
-            if (!on)
-            {
-                newerTag = null;
-                return null;
-            }
-
             if (newerTag is null)
             {
                 return null;

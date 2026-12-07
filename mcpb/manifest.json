@@ -35,7 +35,7 @@
     "update_check": {
       "type": "boolean",
       "title": "Check for updates",
-      "description": "Once a day, ask GitHub's public releases page whether a newer OneNote MCP is out, and say so once in a tool result. The request carries no notebook data and nothing about you.",
+      "description": "When the server starts and then every 24 hours, ask GitHub's releases list whether a newer OneNote MCP is out. Sends no notebook data or ID; GitHub sees your IP address.",
       "default": true,
       "required": false
     }

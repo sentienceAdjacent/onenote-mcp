@@ -46,6 +46,8 @@ public sealed class GitHubReleaseSourceTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently, "HTTP 301")]
+    [InlineData(HttpStatusCode.Found, "HTTP 302")]
     [InlineData(HttpStatusCode.Forbidden, "HTTP 403")]
     [InlineData((HttpStatusCode)429, "HTTP 429")]
     [InlineData(HttpStatusCode.InternalServerError, "HTTP 500")]

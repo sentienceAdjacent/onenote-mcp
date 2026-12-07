@@ -156,29 +156,22 @@ public sealed class UpdateCheckTests
     }
 
     [Fact]
-    public async Task SettingTurnedOff_BeforeTheNoticeIsTaken_DropsIt_WithoutACheck()
+    public async Task TakeNotice_NeverReadsTheSetting_ItIsReadAtEachCheckOnly()
     {
+        var reads = 0;
         var on = true;
-        var source = new FakeSource(Rc("v0.14.0-rc.1"));
-        var check = Check(source, enabled: () => on);
+        var check = Check(new FakeSource(Rc("v0.14.0-rc.1")), enabled: () => { reads++; return on; });
         await check.CheckAsync(Ct);
+        Assert.Equal(1, reads);
 
+        // Turned off after the check: the notice found still shows once, until the next check drops it.
         on = false;
+        Assert.NotNull(check.TakeNotice());
         Assert.Null(check.TakeNotice());
-        on = true;
-        Assert.Null(check.TakeNotice()); // dropped, not just held back
-        Assert.Equal(1, source.Calls);
-    }
+        Assert.Equal(1, reads);
 
-    [Fact]
-    public async Task SettingReadThrows_AtTakeNotice_CountsAsOff()
-    {
-        var throwNow = false;
-        var check = Check(new FakeSource(Rc("v0.14.0-rc.1")), enabled: () => throwNow ? throw new IOException("locked") : true);
         await check.CheckAsync(Ct);
-
-        throwNow = true;
-
+        Assert.Equal(2, reads);
         Assert.Null(check.TakeNotice());
     }
 

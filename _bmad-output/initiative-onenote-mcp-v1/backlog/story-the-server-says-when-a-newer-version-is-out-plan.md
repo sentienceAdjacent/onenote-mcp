@@ -79,9 +79,9 @@ context:
 
 ## Design Notes
 
-Provisional choices, made without Phill (non-hitl build), handed back:
+Phill's decisions (Inbox, 2026-12-07, after the Fable review of AD-22); first made as provisional choices in the non-hitl build:
 1. "Once a day" is per server process, kept in memory: each process checks once at start and every 24 h, and shows the notice once per 24 h. No shared file, so nothing new for AD-10 or `uninstall --purge`. Cost: every new session makes one request (60 unauthenticated requests an hour per IP is GitHub's limit, recalled).
-2. A failure waits for the next scheduled check (24 h), which also respects the rate limit; no special Retry-After handling.
+2. A failure waits for that process's next scheduled check (24 h), which also respects the rate limit; no special Retry-After handling. The wait lasts only within one process: a newly started process checks at its start.
 3. `User-Agent: OneNoteMcp` without the version: GitHub needs a User-Agent, and the version adds nothing the check needs.
 
 ## Verification

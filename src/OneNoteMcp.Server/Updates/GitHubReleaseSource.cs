@@ -7,8 +7,8 @@ namespace OneNoteMcp.Server.Updates;
 /// <summary>
 /// GitHub's public releases API for the update check (#279; spine AD-22): one anonymous
 /// `GET https://api.github.com/repos/sentienceAdjacent/onenote-mcp/releases?per_page=20` with `User-Agent: OneNoteMcp` and
-/// `Accept: application/vnd.github+json`. No token, no notebook data, no ID, no user data. A status other than success
-/// throws <see cref="ReleaseSourceException"/> naming the status code; a body over <see cref="MaxResponseBytes"/> is refused.
+/// `Accept: application/vnd.github+json`. No token, no notebook data or ID; GitHub sees the IP address, as with any web request. A status other than success
+/// throws <see cref="ReleaseSourceException"/> naming the status code (a redirect included: none is followed); a body over <see cref="MaxResponseBytes"/> is refused.
 /// </summary>
 public sealed class GitHubReleaseSource : IReleaseSource, IDisposable
 {
@@ -28,7 +28,8 @@ public sealed class GitHubReleaseSource : IReleaseSource, IDisposable
     /// <param name="handler">The HTTP handler; tests pass a fake, so no test calls out. Null is a default handler.</param>
     public GitHubReleaseSource(HttpMessageHandler? handler = null)
     {
-        client = new HttpClient(handler ?? new SocketsHttpHandler(), disposeHandler: true)
+        // One URL only: no redirect is followed, so a 3xx is a failure with its status (AD-22).
+        client = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }, disposeHandler: true)
         {
             // The update check's own 10 s timeout governs; this is only a backstop.
             Timeout = TimeSpan.FromSeconds(30),

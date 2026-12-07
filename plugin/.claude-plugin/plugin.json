@@ -17,7 +17,7 @@
     "update_check": {
       "type": "boolean",
       "title": "Check for updates",
-      "description": "Once a day, ask GitHub's public releases page whether a newer OneNote MCP is out, and say so once in a tool result. The request carries no notebook data and nothing about you. On unless you turn it off here or in settings.json (updateCheck). Once set here, change it here, since it wins over settings.json."
+      "description": "When the server starts and then every 24 hours, ask GitHub's releases list whether a newer OneNote MCP is out, and say so once a day in a tool result. It sends no notebook data or ID; GitHub sees your IP address, as with any web request. On unless you turn it off here or in settings.json (updateCheck). Once set here, change it here, since it wins over settings.json."
     }
   }
 }

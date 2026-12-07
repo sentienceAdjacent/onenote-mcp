@@ -62,6 +62,22 @@ public sealed class UpdateNoticeToolRunnerTests
         Assert.Equal([ToolWarnings.UpdateAvailable], WarningCodes(ok));
     }
 
+    [Theory]
+    [InlineData(Core.Access.FormRoute.GetPermissionRequest)]
+    [InlineData(Core.Access.FormRoute.AnswerPermission)]
+    public async Task ThePermissionFormsAppOnlyTools_NeverCarryTheNotice_ItWaitsForTheNextSuccess(string appOnlyTool)
+    {
+        var check = new UpdateCheck("0.13.0-rc.1", plugin: false, () => true, new UpdateCheckTests.FakeSource(new ReleaseInfo("v0.14.0-rc.1", true, false)), new FakeClock());
+        await check.CheckAsync(Ct);
+        var runner = Runner(check);
+
+        var formCall = await runner.RunAsync(appOnlyTool, new ReadUseCase(), (ctx, _) => Task.FromResult(ToolSuccess.WithXml("<x/>", new ToolMeta(ctx.CorrelationId))), Ct);
+        var next = await Ok(runner);
+
+        Assert.Empty(WarningCodes(formCall));
+        Assert.Equal([ToolWarnings.UpdateAvailable], WarningCodes(next));
+    }
+
     [Fact]
     public async Task ASourceThatNeverAnswers_LeavesToolCallsFast()
     {

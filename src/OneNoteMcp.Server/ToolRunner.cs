@@ -45,6 +45,13 @@ public sealed partial class ToolRunner
 
     private bool Asker => connection?.Role == Core.Access.ConnectionRole.Asker;
 
+    /// <summary>
+    /// #279 (AD-22): the permission form's app-only tools never carry the update notice; the model doesn't see their results,
+    /// so a pending notice stays for the next eligible success.
+    /// </summary>
+    internal static bool TakesUpdateNotice(string tool) =>
+        tool is not (Core.Access.FormRoute.GetPermissionRequest or Core.Access.FormRoute.AnswerPermission);
+
     /// <summary>A runner with its own result store on the default settings, for tests and tools built by hand.</summary>
     public ToolRunner(ILogger<ToolRunner> logger)
         : this(logger, new ResultDelivery(ResultStore.WithDefaults(), EnvelopeMeasure.Instance))
@@ -79,7 +86,7 @@ public sealed partial class ToolRunner
             }
 
             // #279: the update notice goes on a success only, after the asker rewrite (it names no grant command).
-            if (updates?.TakeNotice() is { } notice)
+            if (TakesUpdateNotice(tool) && updates?.TakeNotice() is { } notice)
             {
                 success = success with { Warnings = [.. success.Warnings, notice] };
             }
