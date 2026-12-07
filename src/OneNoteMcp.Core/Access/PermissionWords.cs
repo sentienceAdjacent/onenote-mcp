@@ -172,7 +172,7 @@ public static class PermissionWords
     {
         var (title, what, also) = grantKind switch
         {
-            "writeNotebook" => ("Stop Claude writing to this OneNote notebook?", $"the permission to write to the OneNote notebook stored at {location}", " Permanent deletes there need the user again too."),
+            "writeNotebook" => ("Stop Claude writing to this OneNote notebook?", $"the permission to write to the OneNote notebook stored at {location}", " Any permission to delete there for good without asking ends with it."),
             "permanentDeleteNotebook" => ("Stop Claude deleting for good in this OneNote notebook without asking?", $"the permission to delete permanently, without asking each time, in the OneNote notebook stored at {location}", " Writes to it stay allowed; each permanent delete asks you again."),
             _ => ("Stop Claude reading this protected OneNote section?", $"the permission to read the protected OneNote section stored at {location}", string.Empty),
         };
