@@ -18,11 +18,8 @@ The docs site (`site/`) and its Worker (`worker/`) deploy to Cloudflare through 
    - in the repo's **Settings → Secrets and variables → Actions**;
    - in a terminal, with `gh secret set CLOUDFLARE_API_TOKEN -R sentienceAdjacent/onenote-mcp`, which prompts for the value so it never lands in shell history.
 6. **First deploy, by hand from the PR branch:** **Actions → `site` → Run workflow →** pick the branch **→ Run**. Its `deploy` job creates the Worker and binds the domain.
-7. **Cloudflare → Workers & Pages → onenote-com-mcp → Settings → Variables and Secrets:** add the secrets `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`. Paste the `.pem` as it is.
-8. **Terminal, in `worker/`:**
-   - Run `npx wrangler login`.
-   - Run `npx wrangler preview base-config secret put <NAME>` for each of the three names.
-   - Re-run the PR's `site` workflow. If its preview already existed, first run `npx wrangler preview delete --name pr-<n>`.
+7. **Cloudflare → Workers & Pages → onenote-com-mcp → Settings → Variables and Secrets:** add `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, each with **Type: Secret**, not Text. Paste the `.pem` as it is, then **Deploy**. Every deploy from the repo replaces plain Text variables with the ones in `worker/wrangler.jsonc`, but secrets survive.
+8. **PR previews get no GitHub App key** (Phill, 2026-12-07). A preview serves the docs pages, and its bugs list answers "unavailable". That keeps a preview from ever filing a real issue once the report form exists. Nothing to do here.
 9. **Check it:** open the PR comment's preview URL, and after the merge https://onenote-com-mcp.sentienceadjacent.com.
    - Home, the sidebar and Open bugs all show.
    - Open bugs matches GitHub's open `bug` issues.
