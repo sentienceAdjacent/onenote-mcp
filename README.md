@@ -1,6 +1,6 @@
 # OneNote MCP
 
-A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, and other MCP clients, read and manage the notebooks in your **OneNote desktop app** on Windows. It talks to OneNote through its COM automation API on your own machine. No cloud account, Microsoft Graph or sign-in is involved.
+A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the Claude desktop app and other MCP clients read and manage the notebooks in your **OneNote desktop app** on Windows. It talks to OneNote through its COM automation API on your own machine. No cloud account, Microsoft Graph or sign-in is involved.
 
 > **Status: early preview.** The read tools work, and preview builds are published as GitHub prereleases. The write tools are in preview, with write grants, stale-edit checks and the recovery journal that protect them: page writes, creating, renaming, reordering, moving, merging and deleting sections, section groups and pages, subpages, restoring from the recycle bin, exports and opening OneNote packages. The app-state tools, which act on what OneNote shows and holds open only when you ask, are in preview too: showing a page, following a `onenote:` link, picking a section in OneNote's own picker, listing OneNote's windows, syncing, and closing and opening notebooks (see [Opening, closing and syncing notebooks](#opening-closing-and-syncing-notebooks)).
 
@@ -76,7 +76,7 @@ The plugin also installs a `guide` skill that teaches Claude to use the tools we
 
 - Windows 10 or 11
 - **OneNote desktop** (Microsoft 365, `ONENOTE.EXE`), **running in a window** (minimised is fine). The Windows 10 "OneNote for Windows" store app has no COM API.
-- Claude Code (recommended), or any MCP client that can run a local stdio server
+- Claude Code, the Claude desktop app, or any MCP client that can run a local stdio server
 - Run the server at the same privilege level as OneNote, normally *not* as administrator
 
 ## Safety model
@@ -158,7 +158,7 @@ Without a grant, Claude can still list a protected section's pages by ID and las
 
 ### Where `OneNoteMcp` is
 
-A plugin install doesn't put the exe on your PATH: it sits in the plugin's install folder, `%USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe` (the newest `<version>` folder). Run it by its full path, in quotes, and in PowerShell with `&` in front: `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" grant --read-section "Section name"`. When a read or write is refused, the error's `userAction` names the exact path of the exe that's running.
+A plugin or desktop app install doesn't put the exe on your PATH. The plugin's copy sits in its install folder, `%USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe` (the newest `<version>` folder). Run it by its full path, in quotes, and in PowerShell with `&` in front: `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" grant --read-section "Section name"`. The Claude desktop app's extension keeps it at `%APPDATA%\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe`: `& "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe" grant --read-section "Section name"`. When a read or write is refused, the error's `userAction` names the exact path of the exe that's running.
 
 ## Recovery journal
 
@@ -243,7 +243,7 @@ Claude can close a notebook, open a local one again, and ask OneNote to sync, ea
 
 Only preview builds (`0.x` prereleases) exist so far.
 
-### Claude Code plugin (recommended)
+### Claude Code plugin
 
 ```text
 /plugin marketplace add sentienceAdjacent/plugins
@@ -253,6 +253,24 @@ Only preview builds (`0.x` prereleases) exist so far.
 If you added `sentienceAdjacent/onenote-mcp` as a marketplace before, first run `/plugin uninstall onenote-mcp@onenote-mcp` and `/plugin marketplace remove onenote-mcp`.
 
 This installs the MCP server and fetches the matching pre-built `OneNoteMcp.exe` from GitHub Releases, pinned by SHA-256. No .NET SDK is needed. Updates come from `/plugin marketplace update sentienceadjacent`. The catalog lives in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins), and its tools appear as `mcp__plugin_onenote_desktop__*`.
+
+### Claude desktop app
+
+The Claude desktop app installs the server as an extension, `onenote.mcpb`, attached to newer releases (older ones don't have it). It holds the same `OneNoteMcp.exe` as the release.
+
+1. **Download** `onenote.mcpb` and `onenote.mcpb.sha256` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases). Previews are listed as prereleases.
+2. **Check the hash**, in PowerShell in the download folder. This prints `True`:
+
+   ```powershell
+   (Get-FileHash onenote.mcpb -Algorithm SHA256).Hash -eq (Get-Content onenote.mcpb.sha256).Split(' ')[0]
+   ```
+
+3. **Install** it in the app: open **Settings > Desktop app > Extensions** and drag `onenote.mcpb` onto the page ("Drag .MCPB or .DXT files here to install"). Double-clicking the file doesn't work: Windows doesn't open `.mcpb` files with the app.
+4. **Confirm.** The install page shows "OneNote MCP". The extension isn't signed, so the app warns: "Installing will grant this extension access to everything on your computer. Any developer information shown has not been verified by Anthropic. Ensure you trust the source of this extension before installation." Install it if you trust this repository, then quit the app fully and start it again.
+
+Its **Configure** page has the "Keep colours on a dark page background" switch (on unless you turn it off; see [How it works](#how-it-works)). For this extension the switch is the setting: `keepColoursInDarkMode` in `settings.json` is ignored. The same page lists the tools under "Tool permissions", where the app may ask you to approve each call; that is the app's own check. Writing to a notebook also needs your write grant, which the [permission form](#write-grants) asks for in the chat.
+
+The desktop app's chat doesn't load the plugin's `guide` skill or the one the server serves (see [Other MCP clients](#other-mcp-clients)). Instead, new releases carry the guide as a skill you upload yourself: download `onenote-com-mcp-guide.zip` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases) and add it under Customize > Skills, with code execution turned on. Don't unzip it.
 
 ### Your own marketplace
 
@@ -287,8 +305,6 @@ Use `0.4.0-rc.4` or later: earlier releases ship a plugin named `onenote-mcp`. Y
 3. Restart the client.
 
 Without the plugin, the server serves the plugin's guide itself, as an MCP skill named `guide` with bare tool names (Skills over MCP, in beta: Claude Code's `/skills` listed such a skill in our spike, while the Claude desktop app's chat loads neither it nor the server's short `instructions`), and the plugin turns this off with `ONENOTE_MCP_PLUGIN=1`, so the guide never shows twice.
-
-For the Claude desktop app's chat, new releases also carry the guide as a skill you upload yourself: download `onenote-com-mcp-guide.zip` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases) and add it under Customize > Skills, with code execution turned on. Don't unzip it.
 
 Each tool tells Claude Code it may return up to 500,000 characters (`_meta["anthropic/maxResultSizeChars"]`), so results up to the inline limit reach the model whole. Other clients don't know that key, and may cut a result short or save it to a file well below 100,000 characters. For them, lower the inline limit in `%USERPROFILE%\.onenote-mcp\settings.json` to what the client shows whole, so larger results come back as an index instead:
 
@@ -335,17 +351,23 @@ Then point your client at `publish\OneNoteMcp.exe`, as in the previous section. 
 
 ### Uninstall
 
-Removing the plugin or the exe leaves OneNoteMcp's own files behind: `settings.json`, with your read and write grants, the logs, and the recovery journal with its section backups, which hold **copies of your note content**. `OneNoteMcp uninstall --purge` removes them, so run it *before* you remove the exe:
+Removing the plugin, the desktop app extension or the exe leaves OneNoteMcp's own files behind: `settings.json`, with your read and write grants, the logs, and the recovery journal with its section backups, which hold **copies of your note content**. `OneNoteMcp uninstall --purge` removes them, so run it *before* you remove the exe:
 
-1. **Quit** every Claude Code session, and any other client, that uses OneNoteMcp, so no server holds its log file open.
+1. **Quit** every Claude Code session, and any other client, that uses OneNoteMcp, so no server holds its log file open. For the Claude desktop app, first switch the extension off in **Settings > Desktop app > Extensions**, then quit the app fully, so it doesn't start the server again.
 2. **Purge**, in a terminal, with the exe's full path. For the plugin (use the newest `<version>` folder):
 
    ```powershell
    & "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" uninstall --purge
    ```
 
+   For the Claude desktop app's extension:
+
+   ```powershell
+   & "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe" uninstall --purge
+   ```
+
    It lists what it will remove and asks you to type `purge`. `--yes` skips the question, and is required where it can't ask, such as in a script. If another OneNoteMcp is still running, it warns first with that process's ID: quit it and run purge again. It removes `settings.json` only while no running server is writing it; if one is, it keeps that file, says so, and removes the rest.
-3. **Remove the program.** For the plugin, from the same terminal: `claude plugin uninstall onenote@sentienceadjacent` (starting Claude Code first would start the server again, and with it a new log). For a manual or source install, delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code).
+3. **Remove the program.** For the plugin, from the same terminal: `claude plugin uninstall onenote@sentienceadjacent` (starting Claude Code first would start the server again, and with it a new log). For the Claude desktop app, start it and remove the extension in **Settings > Desktop app > Extensions**. For a manual or source install, delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code).
 
 What purge removes, and nothing else:
 
@@ -359,29 +381,44 @@ What purge removes, and nothing else:
 - the page-background marker `dark-mode-switch.json` in `%USERPROFILE%\.onenote-mcp` and the old `%LOCALAPPDATA%\OneNoteMcp` (see [How it works](#how-it-works)). Purge first puts OneNote's page-background setting back if a server that has ended left it switched, then deletes the marker. If a running server owns the marker, or another write holds the lock, it keeps the marker, says so and exits with an error: close Claude Code and run it again;
 - then each of those folders (`backups` and `files` before the journal folder, and the `pending-writes` and `opened` folders), and the `OneNoteMcp` folder above the logs and journal, but only once nothing else is left in it. It looks inside no other subfolder.
 
-It prints every path it removed, kept or refused. It exits with 0 when done, 1 when something was refused or couldn't be removed (usually a log still in use: quit the client and run it again), and 2 on bad usage. It never removes `OneNoteMcp.exe` or the plugin's install folder (that's step 3), and it never starts OneNote.
+It prints every path it removed, kept or refused. It exits with 0 when done, 1 when something was refused or couldn't be removed (usually a log still in use: quit the client and run it again), and 2 on bad usage. It never removes `OneNoteMcp.exe`, the plugin's install folder or the extension's folder (that's step 3), and it never starts OneNote.
 
 Large results are held in the server's memory only and vanish when it exits, so there are no result files to remove. Claude Code itself may save a large tool result to disk, under `~/.claude/projects/<project>/<session>/tool-results/`, when a result is bigger than it shows inline. Those files are Claude Code's, can hold note content, and neither uninstalling nor `--purge` removes them: delete them there if you need to.
 
 ## For agents installing this
 
-Follow these steps in order, and stop to report to the user if any check fails:
+Follow these steps in order, and stop to report to the user if any check fails. This section is complete on its own; the project is at https://github.com/sentienceAdjacent/onenote-mcp.
 
 1. Confirm the OS is Windows. Check that `ONENOTE.EXE` exists (normally `C:\Program Files\Microsoft Office\root\Office16\ONENOTE.EXE`), and that OneNote is running in a window (`Get-Process ONENOTE | Where-Object MainWindowHandle -ne 0` returns it; minimised is fine).
 2. Confirm the shell is **not** elevated: `([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')` must be `False`.
-3. Install by one route:
-   - **Claude Code plugin** (recommended): run `claude plugin marketplace add sentienceAdjacent/plugins` and then `claude plugin install onenote@sentienceadjacent` in a shell (the user can type the `/plugin` commands above instead). Ask the user to restart Claude Code so the tools load.
-   - **Other MCP clients, or Claude Code without the plugin:** download `OneNoteMcp.exe` and `OneNoteMcp.exe.sha256` from the newest release on the [releases page](https://github.com/sentienceAdjacent/onenote-mcp/releases), into a folder the user chooses. Check that `(Get-FileHash OneNoteMcp.exe -Algorithm SHA256).Hash` equals the first word of the `.sha256` file, ignoring case. Then register it: `claude mcp add --scope user onenote -- "<folder>\OneNoteMcp.exe"` in Claude Code, or the `mcpServers` entry under "Other MCP clients" for Claude Desktop. Ask the user to restart the client.
-   - **From source:** check that `dotnet --list-sdks` lists a 10.0 SDK, then run the three commands under "From source", register `publish\OneNoteMcp.exe` as in the previous route, and ask the user to restart the client.
-4. Verify, after the user has restarted the client: call `get_hierarchy` through the client's own tools (the default scope is `notebooks`). It should list the user's notebooks. Don't start `OneNoteMcp.exe` yourself to check it: the test is that the client loads it.
+3. Install by one route. To download an asset (`onenote.mcpb`, `OneNoteMcp.exe`, or its `.sha256`) from the newest release, prereleases included, into a folder `$folder` the user chooses, run in PowerShell:
+
+   ```powershell
+   $release = (Invoke-RestMethod 'https://api.github.com/repos/sentienceAdjacent/onenote-mcp/releases?per_page=1')[0]
+   foreach ($name in 'onenote.mcpb', 'onenote.mcpb.sha256') {   # or 'OneNoteMcp.exe', 'OneNoteMcp.exe.sha256'
+       $asset = $release.assets | Where-Object name -eq $name
+       if (-not $asset) { throw "Release $($release.tag_name) has no $name." }
+       Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $folder $name)
+   }
+   ```
+
+   Then check the hash: `(Get-FileHash (Join-Path $folder '<file>') -Algorithm SHA256).Hash -eq (Get-Content (Join-Path $folder '<file>.sha256')).Split(' ')[0]` must print `True`.
+   - **Claude Code plugin:** run `claude plugin marketplace add sentienceAdjacent/plugins` and then `claude plugin install onenote@sentienceadjacent` in a shell (the user can type `/plugin marketplace add sentienceAdjacent/plugins` and `/plugin install onenote@sentienceadjacent` in Claude Code instead). Ask the user to restart Claude Code so the tools load.
+   - **Claude desktop app:** download and check `onenote.mcpb` and `onenote.mcpb.sha256` as above. You can't install it yourself: open the folder for the user (`explorer.exe $folder`) and ask them to open **Settings > Desktop app > Extensions** in the Claude desktop app, drag `onenote.mcpb` onto that page (double-clicking the file doesn't work), accept the warning that the extension isn't signed, and then quit the app fully and start it again.
+   - **Other MCP clients, or Claude Code without the plugin:** download and check `OneNoteMcp.exe` and `OneNoteMcp.exe.sha256` as above. Then register it: `claude mcp add --scope user onenote -- "<folder>\OneNoteMcp.exe"` in Claude Code, or for another client a stdio server entry such as `{ "mcpServers": { "onenote": { "command": "<folder>\\OneNoteMcp.exe" } } }` in its MCP config. Ask the user to restart the client.
+   - **From source:** check that `dotnet --list-sdks` lists a 10.0 SDK, then run `git clone https://github.com/sentienceAdjacent/onenote-mcp`, `cd onenote-mcp` and `dotnet publish src/OneNoteMcp.Server -c Release -r win-x64 -o publish`, register `publish\OneNoteMcp.exe` as in the previous route, and ask the user to restart the client.
+4. Verify, after the user has restarted the client: call `get_hierarchy` through the client's own tools (the default scope is `notebooks`). It should list the user's notebooks. For the Claude desktop app, ask the user to type "list my OneNote notebooks" in a new chat there. Don't start `OneNoteMcp.exe` yourself to check it: the test is that the client loads it.
 5. Don't edit `%USERPROFILE%\.onenote-mcp\settings.json` (or the old `%APPDATA%\OneNoteMcp\settings.json`), never run `OneNoteMcp grant` yourself, and never grant access yourself. Grants are the user's.
-6. Uninstall only when the user asks, and follow [Uninstall](#uninstall). Never run `OneNoteMcp uninstall --purge` yourself: it deletes the user's grants, so it is the user's to run (with the Claude Code plugin installed, its guard blocks it). Give the user the step 2 command with the path of the exe they installed, to run in a terminal after quitting Claude Code (a server running in your own session keeps its log open, and purge then exits 1). Purge never removes the exe; step 3 of Uninstall does.
+6. Uninstall only when the user asks. Never run `OneNoteMcp uninstall --purge` yourself: it deletes the user's grants and the recovery journal, so it is the user's to run (with the Claude Code plugin installed, its guard blocks it). Give the user these steps, in this order:
+   1. Quit every client that uses OneNoteMcp. For the Claude desktop app, first switch the extension off in **Settings > Desktop app > Extensions**, then quit the app fully, so it doesn't start the server again.
+   2. In a terminal, run purge with the full path of the exe they installed. Plugin (newest `<version>` folder): `& "$env:USERPROFILE\.claude\plugins\cache\sentienceadjacent\onenote\<version>\OneNoteMcp.exe" uninstall --purge`. Claude desktop app: `& "$env:APPDATA\Claude\Claude Extensions\local.mcpb.sentienceadjacent.onenote\server\OneNoteMcp.exe" uninstall --purge`. Manual or source install: `& "<folder>\OneNoteMcp.exe" uninstall --purge`. It asks them to type `purge`, and exits 1 if a server still holds its log open (quit that client and run it again).
+   3. Remove the program. Plugin: `claude plugin uninstall onenote@sentienceadjacent` from the same terminal. Claude desktop app: start the app and remove the extension in **Settings > Desktop app > Extensions**. Manual or source install: delete the exe and its MCP config entry (`claude mcp remove --scope user onenote` in Claude Code). Purge never removes the exe; this step does.
 
 ## Files it uses
 
 | Path | Contents |
 |---|---|
-| `%USERPROFILE%\.onenote-mcp\settings.json` | timeouts, large-result limits (`results`), the search cache cap (`search`), write and permanent-delete grants (`notebooks`), read grants for password-protected sections (`protectedSections`), the journal's folder and limits (`journal`), export folders (`exportRoots`), and `keepColoursInDarkMode` (on unless set to `false`; in Claude Code, the plugin option below wins when set). Optional |
+| `%USERPROFILE%\.onenote-mcp\settings.json` | timeouts, large-result limits (`results`), the search cache cap (`search`), write and permanent-delete grants (`notebooks`), read grants for password-protected sections (`protectedSections`), the journal's folder and limits (`journal`), export folders (`exportRoots`), and `keepColoursInDarkMode` (on unless set to `false`; in Claude Code, the plugin option below wins when set; in the Claude desktop app, the extension's switch decides and this key is ignored). Optional |
 | `%USERPROFILE%\.onenote-mcp\approvals.json` | the permission form's pending requests and short-lived answers (Claude desktop app): kinds, keys, names and paths, never note content; each request expires after 10 minutes |
 | `%USERPROFILE%\.onenote-mcp\logs\` | logs: IDs and error codes only, never note content |
 | `%USERPROFILE%\.onenote-mcp\journal\`, or `journal.path` | the [recovery journal](#recovery-journal): compressed page snapshots and hierarchy records, and in its `backups` folder the [section backups](#backups) of permanent deletes (`.one` files); copies of your note content |
@@ -402,7 +439,7 @@ MCP client ──stdio──► OneNoteMcp.exe ──COM (one STA thread)──�
 - **COM calls go one at a time,** with timeouts. If OneNote restarts, the server reconnects.
 - **The server lets go of OneNote 5 seconds after its last call.** While it holds on, closing OneNote's window doesn't end `ONENOTE.EXE`, and starting OneNote again then shows "OneNote is cleaning up". The delay is `timeouts.idleReleaseSeconds` in `settings.json` (whole seconds, default `5`). Above about 10, that message can come back when you restart OneNote soon after closing it. A OneNote with no open window counts as not running, so the server doesn't connect to one that is closing. That covers a OneNote that is still starting, or one another program started without a window. A minimised window counts as open, and the server doesn't refuse a OneNote it can't see at all (as when the server runs on another desktop). With `allowSilentActivation` on, the server connects anyway.
 - **Writes go one at a time on the whole PC,** under a machine-wide lock that every server process shares, so two sessions never write at once; a write that can't get the lock in time fails with `ComBusy`, and nothing is written. A write one session left running in OneNote is seen by the others for up to 15 minutes, and refused the same way, but only between sessions whose OneNoteMcp version has this check: an older version running beside it neither records its writes nor is refused. Reads never wait for it. Each edit or delete of page content runs the same steps in order: check the grant, take the lock, read the page, validate, compare with the basis Claude sent, save the snapshot to the journal, write, read the page back, release the lock. Renames, reorders and deletes of sections, section groups and pages follow the same steps on the node they change: a permanent delete also checks your confirmation or permanent-delete grant first, and saves a section's pages and its backup before the delete; a rename or reorder reads the node back afterwards. A create checks the grant (none for a new notebook) and takes the lock too, but has no basis to compare and saves nothing to the journal.
-- **Colours on a dark page background.** When OneNote shows pages on a dark background, it changes many colours a write sends and keeps the changed ones. So, for each page write or restore, the server sets OneNote's own setting `HKCU\Software\Microsoft\Office\16.0\OneNote\General\DarkModeCanvasLightsOn` to 1 (a light page background) for the moment of the write, then puts it back. A small marker file, `%USERPROFILE%\.onenote-mcp\dark-mode-switch.json`, lets the next server put it back if one crashes in between. If OneNote's background is left light, switch it back in OneNote (View › Switch Background). To turn this off in Claude Code, run `/plugin configure onenote` and turn off "Keep colours on a dark page background"; in other clients, add `"keepColoursInDarkMode": false` to `settings.json`. The plugin option, when set, wins over `settings.json`; left unset, `settings.json` decides. The server reads the option from the environment variable `ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE` (`true` or `false`), which other clients can set too. Once you've set the option in `/plugin configure`, change it there, since it then wins over `settings.json`; a change applies when you press Save (Claude Code reloads the plugin), or after an `/mcp` reconnect or a restart. With it off, OneNote changes some colours again.
+- **Colours on a dark page background.** When OneNote shows pages on a dark background, it changes many colours a write sends and keeps the changed ones. So, for each page write or restore, the server sets OneNote's own setting `HKCU\Software\Microsoft\Office\16.0\OneNote\General\DarkModeCanvasLightsOn` to 1 (a light page background) for the moment of the write, then puts it back. A small marker file, `%USERPROFILE%\.onenote-mcp\dark-mode-switch.json`, lets the next server put it back if one crashes in between. If OneNote's background is left light, switch it back in OneNote (View › Switch Background). To turn this off in Claude Code, run `/plugin configure onenote` and turn off "Keep colours on a dark page background"; in the Claude desktop app, turn off that switch on the extension's Configure page (Settings > Desktop app > Extensions); in other clients, add `"keepColoursInDarkMode": false` to `settings.json`. The plugin option, when set, wins over `settings.json`; left unset, `settings.json` decides. The desktop app's switch is always set (on by default), so there it decides and `settings.json`'s `keepColoursInDarkMode` is ignored. The server reads the option from the environment variable `ONENOTE_MCP_KEEP_COLOURS_IN_DARK_MODE` (`true` or `false`), which other clients can set too. Once you've set the option in `/plugin configure`, change it there, since it then wins over `settings.json`; a change applies when you press Save (Claude Code reloads the plugin), or after an `/mcp` reconnect or a restart. With it off, OneNote changes some colours again.
 - **App-state calls** (showing, following a link, the section picker, listing windows, syncing, closing and opening) **take no grant and change no notes,** so they save nothing to the journal. Opening and closing a notebook take the machine-wide write lock, so they never run between another session's write and its read-back; the others don't. Each has a 120 s deadline (the section picker's wait for you doesn't count). The server never retries one that changes what OneNote shows or holds open: if it times out or loses the connection while OneNote handles it, the result says the outcome is unknown, and Claude checks before calling again. Only listing the windows, which changes nothing, is retried once after a lost connection.
 - **Large results stay in memory,** in each server process, keyed by a `resultId`. The server indexes them by the exact character positions of their elements and serves parts by those positions, so it never re-serialises XML. `read_result` reads only that memory and never calls OneNote. Logs record a stored result's ID and size, never its content.
 
@@ -426,8 +463,8 @@ Issues and pull requests are welcome. Every pull request needs the contributor a
 `.github/workflows/release.yml` then:
 
 - refuses the tag unless it is exactly `v<Version>` and its commit is on `main`, before building anything. It also refuses a version that already has a release;
-- reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin;
-- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, and a `.sha256` for each. It downloads them back and checks the hashes.
+- reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing);
+- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote.mcpb`, and a `.sha256` for each. It downloads them back and checks the hashes.
 
 **Then pin the catalog:** run the `sync` workflow in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins) with `gh workflow run sync -R sentienceAdjacent/plugins`. Its daily run is only a backstop: GitHub pauses scheduled workflows in a public repo after 60 days without activity (re-enable it from the Actions tab). It checks the new zip against its `.sha256` and commits the pin to that repo's `main`. The pin only moves forward by semver, so an older release never replaces a newer one.
 

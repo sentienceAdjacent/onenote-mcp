@@ -184,7 +184,7 @@ public sealed class GuideZipTests(PackedGuide packed) : IClassFixture<PackedGuid
         Assert.True(pack > 0 && add > pack && upload > add, "The guide is packed, then added to dist/release, before the upload.");
 
         Assert.Matches(@"gh release create [^\n]*\\\n(\s+[^\n]*\\\n)*\s+[^\n]*""\$GUIDE_NAME\.zip"" ""\$GUIDE_NAME\.zip\.sha256""", yaml);
-        Assert.Equal(2, Regex.Matches(yaml, @"(?m)^\s*sha256sum -c ""\$GUIDE_NAME\.zip\.sha256""\s*$").Count);
+        Assert.Equal(2, Regex.Matches(yaml, @"(?m)^\s*sha256sum -c [^\n]*""\$GUIDE_NAME\.zip\.sha256""\s*$").Count);
     }
 
     [Fact]
