@@ -13,6 +13,18 @@ export class GitHubError extends Error {
   }
 }
 
+/**
+ * fetch, with a network failure turned into GitHubError(0). Only GitHub and network failures count as
+ * "GitHub is down"; any other error (a bug in our own code) is not mistaken for one.
+ */
+export async function githubFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new GitHubError(0);
+  }
+}
+
 export interface AppCredentials {
   appId: string;
   installationId: string;
@@ -132,7 +144,7 @@ export async function getInstallationToken(credentials: AppCredentials, nowMs: n
     return cached.token;
   }
   const jwt = await createAppJwt(credentials.appId, credentials.privateKey, Math.floor(nowMs / 1000));
-  const response = await fetch(
+  const response = await githubFetch(
     GITHUB_API + '/app/installations/' + encodeURIComponent(credentials.installationId) + '/access_tokens',
     { method: 'POST', headers: githubHeaders('Bearer ' + jwt) },
   );

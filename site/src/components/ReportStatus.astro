@@ -1,0 +1,153 @@
+---
+// One report's status, for /report/<number>. The page is static; the Worker serves it for every /report/ address,
+// and this script reads the number from the address and asks the Worker for the report.
+// Report text is written with textContent only, never innerHTML.
+interface Props {
+  githubUrl: string;
+}
+const { githubUrl } = Astro.props;
+---
+
+<div class="report-status" data-github-url={githubUrl}>
+  <p class="report-status-message" role="status">Loading the report…</p>
+  <article class="report-status-report" hidden>
+    <h2 class="report-status-title"></h2>
+    <p class="report-status-meta"></p>
+    <p class="report-status-stale" hidden></p>
+    <div class="report-status-body"></div>
+    <h3 class="report-status-replies-heading">Replies</h3>
+    <p class="report-status-no-replies" hidden>No replies yet.</p>
+    <ol class="report-status-replies"></ol>
+    <p><a class="report-status-github" href="">See this report on GitHub</a></p>
+  </article>
+</div>
+
+<script>
+  type Reply = { author: string; body: string; created: string };
+  type Report = {
+    number: number;
+    title: string;
+    body: string;
+    state: string;
+    status: string | null;
+    created: string;
+    url: string;
+    replies: Reply[];
+    updated?: string;
+    stale?: boolean;
+  };
+
+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  function formatDate(value: string, format: Intl.DateTimeFormat): string {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : format.format(date);
+  }
+
+  function link(href: string, text: string): HTMLAnchorElement {
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = text;
+    return a;
+  }
+
+  function notFound(message: HTMLElement) {
+    message.textContent = "We can't find that report. Check the address, or look for it on ";
+    message.append(link('/bugs/', 'Open bugs'), ' or ', link('/backlog/', 'Backlog'), '.');
+  }
+
+  function unavailable(message: HTMLElement, githubUrl: string) {
+    message.textContent = "This report can't be loaded right now. ";
+    message.append(link(githubUrl, 'Look for it on GitHub instead.'));
+  }
+
+  /** Body text keeps its line breaks; it is never parsed as HTML. */
+  function textBlock(text: string): HTMLElement {
+    const block = document.createElement('p');
+    block.className = 'report-status-text';
+    block.textContent = text;
+    return block;
+  }
+
+  function show(root: HTMLElement, report: Report) {
+    const article = root.querySelector<HTMLElement>('.report-status-report')!;
+    article.querySelector('.report-status-title')!.textContent = '#' + report.number + ' ' + report.title;
+
+    const state = report.state === 'closed' ? 'Closed' : report.status ? 'Status: ' + report.status : 'Open, not sorted yet';
+    const opened = formatDate(report.created, dateFormat);
+    article.querySelector('.report-status-meta')!.textContent = state + (opened ? ' · opened ' + opened : '');
+
+    if (report.stale === true) {
+      const stale = article.querySelector<HTMLElement>('.report-status-stale')!;
+      const updated = formatDate(report.updated ?? '', timeFormat);
+      stale.textContent = updated
+        ? "GitHub can't be reached right now. Last updated " + updated + '.'
+        : "GitHub can't be reached right now, so this may be out of date.";
+      stale.hidden = false;
+    }
+
+    const body = article.querySelector<HTMLElement>('.report-status-body')!;
+    body.append(textBlock(report.body || '(No description.)'));
+
+    const list = article.querySelector<HTMLOListElement>('.report-status-replies')!;
+    for (const reply of report.replies ?? []) {
+      const item = document.createElement('li');
+      const who = document.createElement('p');
+      who.className = 'report-status-reply-meta';
+      const when = formatDate(reply.created, dateFormat);
+      who.textContent = reply.author + (when ? ', ' + when : '');
+      item.append(who, textBlock(reply.body));
+      list.append(item);
+    }
+    article.querySelector<HTMLElement>('.report-status-no-replies')!.hidden = (report.replies ?? []).length > 0;
+
+    article.querySelector<HTMLAnchorElement>('.report-status-github')!.href = report.url;
+    if (report.title) document.title = '#' + report.number + ' ' + report.title + ' | ' + document.title;
+    article.hidden = false;
+  }
+
+  async function load(root: HTMLElement) {
+    const message = root.querySelector<HTMLElement>('.report-status-message')!;
+    const githubUrl = root.dataset.githubUrl ?? '';
+    const match = /^\/report\/([1-9][0-9]{0,8})\/?$/.exec(window.location.pathname);
+    if (!match) {
+      notFound(message);
+      return;
+    }
+    try {
+      const response = await fetch('/api/report/' + match[1]);
+      if (response.status === 404) {
+        notFound(message);
+        return;
+      }
+      if (!response.ok) throw new Error('status ' + response.status);
+      show(root, (await response.json()) as Report);
+      message.hidden = true;
+    } catch {
+      unavailable(message, githubUrl);
+    }
+  }
+
+  document.querySelectorAll<HTMLElement>('.report-status').forEach((root) => {
+    void load(root);
+  });
+</script>
+
+<style>
+  .report-status-meta,
+  .report-status-reply-meta {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+  }
+  .report-status-stale {
+    font-size: var(--sl-text-sm);
+  }
+  .report-status-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .report-status-replies {
+    padding-left: 1.25rem;
+  }
+</style>

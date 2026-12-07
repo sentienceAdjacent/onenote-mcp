@@ -1,0 +1,18 @@
+---
+title: Backlog
+description: The stories and feature requests planned for OneNote MCP, read live from GitHub.
+---
+
+import IssueList from '../../components/IssueList.astro';
+
+These are the things waiting to be built: new features people asked for, and work already planned. Bugs have their own list, on [Open bugs](/bugs/).
+
+The list is read from GitHub, and is at most a few minutes old. Next to each item, its status says how far along it is:
+
+- **planned**: we mean to do it, but haven't started.
+- **being worked on**: someone is building it now.
+- **nearly done**: it's built and being checked.
+
+An item with no status hasn't been sorted yet.
+
+<IssueList list="backlog" githubUrl="https://github.com/sentienceAdjacent/onenote-mcp/issues?q=is%3Aissue+is%3Aopen+label%3Astory%2Crequest+-label%3Abug+-label%3Aepic+-label%3Aspike" />

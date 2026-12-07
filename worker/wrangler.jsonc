@@ -11,11 +11,14 @@
   "assets": {
     "directory": "../site/dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api", "/api/*"],
+    "run_worker_first": ["/api", "/api/*", "/report/*"],
     // Unknown paths get Starlight's own 404 page.
     "not_found_handling": "404-page"
   },
   "vars": { "GITHUB_REPO": "sentienceAdjacent/onenote-mcp" },
+  // Last good answers and report records. No id on purpose: `wrangler deploy` creates the namespace and later
+  // deploys reuse it, so no namespace ID is ever committed. Not in "previews": previews run without KV.
+  "kv_namespaces": [{ "binding": "SITE_KV" }],
   // Previews don't inherit vars or secrets. Preview secrets: wrangler preview base-config secret put NAME.
   "previews": {
     "vars": { "GITHUB_REPO": "sentienceAdjacent/onenote-mcp" }
