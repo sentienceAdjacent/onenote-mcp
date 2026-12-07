@@ -552,7 +552,7 @@ public sealed class RestoreFromJournalToolTests : IDisposable
     {
         var entryId = await EntryAsync(SectionId);
         File.WriteAllText(Store.Path, """{"schemaVersion": 1}""");
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         Ok(await RestoreWithPrompt(prompt, entryId));
 

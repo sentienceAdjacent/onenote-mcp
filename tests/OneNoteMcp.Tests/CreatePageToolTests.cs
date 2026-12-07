@@ -1216,7 +1216,7 @@ public sealed class CreatePageToolTests : IDisposable
         }
 
         TestSettings.SetExportRoots(temp.Combine("settings.json"), @"C:\exports");
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         var error = Error(await CreateUnderParentWithPrompt(prompt, LocketPage("P"), LocketId), "ReadNotGranted");
 
@@ -1243,7 +1243,7 @@ public sealed class CreatePageToolTests : IDisposable
             TestSettings.SetExportRoots(temp.Combine("settings.json"), @"C:\exports");
         }
 
-        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted, "W"));
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
 
         LooseRefusal.Matches(Error(await CreateUnderParentWithPrompt(prompt, LocketPage("P"), LocketId), "NotSupported"), LocketId, LocketId);
 
@@ -1986,7 +1986,7 @@ public sealed class CreatePageToolTests : IDisposable
         gateway.Hierarchies[(string.Empty, HierarchyScope.Sections)] = xml.Append("</one:Notebooks>").ToString();
     }
 
-    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted, name);
+    private static GrantPromptResult Typed(string name) => new(GrantPromptStatus.Accepted);
 
     private SettingsSnapshot Settings() => Store.Read();
 

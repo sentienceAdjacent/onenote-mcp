@@ -20,14 +20,24 @@ public sealed partial class ToolRunner
 {
     private readonly ILogger<ToolRunner> logger;
     private readonly ResultDelivery delivery;
+    private readonly Core.Access.FormConnection? connection;
 
-    public ToolRunner(ILogger<ToolRunner> logger, ResultDelivery delivery)
+    /// <param name="logger">The stderr log.</param>
+    /// <param name="delivery">The result store and sizing (AD-20).</param>
+    /// <param name="connection">
+    /// This process's form-route role (AD-6): on an asker, every <c>userAction</c> that names the grant command points to
+    /// the in-chat permission form instead (<see cref="Core.Access.FormRouteWords"/>).
+    /// </param>
+    public ToolRunner(ILogger<ToolRunner> logger, ResultDelivery delivery, Core.Access.FormConnection? connection = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(delivery);
         this.logger = logger;
         this.delivery = delivery;
+        this.connection = connection;
     }
+
+    private bool Asker => connection?.Role == Core.Access.ConnectionRole.Asker;
 
     /// <summary>A runner with its own result store on the default settings, for tests and tools built by hand.</summary>
     public ToolRunner(ILogger<ToolRunner> logger)
@@ -57,6 +67,11 @@ public sealed partial class ToolRunner
         try
         {
             var success = await run(context, cancellationToken).ConfigureAwait(false);
+            if (Asker && success.Warnings.Any(w => w.UserAction is not null))
+            {
+                success = success with { Warnings = [.. success.Warnings.Select(w => w with { UserAction = Core.Access.FormRouteWords.ForAsker(w.UserAction) })] };
+            }
+
             searchCache = success.SearchCache;
             var outcome = delivery.Deliver(success, settings);
             stored = outcome.Stored;
@@ -203,8 +218,16 @@ public sealed partial class ToolRunner
         return ToResult(envelope);
     }
 
-    private static ToolEnvelope Failure(OneNoteException ex, OperationClass operationClass, ToolCallContext context) =>
-        ToolEnvelope.Failure(ToolErrors.From(ex, operationClass), new ToolMeta(context.CorrelationId));
+    private ToolEnvelope Failure(OneNoteException ex, OperationClass operationClass, ToolCallContext context)
+    {
+        var error = ToolErrors.From(ex, operationClass);
+        if (Asker)
+        {
+            error = error with { UserAction = Core.Access.FormRouteWords.ForAsker(error.UserAction)! };
+        }
+
+        return ToolEnvelope.Failure(error, new ToolMeta(context.CorrelationId));
+    }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "tool call correlationId={CorrelationId} tool={Tool} result={Result} hresult={HResult} ms={ElapsedMs}")]
     private static partial void LogCall(ILogger logger, string correlationId, string tool, string result, string hresult, long elapsedMs);

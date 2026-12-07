@@ -24,6 +24,58 @@ public enum LinkTargetKind
 }
 
 /// <summary>
+/// Why the HTML stopgap refused a <c>one:T</c>'s HTML (GitHub #265): the first cause its scan hit, in the order its checks
+/// run. A cause names a kind of problem only, never anything from the text.
+/// </summary>
+public enum HtmlRefusalCause
+{
+    /// <summary>An entity reference that doesn't decode, or text that still changes after five rounds of decoding.</summary>
+    Entity,
+
+    /// <summary>An equation comment that isn't OneNote's form or holds more than MathML presentation markup.</summary>
+    Equation,
+
+    /// <summary>A comment, declaration, CDATA section or processing instruction (<c>&lt;!</c>, <c>&lt;?</c>).</summary>
+    Comment,
+
+    /// <summary>A <c>&lt;</c> or <c>&lt;/</c> before a non-ASCII letter.</summary>
+    NonAsciiTagStart,
+
+    /// <summary>An end tag that isn't exactly an allowed name and then <c>&gt;</c>.</summary>
+    EndTag,
+
+    /// <summary>A tag outside the allowed list.</summary>
+    Tag,
+
+    /// <summary>An attribute outside the allowed list, or on a tag that may not carry it.</summary>
+    Attribute,
+
+    /// <summary>An attribute value with a backtick.</summary>
+    AttributeBacktick,
+
+    /// <summary>A <c>file:</c> URL anywhere but as an <c>a</c> tag's href, such as a link's visible text.</summary>
+    FileOutsideLink,
+
+    /// <summary>A <c>file:</c> link with a backslash, as sent or percent-decoded.</summary>
+    FileLinkBackslash,
+
+    /// <summary>A <c>file:</c> link in any other form the check doesn't allow.</summary>
+    FileLinkForm,
+
+    /// <summary>An <c>onenote:</c> link in a form the check doesn't allow.</summary>
+    OneNoteLinkForm,
+
+    /// <summary>Any other link that isn't an absolute http, https or mailto URL.</summary>
+    Link,
+
+    /// <summary>A style with a CSS function but an rgb or hsl colour, a backslash escape or an at-rule.</summary>
+    Css,
+
+    /// <summary>The scan didn't finish in time.</summary>
+    ScanTimedOut,
+}
+
+/// <summary>
 /// The target of a <c>file:</c> link or an <c>onenote:</c> link to a local or network notebook in a <c>one:T</c>'s HTML
 /// (backlog 47): its kind, and its path percent-decoded with backslashes, <c>X:\…</c> or <c>\\host\share\…</c> (for
 /// OneNote's relative copied form, its <c>base-path</c> and then its relative path). Nothing here is followed or opened.
@@ -179,6 +231,24 @@ public static class PageWriteScan
     /// </summary>
     public static (int HtmlBlocks, int RefusedTexts) HtmlProblems(string sentXml, string? readXml)
     {
+        var (blocks, refused) = HtmlScan(sentXml, readXml);
+        return (blocks, refused.Count);
+    }
+
+    /// <summary>
+    /// Why the texts <see cref="HtmlProblems"/> counts as refused were refused (GitHub #265): each distinct
+    /// <see cref="HtmlRefusalCause"/>, the first one the scan hit in each text, in document order. Causes only: the texts
+    /// never leave this method. Well-formed XML only.
+    /// </summary>
+    public static IReadOnlyList<HtmlRefusalCause> RefusedHtmlCauses(string sentXml, string? readXml) =>
+        [.. HtmlScan(sentXml, readXml).Refused.Distinct()];
+
+    /// <summary>
+    /// The one scan behind <see cref="HtmlProblems"/> and <see cref="RefusedHtmlCauses"/>, so they can't drift: the count of
+    /// new or changed HTMLBlocks, and the cause for each new or changed refused text, in document order.
+    /// </summary>
+    private static (int Blocks, List<HtmlRefusalCause> Refused) HtmlScan(string sentXml, string? readXml)
+    {
         var sent = OneNoteXml.Parse(sentXml);
         var read = readXml is null ? null : OneNoteXml.Parse(readXml);
 
@@ -186,8 +256,16 @@ public static class PageWriteScan
         var blocks = sent.Descendants(HtmlBlock).Count(b => BlockKey(b) is not { } key || !readBlocks.Contains(key));
 
         var readTexts = read?.Descendants(T).Select(TextKey).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
-        var references = sent.Descendants(T).Count(t => HasRefusedHtml(t.Value) && (TextKey(t) is not { } key || !readTexts.Contains(key)));
-        return (blocks, references);
+        var refused = new List<HtmlRefusalCause>();
+        foreach (var t in sent.Descendants(T))
+        {
+            if (HtmlStopgap.Refusal(t.Value) is { } cause && (TextKey(t) is not { } key || !readTexts.Contains(key)))
+            {
+                refused.Add(cause);
+            }
+        }
+
+        return (blocks, refused);
     }
 
     /// <summary>
@@ -197,6 +275,12 @@ public static class PageWriteScan
     /// that could load something, at any stage of entity decoding. The rules are on <see cref="HtmlStopgap"/>.
     /// </summary>
     public static bool HasRefusedHtml(string text) => HtmlStopgap.IsRefused(text);
+
+    /// <summary>
+    /// Why <see cref="HasRefusedHtml"/> refuses <paramref name="text"/> (GitHub #265): the first cause the scan hits, or null
+    /// when it passes.
+    /// </summary>
+    public static HtmlRefusalCause? RefusedHtmlCause(string text) => HtmlStopgap.Refusal(text);
 
     /// <summary>
     /// Every link target the <c>one:T</c> texts of <paramref name="xml"/> name (backlog 47): each <c>file:</c> link and

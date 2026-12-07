@@ -206,8 +206,22 @@ public sealed class ToolContractTests
             ["inputSchema"] = StripDescriptions(JsonNode.Parse(tool.InputSchema.GetRawText())),
             ["outputSchema"] = tool.OutputSchema is { } output ? StripDescriptions(JsonNode.Parse(output.GetRawText())) : null,
             ["annotations"] = StripDescriptions(JsonSerializer.SerializeToNode(tool.Annotations, McpJsonUtilities.DefaultOptions)),
-            ["_meta"] = tool.Meta is { } meta ? JsonNode.Parse(meta.ToJsonString(McpJsonUtilities.DefaultOptions)) : null,
+            ["_meta"] = tool.Meta is { } meta ? StableFormUri(JsonNode.Parse(meta.ToJsonString(McpJsonUtilities.DefaultOptions))) : null,
         };
+    }
+
+    /// <summary>The snapshot's stand-in for the form's URI, which changes with the form's HTML (PermissionForm.Uri).</summary>
+    internal const string FormUriInSnapshot = "ui://onenote/permission-form-{sha256-12}.html";
+
+    /// <summary>The form's hashed URI written as <see cref="FormUriInSnapshot"/>, so the contract doesn't change with every edit of the form.</summary>
+    private static JsonNode? StableFormUri(JsonNode? meta)
+    {
+        if (meta?["ui"] is JsonObject ui && ui["resourceUri"] is JsonValue uri && uri.TryGetValue<string>(out var text) && text == Server.Grants.PermissionForm.Uri)
+        {
+            ui["resourceUri"] = FormUriInSnapshot;
+        }
+
+        return meta;
     }
 
     // Strips "description" only as schema metadata. Keys directly under a "properties" object are names of

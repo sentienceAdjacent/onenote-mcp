@@ -97,6 +97,13 @@ public static class NotebookFolders
         return all;
     }
 
+    /// <summary>
+    /// The longest path a new notebook's folder may have when the server creates the folders above it (Phill, 2026-12-06,
+    /// story #255): Windows' 260-character path limit less the 12 it keeps for a file name in a new folder (the limit
+    /// <c>CreateDirectory</c> documents), so the notebook's files fit without long-path support.
+    /// </summary>
+    public const int MaxNewFolderPathLength = 248;
+
     /// <summary>The table-of-contents file every local notebook keeps at its root, such as <c>Open Notebook.onetoc2</c>.</summary>
     public const string NotebookTocPattern = "*.onetoc2";
 
