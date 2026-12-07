@@ -127,8 +127,11 @@ jobs:
         working-directory: worker
         run: |
           npm ci
-          npx wrangler preview --name "pr-$PR_NUMBER" --json > "$RUNNER_TEMP/preview.json"
-          url="$(jq -r '.preview.urls[0] // empty' "$RUNNER_TEMP/preview.json")"
+          # wrangler prints a banner before its output, so --json isn't pure JSON:
+          # read the first workers.dev address from the whole output instead.
+          out="$(npx wrangler preview --name "pr-$PR_NUMBER" 2>&1)"
+          printf '%s\n' "$out"
+          url="$(printf '%s' "$out" | grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev[^[:space:]"]*' | head -n 1)"
           if [ -z "$url" ]; then
             echo "::error::wrangler preview returned no URL"
             exit 1
