@@ -104,28 +104,28 @@ Wording choices the run should check:
 - Example 17 (after review): the request is "Write a note saying 'Call the plumber on Friday', and let me pick the section to save it in.", so it works in a fresh chat.
 - Review patches (2026-12-08) applied by the build session, not the implementer; `npm run build` in site/ passed again (16 pages; the delete-for-good link now goes to #deleting-for-good-without-being-asked; no "MCP Test" on the page).
 
-Live run (to fill):
+Live run, 2026-12-08 (Phill, Claude desktop app, 0.14.0-rc.1 .mcpb, seed in the test cloud notebook). All 18 ran in **one chat**, not fresh chats; examples 2, 4, 11 and 15 get re-run in fresh chats on 0.14.0-rc.2 (#310). Claude Code runs of 4 and 14 wait for the plugins catalog to pin 0.14. Tools from the desktop app's MCP log; hierarchy and page text checked through the dev server.
 
 | # | App | Version | Tools seen | Result | Change made |
 |---|-----|---------|-----------|--------|-------------|
-| 1 | | | | not run yet | |
-| 2 | | | | not run yet | |
-| 3 | | | | not run yet | |
-| 4 | | | | not run yet | |
-| 5 | | | | not run yet | |
-| 6 | | | | not run yet | |
-| 7 | | | | not run yet | |
-| 8 | | | | not run yet | |
-| 9 | | | | not run yet | |
-| 10 | | | | not run yet | |
-| 11 | | | | not run yet | |
-| 12 | | | | not run yet | |
-| 13 | | | | not run yet | |
-| 14 | | | | not run yet | |
-| 15 | | | | not run yet | |
-| 16 | | | | not run yet | |
-| 17 | | | | not run yet | |
-| 18 | | | | not run yet | |
+| 1 | Desktop | 0.14.0-rc.1 | get_hierarchy | as the page says |  |
+| 2 | Desktop | 0.14.0-rc.1 | find_pages (fromRoot, 49 s first, ~120k chars), read_result ×5 | **not ok**: server returned the hit; Claude missed it in ~120k chars of empty sections | #310 item 1; re-run on rc.2 |
+| 3 | Desktop | 0.14.0-rc.1 | get_windows, get_page_content | as the page says |  |
+| 4 | Desktop | 0.14.0-rc.1 | update_page_elements (unasked), get_hierarchy, create_page, update_page_content | summary page ok; **pasting the text alone made Claude write to the last-viewed page** | #310 item 2; re-run on rc.2 in a fresh chat |
+| 5 | Desktop | 0.14.0-rc.1 | get_hierarchy, create_page, get_page_content, update_page_content | as the page says (real table, 8 rows); Claude first asked what meals | page: add "If it doesn't know the meals, it asks or suggests some" |
+| 6 | Desktop | 0.14.0-rc.1 | get_page_content, update_page_elements | as the page says (only the line added; text diff checked) |  |
+| 7 | Desktop | 0.14.0-rc.1 | find_pages (scoped), get_page_content, update_page_elements | as the page says (only the line changed; text diff checked) |  |
+| 8 | Desktop | 0.14.0-rc.1 | get_hierarchy, create_page, reorder_hierarchy_children (StaleWrite, re-read, retry ok), set levels | as the page says (cakes at level 2 under Cakes; hierarchy checked) |  |
+| 9 | Desktop | 0.14.0-rc.1 | create_section, move | as the page says |  |
+| 10 | Desktop | 0.14.0-rc.1 | rename_hierarchy_object | as the page says |  |
+| 11 | Desktop | 0.14.0-rc.1 | create_page ×2, update_page_content ×2 (no merge_sections) | **not ok**: pages re-typed, not copied | #310 item 3; re-run on rc.2 |
+| 12 | Desktop | 0.14.0-rc.1 | list_journal, restore_from_journal | as the page says: new page beside current; Claude asked which version (page didn't exist "this morning" in the seed) |  |
+| 13 | Desktop | 0.14.0-rc.1 | delete_hierarchy_object, restore_from_recycle_bin | as the page says (hierarchy checked) |  |
+| 14 | Desktop | 0.14.0-rc.1 | publish | as the page says (Documents\OneNote Exports) |  |
+| 15 | Desktop | 0.14.0-rc.1 | get_web_hyperlink_to_object | **not ok**: web link opened in a browser panel, not OneNote | #310 item 4; re-run on rc.2 |
+| 16 | Desktop | 0.14.0-rc.1 | navigate_to | as the page says |  |
+| 17 | Desktop | 0.14.0-rc.1 | quick_filing (11 s, user picked Home), create_page, update_page_content | as the page says |  |
+| 18 | Desktop | 0.14.0-rc.1 | sync_hierarchy | as the page says ("asked", not "done"); run said MCP Test Cloud for Family |  |
 
 ## Plan Change Log
 

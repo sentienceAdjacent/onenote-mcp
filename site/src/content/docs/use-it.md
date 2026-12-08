@@ -33,7 +33,7 @@ Claude writes a new page with a title and the summary. If this is the first chan
 
 > "Make a new page in Recipes with this week's meals as a table."
 
-Claude adds a new page with a real OneNote table, one you can edit like any other.
+Claude adds a new page with a real OneNote table, one you can edit like any other. If it doesn't know the meals, it asks you, or suggests some.
 
 ## Change a page
 
