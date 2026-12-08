@@ -69,7 +69,7 @@ context:
 - `PageWrite.DateMovedUserAction` (public const) holds the `dateMoved` userAction, beside `NoBasisUserAction`, so tests assert it.
 - Build `-warnaserror` 0/0; unit suite 6630 passed, 4 skipped (pre-existing skips), 0 failed, 2026-12-07; no snapshot file changed.
 
-- Live check: PENDING (hitl, left for the main session; this build never touched OneNote). Steps are in Verification > Manual checks; record there whether page A was displayed.
+- Live check: PASSED 2026-12-08 (main session, combined build of #299/#300/#301, cloud test notebook). With page A **not displayed**, a subpage under B, a subpage under A and a 30 s wait never moved A's date: the stale-date write went through with no warning. With page A **displayed** in OneNote, a subpage under B moved A's date (14:24:58 → 14:25:40) with pageHash unchanged: `update_page_content` with the earlier basis returned ok + `dateMoved`; repeated for `delete_page_content` of a spare Outline (14:25:45 → 14:25:50): ok + `dateMoved`. So the drift seen live needs the page on screen.
 
 ## Plan Change Log
 
