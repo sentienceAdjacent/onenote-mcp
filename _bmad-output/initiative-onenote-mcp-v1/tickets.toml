@@ -40,3 +40,10 @@ slug = "epic-docs-site-and-desktop-install"
 title = "Docs site and one-click desktop install"
 covers = ["R7", "R10"]
 after = []
+
+[[epic]]
+id = 7
+slug = "epic-efficient-page-edits"
+title = "Efficient page edits"
+covers = ["R1", "R6"]
+after = []
