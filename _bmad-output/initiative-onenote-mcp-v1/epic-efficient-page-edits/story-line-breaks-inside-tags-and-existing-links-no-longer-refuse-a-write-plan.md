@@ -108,3 +108,9 @@ Decisions (b293, 2026-12-07; plan pre-approved by Phill for tonight, no one to a
 4. Edit other text on the link's line, keep the link: expect success.
 5. Move the link to another line: expect InvalidArgument (onenote: link form).
 6. If step 2 shows a break inside a quoted value, report it: decision 2 then needs a follow-up.
+
+**Live check (2026-12-08, main session, combined build of #299/#300/#301): PASSED.** Page in a cloud notebook with bold text and two pasted page links (OneNote pastes each as a web link plus an `onenote:` link with base-path).
+- Step 2: OneNote put a CRLF between the tag name and the first attribute in every `<a` (4) and `<span` (3) tag; no break inside any quoted value. Decision 1's recorded form holds; decision 2 needs no follow-up.
+- Step 3: the Outline resent with those tags on one line: ok.
+- Step 4: other text edited on the `onenote:` link's line, link kept: ok.
+- Step 5: the `onenote:` link moved to another line: InvalidArgument (onenote: link form), nothing written.
