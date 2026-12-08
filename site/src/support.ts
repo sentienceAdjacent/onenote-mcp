@@ -3,4 +3,4 @@
 export const SPONSORS_URL = 'https://github.com/sponsors/pmcormier';
 export const SPONSORS_LABEL = 'GitHub Sponsors';
 export const SECOND_DONATION_URL = 'SECOND_DONATION_URL';
-export const SECOND_DONATION_LABEL = 'SECOND_DONATION_LABEL';
+export const SECOND_DONATION_LABEL = 'Ko-fi';

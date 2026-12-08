@@ -6,7 +6,7 @@ A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the
 
 ## Support this project
 
-OneNote MCP is free and open source, and it is built and tested in spare time. Donations pay for time on fixes and on testing against new OneNote and Claude releases. If it saves you time, you can support it through [GitHub Sponsors](https://github.com/sponsors/pmcormier) or [SECOND_DONATION_LABEL](SECOND_DONATION_URL). Bug reports and sharing the project help just as much.
+OneNote MCP is free and open source, and it is built and tested in spare time. Donations pay for time on fixes and on testing against new OneNote and Claude releases. If it saves you time, you can support it through [GitHub Sponsors](https://github.com/sponsors/pmcormier) or [Ko-fi](SECOND_DONATION_URL). Bug reports and sharing the project help just as much.
 
 ## What it does
 
@@ -514,4 +514,4 @@ Free to use, change and share for any noncommercial purpose, and inside any orga
 
 The exact terms are the [PolyForm Noncommercial License 1.0.0 plus an internal-use permission](LICENSE.md). Third-party components keep their own licenses ([notices](THIRD-PARTY-NOTICES.md)).
 
-If this saves you time, you can [support the project](https://github.com/sponsors/pmcormier) or [SECOND_DONATION_LABEL](SECOND_DONATION_URL).
+If this saves you time, you can [support the project](https://github.com/sponsors/pmcormier) or [Ko-fi](SECOND_DONATION_URL).
