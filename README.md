@@ -4,6 +4,10 @@ A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the
 
 > **Status: early preview.** The read tools work, and preview builds are published as GitHub prereleases. The write tools are in preview, with write grants, stale-edit checks and the recovery journal that protect them: page writes, creating, renaming, reordering, moving, merging and deleting sections, section groups and pages, subpages, restoring from the recycle bin, exports and opening OneNote packages. The app-state tools, which act on what OneNote shows and holds open only when you ask, are in preview too: showing a page, following a `onenote:` link, picking a section in OneNote's own picker, listing OneNote's windows, syncing, and closing and opening notebooks (see [Opening, closing and syncing notebooks](#opening-closing-and-syncing-notebooks)).
 
+## Support this project
+
+OneNote MCP is free and open source, and it is built and tested in spare time. Donations pay for time on fixes and on testing against new OneNote and Claude releases. If it saves you time, you can support it through [GitHub Sponsors](https://github.com/sponsors/pmcormier) or [SECOND_DONATION_LABEL](SECOND_DONATION_URL). Bug reports and sharing the project help just as much.
+
 ## What it does
 
 **Reads, which never change anything:**
@@ -509,3 +513,5 @@ Much of what this project knows about OneNote's COM API, its XML and its quirks 
 Free to use, change and share for any noncommercial purpose, and inside any organization for its own internal use, including at work. Selling it, licensing it for a fee, or offering it as part of a paid product or service needs a separate license. Ask at license@sentienceadjacent.com. Forks and copies must keep the same terms and the attribution notice.
 
 The exact terms are the [PolyForm Noncommercial License 1.0.0 plus an internal-use permission](LICENSE.md). Third-party components keep their own licenses ([notices](THIRD-PARTY-NOTICES.md)).
+
+If this saves you time, you can [support the project](https://github.com/sponsors/pmcormier) or [SECOND_DONATION_LABEL](SECOND_DONATION_URL).

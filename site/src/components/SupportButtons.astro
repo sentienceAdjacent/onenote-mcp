@@ -1,0 +1,31 @@
+---
+// The two donation buttons, styled like the download button.
+import { SPONSORS_URL, SPONSORS_LABEL, SECOND_DONATION_URL, SECOND_DONATION_LABEL } from '../support';
+---
+
+<p class="support-buttons">
+  <a class="support-button" href={SPONSORS_URL}>{SPONSORS_LABEL}</a>
+  <a class="support-button" href={SECOND_DONATION_URL}>{SECOND_DONATION_LABEL}</a>
+</p>
+
+<style>
+  .support-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-block: 1rem;
+  }
+  .support-button {
+    display: inline-block;
+    padding: 0.5rem 1.25rem;
+    border-radius: 999rem;
+    background: var(--sl-color-text-accent);
+    color: var(--sl-color-black);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .support-button:hover {
+    background: var(--sl-color-white);
+    color: var(--sl-color-black);
+  }
+</style>

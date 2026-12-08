@@ -12,6 +12,7 @@ export default defineConfig({
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/sentienceAdjacent/onenote-mcp' },
       ],
+      components: { Banner: './src/components/Banner.astro' },
       // The design's page order (docs/superpowers/specs/2026-12-04-docs-site-design.md, "Pages").
       sidebar: [
         { label: 'Home', link: '/' },
@@ -33,6 +34,7 @@ export default defineConfig({
         { label: 'Open bugs', slug: 'bugs' },
         { label: 'Backlog', slug: 'backlog' },
         { label: 'Report a bug or request a feature', slug: 'send-a-report' },
+        { label: 'Support the project', slug: 'support' },
       ],
     }),
   ],

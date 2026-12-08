@@ -1,0 +1,6 @@
+# Sponsor button on the repository page.
+github: pmcormier
+# Second platform, not picked yet. Uncomment one and put the account name after it
+# (the same swap goes in site/src/support.ts and README.md; see SECOND_DONATION_URL).
+# ko_fi: SECOND_DONATION_ACCOUNT
+# buy_me_a_coffee: SECOND_DONATION_ACCOUNT
