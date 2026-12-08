@@ -18,11 +18,13 @@ Only you can answer. Claude can't give itself a permission, and no tool it has c
 ## Three ways you're asked
 
 - **In Claude Code**, a question appears in the terminal, with **Accept** and **Decline**. Nothing is typed: you just choose.
-- **In the Claude desktop app**, the chat can't show those questions, so a small **permission form** appears in the chat instead, with the same words. You click a button. The form then puts one line in the chat's message box, for example:
+- **In the Claude desktop app**, the chat can't show those questions, so a small **permission form** should appear in the chat instead, with the same words. You click a button. The form then puts one line in the chat's message box, for example:
 
   > Permission form: you allowed the write Claude asked for. Claude will retry.
 
   Press Enter to send it, and Claude carries on. The app shows a **"Use caution"** note above the message box: that's the app's own warning for text a tool put there. This line only reports your answer, and it names no notebook.
+
+  Some desktop chats don't show the form. If you don't see it, tell Claude: after about 30 seconds it can tell you what to do instead, for a permission the command to type in a terminal (see [below](#deleting-for-good-without-being-asked) for where the program is).
 - **In a terminal**, with either app, you can give a permission by typing a command. This is the only way to allow permanent deletes without being asked each time (see [below](#deleting-for-good-without-being-asked)).
 
 The desktop app also has its own check: on the extension's settings page, under "Tool permissions", it may ask you to approve each tool Claude uses. That is separate from these questions.
@@ -132,7 +134,7 @@ If the folder you choose doesn't exist yet, you're asked once more before anythi
 
 Ask Claude "which OneNote permissions have I given?" and it lists them: the notebooks it may write to, the notebooks where it may delete for good without asking, and the protected sections it may read, with how long.
 
-**In the Claude desktop app**, ask Claude to remove a permission. The form asks you to confirm, with **Remove** or **Keep it**:
+**In the Claude desktop app**, ask Claude to remove a permission. The form should appear and ask you to confirm, with **Remove** or **Keep it**; if it doesn't, use the terminal commands below:
 
 <DialogPicture
   app={"Claude desktop app"}

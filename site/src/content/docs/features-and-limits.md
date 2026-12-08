@@ -7,8 +7,8 @@ description: What OneNote MCP can do, what it can't, and how it differs between 
 
 Ask Claude in plain words; it picks the right steps. It can:
 
-- **find and read**: list your notebooks, sections and pages, search them, and read pages, including tables, tags, images and attachments;
-- **change pages**: add pages and subpages, add or change content, and remove blocks or lines;
+- **find and read**: list your notebooks, sections and pages, search them, and read pages, including tables, tags, images and attachments. A long page can be read in a shorter form, or as plain text with simple formatting (Markdown);
+- **change pages**: add pages and subpages, add or change content, and remove blocks or lines. To change a few lines or table rows on a long page, Claude sends only those, not the whole block, which is much quicker and cheaper;
 - **organise**: create sections, section groups and notebooks; rename, reorder, move and merge them; make a page a subpage;
 - **delete and restore**: delete pages, sections and section groups to the recycle bin or for good, bring them back, and [undo changes](/undo-and-recovery/);
 - **export**: save a page, section or notebook as a PDF, Word file or other format, and open a OneNote package (a `.onepkg` file) as a separate copy;
@@ -29,7 +29,7 @@ Ask Claude in plain words; it picks the right steps. It can:
 - **Writing** happens only in notebooks you've allowed, by answering a question in Claude Code, the permission form in the desktop app's chat, or a command you type. Only one change runs at a time on your PC, even with several chats open.
 - **Deleting for good** needs that permission plus your yes for each delete, or a lasting permission you give for that notebook with a typed command. A copy is kept first, for 30 days.
 - **Undo**: before every change or delete, a copy of what changes is saved on your PC, so pages can be [brought back](/undo-and-recovery/).
-- **Changes made meanwhile**: if a page changed since Claude read it, Claude's edit is refused and nothing is written; Claude reads it again first. For sections, section groups and notebooks this check is weaker (it only compares the time they last changed). And it's best effort: if another program changes a page that isn't open in OneNote, only the part Claude is changing is compared.
+- **Changes made meanwhile**: if a page changed since Claude read it, Claude's edit is refused and nothing is written; Claude reads it again first. If only the page's "last changed" time moved (OneNote does that on its own, for example while the page is on screen) and its content didn't, the edit goes ahead. For sections, section groups and notebooks this check is weaker (it only compares the time they last changed). And it's best effort: if another program changes a page that isn't open in OneNote, only the part Claude is changing is compared.
 
 ## Limits
 
@@ -71,14 +71,27 @@ Ask Claude in plain words; it picks the right steps. It can:
 
 | | Claude Code | Claude desktop app |
 |---|---|---|
-| **How you install it** | Two commands in Claude Code ([Install](/install/claude-code/)) | Drag a file onto the app's Extensions page ([Install](/install/desktop-app/)) |
-| **How it asks permission** | A question in the terminal, Accept or Decline | A [permission form](/permissions/) in the chat; you then press Enter to send its line |
+| **How you install it** | The plugin: two commands in Claude Code ([Install](/install/claude-code/)) | The extension: drag a `.mcpb` file onto the app's Extensions page ([Install](/install/desktop-app/)) |
+| **How it asks permission** | A question in the terminal, Accept or Decline | A [permission form](/permissions/) that should appear in the chat; you then press Enter to send its line. If it doesn't appear, Claude tells you what to do instead (for a permission, a command to type in a terminal) |
 | **Removing a permission** | A command you type in a terminal | Ask Claude; the form asks you to confirm. The terminal command works too |
 | **Large results** (a long page, a whole notebook's list of pages) | Arrive whole, or in parts Claude reads one by one | The same way, in parts Claude reads one by one: tried in December 2026 with a large notebook's list of pages |
-| **The built-in guide** that teaches Claude to use the tools well | Comes with the plugin | Not loaded by the chat. Add it yourself: download `onenote-com-mcp-guide.zip` from the newest release and add it under Customize > Skills, with code execution turned on (don't unzip it) |
+| **The built-in guide** that teaches Claude to use the tools well | Comes with the plugin | Not loaded by the chat from the extension. Add the small guide plugin, `onenote-com-mcp-guide`, under Customize > Plugins ([Install](/install/desktop-app/)) |
 | **Guarding your settings from Claude** | The plugin blocks Claude from editing them | No guard; Claude is only told not to |
 | **The app's own approval of each tool** | Claude Code's usual tool approvals | The extension's "Tool permissions" may ask you to approve each tool Claude uses |
 | **Keep colours on a dark page background**, **Check for updates** | Switched in `/plugin configure onenote-com-mcp` | Switched on the extension's Configure page |
 | **Tried in** | Windows terminal, December 2026 | Claude desktop app for Windows, December 2026 |
+
+### Where the tools work in the desktop app
+
+Measured in December 2026:
+
+| Where you chat | The extension (`.mcpb`) | A plugin that carries the server, added in the desktop app (tried with a test plugin) |
+|---|---|---|
+| The desktop app's Code mode | Yes | Yes |
+| A chat inside a Project | Not checked | Yes |
+| A plain chat | Yes | No: its guide loads, but not its tools |
+| Cowork | Not checked | No: its guide loads, but not its tools |
+
+So in the desktop app the extension is all you need for the tools; the guide plugin adds the guide. The `onenote-com-mcp` plugin itself comes as a zip, which the desktop app skips: it is for Claude Code.
 
 Both apps share the same permissions, settings and recovery journal on your PC: a permission you give in one counts in the other, except a "for 5 minutes" read permission, which stays with the chat that asked.

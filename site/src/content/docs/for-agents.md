@@ -62,7 +62,7 @@ Or the person types `/plugin marketplace add sentienceAdjacent/plugins` and then
    1. open **Settings > Desktop app > Extensions** in the Claude desktop app and drag `onenote-com-mcp.mcpb` onto that page (double-clicking the file doesn't work);
    2. accept the warning that the extension isn't signed;
    3. quit the app fully and start it again.
-3. Ask them to add the usage guide: **Customize > Plugins**, **Add > Add marketplace**, enter `sentienceAdjacent/plugins`, then add **onenote-com-mcp-guide**. A note that 1 plugin failed validation is expected. After each new release, they choose **Check for updates** in that marketplace's menu.
+3. Ask them to add the usage guide: **Customize > Plugins**, **Add > Add marketplace**, enter `sentienceAdjacent/plugins`, then add **onenote-com-mcp-guide**. A note that 1 plugin was skipped is expected: the same marketplace lists the Claude Code plugin, a zip the desktop app doesn't install. How the app updates an added plugin isn't confirmed yet, so don't tell them a step for it.
 
 The site's [desktop app page](/install/desktop-app/) has the same steps in plain words, to share with the person.
 

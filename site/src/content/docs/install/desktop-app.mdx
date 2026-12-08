@@ -28,7 +28,7 @@ The Claude desktop app takes OneNote MCP as an **extension**: one file you downl
 
 5. **Add the guide.** A small plugin teaches Claude how to use OneNote MCP well, such as reading a page before changing it. In the app, open **Customize > Plugins**, choose **Add > Add marketplace**, and enter `sentienceAdjacent/plugins`. Then add the **onenote-com-mcp-guide** plugin from it.
 
-   The app may say that 1 plugin failed validation. That's expected: the same list holds the Claude Code version, which the desktop app can't use. The guide still installs.
+   The app may say that 1 plugin was skipped. That's expected: the same list holds the Claude Code version, which comes as a zip the desktop app doesn't install. The guide still installs, and the OneNote tools come from the extension you installed in step 2.
 
 6. **Try it.** Make sure OneNote is open, then start a new chat and type: **list my OneNote notebooks**. Claude should list them. The app may ask you to approve OneNote actions as Claude uses them. That's the app's own check, and you can change it under "Tool permissions" on the extension's **Configure** page.
 
@@ -52,13 +52,13 @@ This proves the file is exactly the one the release published. You need a second
 
 ## The first time Claude changes a notebook
 
-Claude can read your notebooks straight away, except password-protected sections. The first time it wants to change a notebook, a permission form appears in the chat. It puts a line in the message box: press **Enter** to send it. See [Permissions](/permissions/) for what each question means.
+Claude can read your notebooks straight away, except password-protected sections. The first time it wants to change a notebook, a permission form should appear in the chat. It puts a line in the message box: press **Enter** to send it. See [Permissions](/permissions/) for what each question means.
 
-Some desktop chats don't show the form. If it never appears, see [The permission question never appeared](/troubleshooting/#the-permission-question-never-appeared). If no OneNote tools appear at all, see [No OneNote tools after installing](/troubleshooting/#no-onenote-tools-after-installing).
+Some desktop chats don't show the form. If it doesn't appear, Claude tells you what to do instead (for a permission, a command to type in a terminal); see also [The permission question never appeared](/troubleshooting/#the-permission-question-never-appeared). If no OneNote tools appear at all, see [No OneNote tools after installing](/troubleshooting/#no-onenote-tools-after-installing).
 
 ## Updating
 
-Claude tells you once when a newer version is out. Download the new extension with the button above and install it the same way. To get the newer guide too, open the marketplace's **⋯** menu under **Customize > Plugins** and choose **Check for updates**.
+Claude tells you once when a newer version is out. Download the new extension with the button above and install it the same way. How the app updates the guide plugin you added isn't confirmed yet; this page will say once it is.
 
 ## Moving from the old name, `onenote`
 

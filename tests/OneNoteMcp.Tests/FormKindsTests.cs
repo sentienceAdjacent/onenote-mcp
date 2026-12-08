@@ -684,7 +684,7 @@ public sealed class FormKindsTests : IDisposable
     }
 
     [Fact]
-    public void EveryMappedUserAction_NamesTheGrantCommand_AndItsFormTextDoesnt()
+    public void EveryMappedUserAction_NamesTheGrantCommand_AndItsFormTextLeadsWithTheForm()
     {
         Assert.Equal(16, FormRouteWords.Mapped.Count);
         foreach (var cli in FormRouteWords.Mapped)
@@ -692,11 +692,19 @@ public sealed class FormKindsTests : IDisposable
             var form = FormRouteWords.ForAsker(cli)!;
             Assert.Contains("grant", cli, StringComparison.Ordinal);
             Assert.NotEqual(cli, form);
-            Assert.DoesNotContain("OneNoteMcp grant", form, StringComparison.Ordinal);
+
+            // #297 (change §4.9): the form should appear, not "shows"; the text leads with request_permission, and the
+            // grant command it names comes after it, in the clause for a form the user doesn't see.
+            Assert.DoesNotContain("shows the user a permission form", form, StringComparison.Ordinal);
+            Assert.DoesNotContain("answers in the permission form in the chat", form, StringComparison.Ordinal);
             Assert.DoesNotContain("can run the grant command", form, StringComparison.Ordinal);
             Assert.DoesNotContain("runs the grant command", form, StringComparison.Ordinal);
-            Assert.DoesNotContain("terminal", form, StringComparison.Ordinal);
-            Assert.Contains("request_permission", form, StringComparison.Ordinal);
+            var asks = form.IndexOf("request_permission", StringComparison.Ordinal);
+            var noForm = form.IndexOf("they don't see the form, they can run `OneNoteMcp grant --", StringComparison.Ordinal);
+            Assert.True(asks >= 0, form);
+            Assert.True(noForm > asks, form);
+            Assert.Equal(noForm, form.IndexOf("OneNoteMcp grant", StringComparison.Ordinal) - "they don't see the form, they can run `".Length);
+            Assert.Contains("` in a terminal instead", form, StringComparison.Ordinal);
         }
 
         Assert.Equal("Retry later.", FormRouteWords.ForAsker("Retry later."));
