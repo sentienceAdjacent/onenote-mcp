@@ -104,6 +104,10 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
     /// <summary>The warnings steps 3 to 5 added (<c>noBasis</c>, <c>partialBasis</c>), in step order.</summary>
     protected IReadOnlyList<ToolWarning> Warnings => warnings;
 
+
+    /// <summary>Adds a warning of steps 3 to 5 (a write's own basis check), after those added so far.</summary>
+    protected void AddWarning(ToolWarning warning) => warnings.Add(warning);
+
     /// <summary>The notebook step 1's write-grant check found, for the in-chat form's file-path request (AD-6 Form route).</summary>
     protected WriteTarget? GrantTarget { get; private set; }
 
@@ -426,6 +430,403 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
 }
 
 /// <summary>
+/// The steps <c>update_page_content</c> and <c>update_page_elements</c> share (AD-7, AD-17; #295 plan): step 1's parse,
+/// read-grant, write-grant, HTML, file-path and link checks; step 4's empty-container check, XSD gate, whole-Outline checks,
+/// <c>z</c> cut and added definitions (<see cref="PageWriteCheck.Validate"/>, <see cref="SentPositions.WithoutZ"/>,
+/// <see cref="SentDefinitions.Complete"/>); step 7's <c>UpdatePageContent</c> with the page-background switch; and the
+/// read-back. Each write says where its page XML comes from (<see cref="PageXml"/>): fixed for <c>update_page_content</c>,
+/// rebuilt from a read for <c>update_page_elements</c>. Messages and constants stay on <see cref="UpdatePageContentWrite"/>.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public abstract class PageXmlWrite : PageWrite
+{
+    private readonly HashSet<string> confirmedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> confirmedLinks = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The text step 7 sends: the page XML with <c>z</c> cut from each <c>one:Position</c> and the definitions it lacks added (set in step 4).</summary>
+    private string? sentXml;
+
+    protected PageXmlWrite(PageWriteServices services, string correlationId, string operation, string pageId, DateTimeOffset callStart)
+        : base(services, correlationId, operation, pageId, callStart)
+    {
+    }
+
+    /// <summary><see cref="sentXml"/>; step 4 always runs before step 7, so unset is a bug, never a reason to send <c>z</c>.</summary>
+    protected string SentXml => sentXml ?? throw new InvalidOperationException("Step 4 (Validate) must run before the COM call.");
+
+    /// <summary>The elements step 5 compares for an <c>update_page_content</c> (<see cref="PageWriteValidation.HashTargets"/>), set in step 4.</summary>
+    protected IReadOnlyList<string> ValidatedHashTargets { get; private set; } = [];
+
+    /// <summary>The date step 7 sends <c>UpdatePageContent</c>, set in step 5.</summary>
+    protected string? ExpectedLastModified { get; set; }
+
+    /// <summary>
+    /// Step 1.1: the checks of what the caller sent that need no page, before the read-grant check; throws to refuse
+    /// (<see cref="ErrorCode.InvalidXml"/> for XML that doesn't parse or has a DOCTYPE).
+    /// </summary>
+    protected abstract void CheckSentXml();
+
+    /// <summary>
+    /// True when the page XML is built from a read of the page (<c>update_page_elements</c>): step 1 then reads the page
+    /// first and checks the XML built from that read.
+    /// </summary>
+    protected virtual bool BuildsFromRead => false;
+
+    /// <summary>
+    /// The page XML to check and send: the caller's own for <c>update_page_content</c>; for <c>update_page_elements</c>,
+    /// the touched Outlines rebuilt from <paramref name="read"/> (step 1's read, or step 3's), throwing its refusals.
+    /// </summary>
+    protected abstract string PageXml(string? read);
+
+    /// <summary>The OEs the page XML leaves out on purpose (step 4's removals), known once <see cref="PageXml"/> ran on step 3's read.</summary>
+    protected abstract IReadOnlyCollection<string> RemovedObjectIds { get; }
+
+    /// <summary>The <c>userAction</c> of an <see cref="ErrorCode.InvalidXml"/> OneNote itself gave at step 7.</summary>
+    protected virtual string OneNoteRefusedUserAction => UpdatePageContentWrite.RefusedByOneNoteUserAction;
+
+    /// <summary>
+    /// Step 1, in the order the 5.2 re-check sets (Phill, 2026-11-12), so the user is never asked to confirm anything for
+    /// a call that will fail anyway: the sent XML parsed with DTDs prohibited (a DOCTYPE or broken XML is
+    /// <see cref="ErrorCode.InvalidXml"/>); the no-prompt read-grant check (<see cref="CheckWithoutReadGrant"/>); the
+    /// notebook's write grant (which may raise the grant dialog); then the file paths: each new one canonical and local
+    /// (else <see cref="ErrorCode.InvalidArgument"/>), and any the user hasn't confirmed in this call is
+    /// <see cref="FilePathsUnconfirmed"/>, which raises the file-path dialog. The page is read here only when the XML
+    /// names a path and a read grant holds; without one every path is new.
+    /// </summary>
+    public override async Task AuthorizeAsync(CancellationToken ct)
+    {
+        CheckSentXml();
+
+        var (granted, sectionId) = await ReadGrantAtStartAsync(ct).ConfigureAwait(false);
+        if (!granted)
+        {
+            CheckWithoutReadGrant(sectionId ?? string.Empty);
+        }
+
+        await base.AuthorizeAsync(ct).ConfigureAwait(false);
+
+        // update_page_elements builds the XML from the page, so it reads it now; the checks below then see the edits
+        // against an unchanged rest of the page, which counts as unchanged on the same element (AD-7).
+        var read = BuildsFromRead && granted ? await Services.Gateway.GetPageContentAsync(PageId, PageInfo.Basic, ct).ConfigureAwait(false) : null;
+        var xml = PageXml(read);
+        var hasPaths = PageWriteScan.FilePaths(xml).Count > 0;
+        var hasHtml = PageWriteScan.HtmlProblems(xml, null) is not (0, 0);
+        var hasLinks = PageWriteScan.LinkTargets(xml).Any(LinkTargetGate.NeedsConfirmation);
+        if (!hasPaths && !hasHtml && !hasLinks)
+        {
+            return;
+        }
+
+        if (!BuildsFromRead)
+        {
+            read = granted ? await Services.Gateway.GetPageContentAsync(PageId, PageInfo.Basic, ct).ConfigureAwait(false) : null;
+        }
+
+        // The HTML stopgap before the path dialog, so the user is never asked about a call that is refused anyway.
+        CheckHtml(xml, read);
+        if (!hasPaths && !hasLinks)
+        {
+            return;
+        }
+
+        var unconfirmed = Unconfirmed(xml, read);
+        var links = UnconfirmedLinks(xml, read);
+        if (unconfirmed.Count > 0 || links.Count > 0)
+        {
+            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, GrantTarget?.NotebookKey ?? string.Empty, () =>
+            {
+                confirmedPaths.UnionWith(unconfirmed);
+                confirmedLinks.UnionWith(links);
+            });
+
+            // After a confirmation, a path or link that is new now means the page changed meanwhile: retryable, not "no dialog".
+            throw confirmedPaths.Count > 0 || confirmedLinks.Count > 0
+                ? refusal.Because("the page changed while the user was deciding", unsupported: false, FilePathsUnconfirmed.ChangedUserAction)
+                : refusal;
+        }
+    }
+
+    public override void Validate()
+    {
+        var xml = PageXml(BasicXml);
+        var validation = XmlReads.Readable(() => PageWriteCheck.Validate(xml, PageId, BasicXml, RemovedObjectIds), $"GetPageContent({PageId})");
+        if (validation.Problem is { } problem)
+        {
+            throw Refusal(problem);
+        }
+
+        CheckHtml(xml, NamesIds ? BasicXml : null);
+
+        // AD-7: a path that is new against step 3's read and wasn't confirmed in step 1 (the page changed in between).
+        var unconfirmed = Unconfirmed(xml, NamesIds ? BasicXml : null);
+        if (unconfirmed.Count > 0)
+        {
+            throw new OneNoteException(
+                ErrorCode.WriteNotGranted,
+                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} names {unconfirmed.Count} new file path(s) the user didn't confirm in this call, so nothing was written."),
+                userAction: "Re-read the page and retry: the user is asked to confirm each new file path.",
+                retryable: true);
+        }
+
+        // Backlog 47: likewise a new link to a file or a network share.
+        var links = UnconfirmedLinks(xml, NamesIds ? BasicXml : null);
+        if (links.Count > 0)
+        {
+            throw new OneNoteException(
+                ErrorCode.WriteNotGranted,
+                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} names {links.Count} new link(s) to a file or a network share the user didn't confirm in this call, so nothing was written."),
+                userAction: "Re-read the page and retry: the user is asked to confirm each new link to a file or a network share.",
+                retryable: true);
+        }
+
+        ValidatedHashTargets = validation.HashTargets;
+
+        // Backlog 2 (Phill, 2026-11-15; Z probe 57): every check here ran on the caller's XML; COM gets it with z cut from
+        // each one:Position, so resending an Outline doesn't re-stack the page's Outlines and change the hashes of those
+        // not sent. The cut is by text span (AD-4); a failure here is a refusal, before the journal and COM.
+        string withoutZ;
+        try
+        {
+            withoutZ = SentPositions.WithoutZ(xml);
+        }
+        catch (OneNoteXmlException ex)
+        {
+            // Only if the server can't map a z attribute to its text: the XML already passed the parse and schema gates.
+            throw new OneNoteException(
+                ErrorCode.InvalidXml,
+                $"The server couldn't remove z from a one:Position in the XML for page {PageId} ({ex.Message}), so nothing was written.",
+                userAction: UpdatePageContentWrite.SentPositionsUserAction);
+        }
+
+        // Backlog 45 (spike 46; live check 2026-12-02): OneNote reads a sent quickStyleIndex or Tag index against the
+        // definitions in the sent XML only, so each one the sent content uses and lacks is copied in from step 3's read, by
+        // text span (AD-4). Without a read grant nothing is added (Phill, 2026-12-02, Q1): the content must bring its own.
+        var definitions = XmlReads.Readable(() => SentDefinitions.Complete(withoutZ, NamesIds ? BasicXml : null), $"GetPageContent({PageId})");
+        if (definitions.Undefined.Count > 0)
+        {
+            throw UndefinedDefinitions(definitions.Undefined);
+        }
+
+        sentXml = definitions.Xml;
+    }
+
+    /// <summary>
+    /// A sent <c>quickStyleIndex</c> or <c>one:Tag</c> index that neither the sent XML nor the page defines (backlog 45):
+    /// <see cref="ErrorCode.InvalidArgument"/> before the journal and COM. With a read grant the <c>userAction</c> names
+    /// each missing definition; without one the message gives a count only (AD-21).
+    /// </summary>
+    private OneNoteException UndefinedDefinitions(IReadOnlyList<DefinitionRef> undefined)
+    {
+        if (!NamesIds)
+        {
+            return Invalid(
+                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} uses {undefined.Count} style or tag index(es) it doesn't define, and without the section's read grant the server adds none of the page's definitions, so nothing was written."),
+                UpdatePageContentWrite.UndefinedWithoutReadGrantUserAction);
+        }
+
+        var names = string.Join(", ", undefined.Take(MaxWarningsPerCode).Select(d => $"one:{d.Kind} index {d.Index}"))
+            + (undefined.Count > MaxWarningsPerCode ? string.Create(CultureInfo.InvariantCulture, $" and {undefined.Count - MaxWarningsPerCode} more") : string.Empty);
+        return Invalid(
+            string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} uses {undefined.Count} style or tag index(es) that neither it nor the page defines, so nothing was written."),
+            $"Missing: {names}. Use a quickStyleIndex or one:Tag index that the page's one:QuickStyleDef and one:TagDef elements (in get_page_content's XML) define, or send the missing definition in the XML: one:TagDef elements first, then one:QuickStyleDef, before one:Title and the Outlines.");
+    }
+
+    /// <summary>
+    /// The HTML stopgap (Phill, 2026-11-12, until the <c>html-local-ref</c> probe runs): a new or changed
+    /// <c>one:HTMLBlock</c>, or a new or changed <c>one:T</c> whose HTML the deny-by-default scan refuses
+    /// (<see cref="PageWriteScan.HasRefusedHtml"/>), is <see cref="ErrorCode.InvalidArgument"/>. An unchanged one on the
+    /// same existing element (against <paramref name="readXml"/>; none without a read grant) is allowed, so other edits to
+    /// such a page still work. Messages give counts only.
+    /// </summary>
+    private void CheckHtml(string xml, string? readXml)
+    {
+        if (UpdatePageContentWrite.HtmlRefusal(xml, readXml, $"The XML for page {PageId}") is { } refusal)
+        {
+            throw refusal;
+        }
+    }
+
+    /// <summary>The canonical forms of the new paths not yet confirmed in this call; a network, device or relative path is refused.</summary>
+    private List<string> Unconfirmed(string xml, string? readXml)
+    {
+        var unconfirmed = new List<string>();
+        var issued = Services.IssuedPathCaches is { } memory ? p => memory.Issued(PageId, p) : (Func<SentFilePath, bool>?)null;
+        foreach (var path in PageWriteScan.NewFilePaths(xml, readXml, issued))
+        {
+            var canonical = FilePathGate.Canonical(path.Value, out var refusal) ?? throw Invalid(
+                $"The XML for page {PageId} names a file path that is {Describe(refusal)}, which page writes never read, so nothing was written.",
+                UpdatePageContentWrite.PathUserAction);
+            if (!confirmedPaths.Contains(canonical) && !unconfirmed.Contains(canonical, StringComparer.OrdinalIgnoreCase))
+            {
+                unconfirmed.Add(canonical);
+            }
+        }
+
+        return unconfirmed;
+    }
+
+    /// <summary>
+    /// The dialog lines for the new link targets not yet confirmed in this call (backlog 47; <see cref="LinkTargetGate"/>):
+    /// every new <c>file:</c> link and every new <c>onenote:</c> link to a network share, or to a local path whose links lead
+    /// off the local drives (backlog 67). One whose target holds a control,
+    /// invisible or text-direction character is <see cref="ErrorCode.InvalidArgument"/>. Counts only in messages.
+    /// </summary>
+    private List<string> UnconfirmedLinks(string xml, string? readXml)
+    {
+        var unconfirmed = new List<string>();
+        foreach (var target in PageWriteScan.NewLinkTargets(xml, readXml).Where(LinkTargetGate.NeedsConfirmation))
+        {
+            var shown = LinkTargetGate.Shown(target) ?? throw Invalid(
+                $"The XML for page {PageId} has a link to a file or a network share whose target is written with control, invisible or text-direction characters, so nothing was written.",
+                UpdatePageContentWrite.LinkUserAction);
+            if (!confirmedLinks.Contains(shown) && !unconfirmed.Contains(shown, StringComparer.OrdinalIgnoreCase))
+            {
+                unconfirmed.Add(shown);
+            }
+        }
+
+        return unconfirmed;
+    }
+
+    private static string Describe(FilePathRefusal refusal) => refusal switch
+    {
+        FilePathRefusal.Network => "on the network (a UNC path, a mapped network drive, or a link to one)",
+        FilePathRefusal.Device => "a device path",
+        FilePathRefusal.InvalidCharacters => "written with control, invisible or wildcard characters",
+        FilePathRefusal.TooManyLinks => "reached through too many links or junctions (or a loop of them)",
+        _ => "not a full local path such as C:\\folder\\file.png",
+    };
+
+    /// <summary>
+    /// What AD-7's page-background switch did around step 7's call (backlog 59), once it returned; <see cref="ColourSwitchOutcome.None"/>
+    /// until then. The use case reads it after the pipeline for AD-11's redraw bounce (backlog 62).
+    /// </summary>
+    public ColourSwitchOutcome ColourSwitch { get; private set; }
+
+    /// <summary>The page's owning section as step 3 read it (null before then), for AD-11's redraw bounce (backlog 62).</summary>
+    public string? SectionId => OwningSection?.Id;
+
+    /// <summary>False in a protected section with no read grant at the call's start (AD-21): the redraw bounce's warning then names no page ID.</summary>
+    public bool NamesPageIds => NamesIds;
+
+    public override async Task<PageWriteResult> CallAsync(CancellationToken ct)
+    {
+        var colours = ColourSwitchOutcome.None;
+        try
+        {
+            await CallNamingEntryAsync(async () => colours = await Services.Gateway.UpdatePageContentAsync(SentXml, ExpectedLastModified ?? string.Empty, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            ColourSwitch = colours;
+        }
+        catch (OneNoteException ex) when (ex.Code == ErrorCode.InvalidXml)
+        {
+            throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, ex.OutcomeUnknown, OneNoteRefusedUserAction, ex.Retryable);
+        }
+
+        // AD-7 Colours kept on a dark page background (backlog 59): what the switch around the call did, as warnings.
+        return new PageWriteResult(null, [.. Warnings, .. ColourSwitchWarnings.For(colours)]);
+    }
+
+    public override async Task<PageWriteResult> AfterCallAsync(PageWriteResult result, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var after = await Services.Gateway.GetPageContentAsync(PageId, PageInfo.Basic, ct).ConfigureAwait(false);
+        var diffs = XmlReads.Readable(() => PageWriteCheck.CompareReadBack(SentXml, after, BasicXml), $"GetPageContent({PageId})");
+        if (!NamesIds)
+        {
+            // No read grant: no basis, and the read-back's details stay inside the server; one count-free warning says so.
+            return new PageWriteResult(null, [.. result.Warnings, .. ReadBackWarnings(diffs), new ToolWarning(
+                ToolWarnings.ReadBackWithheld,
+                $"The write to page {PageId} was checked after it was made, but the section has no read grant, so what OneNote kept and a basis for the next write are withheld.",
+                UpdatePageContentWrite.ReadBackWithheldUserAction)]);
+        }
+
+        var afterBasis = PageBasisResult.From(XmlReads.Readable(() => PageBasis.From(after), $"GetPageContent({PageId})"));
+        return ReadBackResult(after, afterBasis, [.. result.Warnings, .. ReadBackWarnings(diffs)]);
+    }
+
+    /// <summary>
+    /// The read-back's result with a read grant: <paramref name="basis"/> is the whole re-read's basis and
+    /// <paramref name="warnings"/> every warning so far. <c>update_page_content</c> returns them as they are.
+    /// </summary>
+    protected virtual PageWriteResult ReadBackResult(string after, PageBasisResult basis, IReadOnlyList<ToolWarning> warnings) => new(basis, warnings);
+
+    private IReadOnlyList<ToolWarning> ReadBackWarnings(IReadOnlyList<ReadBackDiff> diffs) => UpdatePageContentWrite.ReadBackWarnings(PageId, NamesIds, diffs);
+
+    protected OneNoteException Refusal(PageWriteProblem problem)
+    {
+        var ids = problem.ObjectIds;
+        string Named(string named, string counted) => NamesIds ? named : counted;
+        string N(int n) => n.ToString(CultureInfo.InvariantCulture);
+        return problem.Kind switch
+        {
+            PageWriteProblemKind.InvalidXml when problem.Schema is [{ IsDoctype: true }, ..] => new OneNoteException(
+                ErrorCode.InvalidXml,
+                $"The XML for page {PageId} has a DOCTYPE, which page writes never accept, so nothing was written.",
+                userAction: UpdatePageContentWrite.DoctypeUserAction),
+            PageWriteProblemKind.InvalidXml => new OneNoteException(
+                ErrorCode.InvalidXml,
+                $"The XML for page {PageId} doesn't match the OneNote 2013 schema at {SchemaPlaces(problem.Schema ?? [])}, so nothing was written."),
+            PageWriteProblemKind.PageIdMismatch => Invalid(
+                $"The XML's root isn't a one:Page whose ID is the pageId argument ({PageId}), so nothing was written.",
+                UpdatePageContentWrite.PageIdUserAction),
+            PageWriteProblemKind.UnknownObjectId => new OneNoteException(
+                ErrorCode.UnknownObjectId,
+                Named(
+                    $"Page {PageId} has no {IdList(ids)}, which the XML sends, so nothing was written.",
+                    $"{N(ids.Count)} objectID(s) the XML sends aren't on page {PageId}, so nothing was written.")),
+            PageWriteProblemKind.WrongElement => Invalid(
+                Named(
+                    $"On page {PageId}, {IdList(ids)} is sent on a different kind of element than the page has, so nothing was written.",
+                    $"On page {PageId}, {N(ids.Count)} objectID(s) are sent on a different kind of element than the page has, so nothing was written."),
+                UpdatePageContentWrite.WrongElementUserAction),
+            PageWriteProblemKind.RemovalNotAnOe => Invalid(
+                Named(
+                    $"removeObjectIds names {IdList(ids)}, which isn't an OE inside an Outline this call sends to page {PageId}, so nothing was written.",
+                    $"removeObjectIds names {N(ids.Count)} objectID(s) that aren't OEs inside an Outline this call sends to page {PageId}, so nothing was written."),
+                UpdatePageContentWrite.RemovalUserAction),
+            PageWriteProblemKind.RemovalAlsoSent => Invalid(
+                Named(
+                    $"removeObjectIds names {IdList(ids)}, which the XML also sends to page {PageId}, so nothing was written.",
+                    $"removeObjectIds names {N(ids.Count)} objectID(s) that the XML also sends to page {PageId}, so nothing was written."),
+                UpdatePageContentWrite.RemovalUserAction),
+            PageWriteProblemKind.OeMoved => Invalid(
+                Named(
+                    $"On page {PageId}, OE or other element {IdList(ids)} is sent under a different Outline than the one it is in, so nothing was written.",
+                    $"On page {PageId}, {N(ids.Count)} OE(s) or other element(s) are sent under a different Outline than the one they are in, so nothing was written."),
+                UpdatePageContentWrite.MovedUserAction),
+            PageWriteProblemKind.EmptyOutline => Invalid(
+                Named(
+                    $"On page {PageId}, Outline {IdList(ids)} is sent with no OE, and an Outline can't be empty, so nothing was written.",
+                    $"On page {PageId}, {N(ids.Count)} Outline(s) are sent with no OE, and an Outline can't be empty, so nothing was written."),
+                NamesIds
+                    ? $"An Outline can't be empty, so update_page_content can't remove its last OE. To delete the whole box, call delete_page_content with objectId {IdList(ids)}{(ids.Count > 1 ? " (one Outline per call)" : string.Empty)} and the read's meta.basis; to keep the box, send at least one OE in it."
+                    : UpdatePageContentWrite.EmptyOutlineUserAction),
+            PageWriteProblemKind.EmptyOeChildren => Invalid(
+                ids.Count == 0
+                    ? $"The XML for page {PageId} sends an OE with an empty one:OEChildren, so nothing was written."
+                    : Named(
+                        $"On page {PageId}, OE {IdList(ids)} is sent with an empty one:OEChildren, so nothing was written.",
+                        $"On page {PageId}, {N(ids.Count)} OE(s) are sent with an empty one:OEChildren, so nothing was written."),
+                UpdatePageContentWrite.EmptyOeChildrenUserAction),
+            _ => Invalid(
+                Named(
+                    $"On page {PageId}, the sent Outlines leave out OE {IdList(ids)}, which removeObjectIds doesn't name, so nothing was written: an OE left out would be deleted.",
+                    $"On page {PageId}, the sent Outlines leave out {N(ids.Count)} OE(s) that removeObjectIds doesn't name, so nothing was written: an OE left out would be deleted."),
+                UpdatePageContentWrite.OmittedUserAction),
+        };
+    }
+
+    /// <summary>Line, position and element name of up to five schema problems, then how many more (Q3).</summary>
+    private static string SchemaPlaces(IReadOnlyList<SchemaProblem> problems)
+    {
+        var places = problems.Take(5).Select(p =>
+            string.Create(CultureInfo.InvariantCulture, $"line {p.Line}, position {p.Position}") + (p.DisplayName is { } name ? $" ({name})" : string.Empty));
+        var text = string.Join("; ", places);
+        return problems.Count > 5 ? string.Create(CultureInfo.InvariantCulture, $"{text}; and {problems.Count - 5} more places") : text;
+    }
+}
+
+/// <summary>
 /// <c>UpdatePageContent</c> as a <see cref="PageWrite"/> (AD-7, AD-17; story 2.9).
 /// <list type="bullet">
 /// <item>Step 4 (<see cref="PageWriteCheck.Validate"/>): first, a sent Outline with an <c>objectID</c> and no OE, or an OE with an
@@ -448,7 +849,7 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
 /// </list>
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class UpdatePageContentWrite : PageWrite
+public sealed class UpdatePageContentWrite : PageXmlWrite
 {
     /// <summary>The tool's name, recorded in the journal entry.</summary>
     public const string OperationName = "update_page_content";
@@ -538,17 +939,6 @@ public sealed class UpdatePageContentWrite : PageWrite
     private readonly string xml;
     private readonly PageWriteBasis? basis;
     private readonly IReadOnlyList<string> removeObjectIds;
-    private readonly HashSet<string> confirmedPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> confirmedLinks = new(StringComparer.OrdinalIgnoreCase);
-    private IReadOnlyList<string> hashTargets = [];
-    private string? expectedLastModified;
-
-    /// <summary>The text step 7 sends: <see cref="xml"/> with <c>z</c> cut from each <c>one:Position</c> and the definitions it lacks added (set in step 4).</summary>
-    private string? sentXml;
-
-    /// <summary><see cref="sentXml"/>; step 4 always runs before step 7, so unset is a bug, never a reason to send <c>z</c>.</summary>
-    private string SentXml => sentXml ?? throw new InvalidOperationException("Step 4 (Validate) must run before the COM call.");
-
     public UpdatePageContentWrite(
         PageWriteServices services,
         string correlationId,
@@ -563,148 +953,6 @@ public sealed class UpdatePageContentWrite : PageWrite
         this.basis = basis;
         // A null name is refused like any name that isn't an OE under a sent Outline.
         this.removeObjectIds = [.. (removeObjectIds ?? []).Select(id => id ?? string.Empty)];
-    }
-
-    /// <summary>
-    /// Step 1, in the order the 5.2 re-check sets (Phill, 2026-11-12), so the user is never asked to confirm anything for
-    /// a call that will fail anyway: the sent XML parsed with DTDs prohibited (a DOCTYPE or broken XML is
-    /// <see cref="ErrorCode.InvalidXml"/>); the no-prompt read-grant check (<see cref="CheckWithoutReadGrant"/>); the
-    /// notebook's write grant (which may raise the grant dialog); then the file paths: each new one canonical and local
-    /// (else <see cref="ErrorCode.InvalidArgument"/>), and any the user hasn't confirmed in this call is
-    /// <see cref="FilePathsUnconfirmed"/>, which raises the file-path dialog. The page is read here only when the XML
-    /// names a path and a read grant holds; without one every path is new.
-    /// </summary>
-    public override async Task AuthorizeAsync(CancellationToken ct)
-    {
-        if (PageWriteScan.ParseProblem(xml) is { } parse)
-        {
-            throw Refusal(new PageWriteProblem(PageWriteProblemKind.InvalidXml, [], [parse]));
-        }
-
-        var (granted, sectionId) = await ReadGrantAtStartAsync(ct).ConfigureAwait(false);
-        if (!granted)
-        {
-            CheckWithoutReadGrant(sectionId ?? string.Empty);
-        }
-
-        await base.AuthorizeAsync(ct).ConfigureAwait(false);
-
-        var hasPaths = PageWriteScan.FilePaths(xml).Count > 0;
-        var hasHtml = PageWriteScan.HtmlProblems(xml, null) is not (0, 0);
-        var hasLinks = PageWriteScan.LinkTargets(xml).Any(LinkTargetGate.NeedsConfirmation);
-        if (!hasPaths && !hasHtml && !hasLinks)
-        {
-            return;
-        }
-
-        var read = granted ? await Services.Gateway.GetPageContentAsync(PageId, PageInfo.Basic, ct).ConfigureAwait(false) : null;
-
-        // The HTML stopgap before the path dialog, so the user is never asked about a call that is refused anyway.
-        CheckHtml(read);
-        if (!hasPaths && !hasLinks)
-        {
-            return;
-        }
-
-        var unconfirmed = Unconfirmed(read);
-        var links = UnconfirmedLinks(read);
-        if (unconfirmed.Count > 0 || links.Count > 0)
-        {
-            var refusal = new FilePathsUnconfirmed(PageId, unconfirmed, links, GrantTarget?.NotebookKey ?? string.Empty, () =>
-            {
-                confirmedPaths.UnionWith(unconfirmed);
-                confirmedLinks.UnionWith(links);
-            });
-
-            // After a confirmation, a path or link that is new now means the page changed meanwhile: retryable, not "no dialog".
-            throw confirmedPaths.Count > 0 || confirmedLinks.Count > 0
-                ? refusal.Because("the page changed while the user was deciding", unsupported: false, FilePathsUnconfirmed.ChangedUserAction)
-                : refusal;
-        }
-    }
-
-    public override void Validate()
-    {
-        var validation = XmlReads.Readable(() => PageWriteCheck.Validate(xml, PageId, BasicXml, removeObjectIds), $"GetPageContent({PageId})");
-        if (validation.Problem is { } problem)
-        {
-            throw Refusal(problem);
-        }
-
-        CheckHtml(NamesIds ? BasicXml : null);
-
-        // AD-7: a path that is new against step 3's read and wasn't confirmed in step 1 (the page changed in between).
-        var unconfirmed = Unconfirmed(NamesIds ? BasicXml : null);
-        if (unconfirmed.Count > 0)
-        {
-            throw new OneNoteException(
-                ErrorCode.WriteNotGranted,
-                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} names {unconfirmed.Count} new file path(s) the user didn't confirm in this call, so nothing was written."),
-                userAction: "Re-read the page and retry: the user is asked to confirm each new file path.",
-                retryable: true);
-        }
-
-        // Backlog 47: likewise a new link to a file or a network share.
-        var links = UnconfirmedLinks(NamesIds ? BasicXml : null);
-        if (links.Count > 0)
-        {
-            throw new OneNoteException(
-                ErrorCode.WriteNotGranted,
-                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} names {links.Count} new link(s) to a file or a network share the user didn't confirm in this call, so nothing was written."),
-                userAction: "Re-read the page and retry: the user is asked to confirm each new link to a file or a network share.",
-                retryable: true);
-        }
-
-        hashTargets = validation.HashTargets;
-
-        // Backlog 2 (Phill, 2026-11-15; Z probe 57): every check here ran on the caller's XML; COM gets it with z cut from
-        // each one:Position, so resending an Outline doesn't re-stack the page's Outlines and change the hashes of those
-        // not sent. The cut is by text span (AD-4); a failure here is a refusal, before the journal and COM.
-        string withoutZ;
-        try
-        {
-            withoutZ = SentPositions.WithoutZ(xml);
-        }
-        catch (OneNoteXmlException ex)
-        {
-            // Only if the server can't map a z attribute to its text: the XML already passed the parse and schema gates.
-            throw new OneNoteException(
-                ErrorCode.InvalidXml,
-                $"The server couldn't remove z from a one:Position in the XML for page {PageId} ({ex.Message}), so nothing was written.",
-                userAction: SentPositionsUserAction);
-        }
-
-        // Backlog 45 (spike 46; live check 2026-12-02): OneNote reads a sent quickStyleIndex or Tag index against the
-        // definitions in the sent XML only, so each one the sent content uses and lacks is copied in from step 3's read, by
-        // text span (AD-4). Without a read grant nothing is added (Phill, 2026-12-02, Q1): the content must bring its own.
-        var definitions = XmlReads.Readable(() => SentDefinitions.Complete(withoutZ, NamesIds ? BasicXml : null), $"GetPageContent({PageId})");
-        if (definitions.Undefined.Count > 0)
-        {
-            throw UndefinedDefinitions(definitions.Undefined);
-        }
-
-        sentXml = definitions.Xml;
-    }
-
-    /// <summary>
-    /// A sent <c>quickStyleIndex</c> or <c>one:Tag</c> index that neither the sent XML nor the page defines (backlog 45):
-    /// <see cref="ErrorCode.InvalidArgument"/> before the journal and COM. With a read grant the <c>userAction</c> names
-    /// each missing definition; without one the message gives a count only (AD-21).
-    /// </summary>
-    private OneNoteException UndefinedDefinitions(IReadOnlyList<DefinitionRef> undefined)
-    {
-        if (!NamesIds)
-        {
-            return Invalid(
-                string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} uses {undefined.Count} style or tag index(es) it doesn't define, and without the section's read grant the server adds none of the page's definitions, so nothing was written."),
-                UndefinedWithoutReadGrantUserAction);
-        }
-
-        var names = string.Join(", ", undefined.Take(MaxWarningsPerCode).Select(d => $"one:{d.Kind} index {d.Index}"))
-            + (undefined.Count > MaxWarningsPerCode ? string.Create(CultureInfo.InvariantCulture, $" and {undefined.Count - MaxWarningsPerCode} more") : string.Empty);
-        return Invalid(
-            string.Create(CultureInfo.InvariantCulture, $"The XML for page {PageId} uses {undefined.Count} style or tag index(es) that neither it nor the page defines, so nothing was written."),
-            $"Missing: {names}. Use a quickStyleIndex or one:Tag index that the page's one:QuickStyleDef and one:TagDef elements (in get_page_content's XML) define, or send the missing definition in the XML: one:TagDef elements first, then one:QuickStyleDef, before one:Title and the Outlines.");
     }
 
     /// <summary>
@@ -723,21 +971,6 @@ public sealed class UpdatePageContentWrite : PageWrite
                 ErrorCode.ReadNotGranted,
                 $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, so a write to it may carry only a basis lastModifiedTime and new content: no hashes, no objectIDs, no removeObjectIds, and no title or other page-level item. Nothing was written.",
                 userAction: ReadFirstUserAction);
-        }
-    }
-
-    /// <summary>
-    /// The HTML stopgap (Phill, 2026-11-12, until the <c>html-local-ref</c> probe runs): a new or changed
-    /// <c>one:HTMLBlock</c>, or a new or changed <c>one:T</c> whose HTML the deny-by-default scan refuses
-    /// (<see cref="PageWriteScan.HasRefusedHtml"/>), is <see cref="ErrorCode.InvalidArgument"/>. An unchanged one on the
-    /// same existing element (against <paramref name="readXml"/>; none without a read grant) is allowed, so other edits to
-    /// such a page still work. Messages give counts only.
-    /// </summary>
-    private void CheckHtml(string? readXml)
-    {
-        if (HtmlRefusal(xml, readXml, $"The XML for page {PageId}") is { } refusal)
-        {
-            throw refusal;
         }
     }
 
@@ -794,115 +1027,29 @@ public sealed class UpdatePageContentWrite : PageWrite
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
     };
 
-    /// <summary>The canonical forms of the new paths not yet confirmed in this call; a network, device or relative path is refused.</summary>
-    private List<string> Unconfirmed(string? readXml)
-    {
-        var unconfirmed = new List<string>();
-        var issued = Services.IssuedPathCaches is { } memory ? p => memory.Issued(PageId, p) : (Func<SentFilePath, bool>?)null;
-        foreach (var path in PageWriteScan.NewFilePaths(xml, readXml, issued))
-        {
-            var canonical = FilePathGate.Canonical(path.Value, out var refusal) ?? throw Invalid(
-                $"The XML for page {PageId} names a file path that is {Describe(refusal)}, which page writes never read, so nothing was written.",
-                PathUserAction);
-            if (!confirmedPaths.Contains(canonical) && !unconfirmed.Contains(canonical, StringComparer.OrdinalIgnoreCase))
-            {
-                unconfirmed.Add(canonical);
-            }
-        }
-
-        return unconfirmed;
-    }
-
-    /// <summary>
-    /// The dialog lines for the new link targets not yet confirmed in this call (backlog 47; <see cref="LinkTargetGate"/>):
-    /// every new <c>file:</c> link and every new <c>onenote:</c> link to a network share, or to a local path whose links lead
-    /// off the local drives (backlog 67). One whose target holds a control,
-    /// invisible or text-direction character is <see cref="ErrorCode.InvalidArgument"/>. Counts only in messages.
-    /// </summary>
-    private List<string> UnconfirmedLinks(string? readXml)
-    {
-        var unconfirmed = new List<string>();
-        foreach (var target in PageWriteScan.NewLinkTargets(xml, readXml).Where(LinkTargetGate.NeedsConfirmation))
-        {
-            var shown = LinkTargetGate.Shown(target) ?? throw Invalid(
-                $"The XML for page {PageId} has a link to a file or a network share whose target is written with control, invisible or text-direction characters, so nothing was written.",
-                LinkUserAction);
-            if (!confirmedLinks.Contains(shown) && !unconfirmed.Contains(shown, StringComparer.OrdinalIgnoreCase))
-            {
-                unconfirmed.Add(shown);
-            }
-        }
-
-        return unconfirmed;
-    }
-
-    private static string Describe(FilePathRefusal refusal) => refusal switch
-    {
-        FilePathRefusal.Network => "on the network (a UNC path, a mapped network drive, or a link to one)",
-        FilePathRefusal.Device => "a device path",
-        FilePathRefusal.InvalidCharacters => "written with control, invisible or wildcard characters",
-        FilePathRefusal.TooManyLinks => "reached through too many links or junctions (or a loop of them)",
-        _ => "not a full local path such as C:\\folder\\file.png",
-    };
-
     public override Task CheckBasisAsync(CancellationToken ct)
     {
-        expectedLastModified = CheckBasis(basis, hashTargets, allowMovedDate: true);
+        ExpectedLastModified = CheckBasis(basis, ValidatedHashTargets, allowMovedDate: true);
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// What AD-7's page-background switch did around step 7's call (backlog 59), once it returned; <see cref="ColourSwitchOutcome.None"/>
-    /// until then. The use case reads it after the pipeline for AD-11's redraw bounce (backlog 62).
-    /// </summary>
-    public ColourSwitchOutcome ColourSwitch { get; private set; }
-
-    /// <summary>The page's owning section as step 3 read it (null before then), for AD-11's redraw bounce (backlog 62).</summary>
-    public string? SectionId => OwningSection?.Id;
-
-    /// <summary>False in a protected section with no read grant at the call's start (AD-21): the redraw bounce's warning then names no page ID.</summary>
-    public bool NamesPageIds => NamesIds;
-
-    public override async Task<PageWriteResult> CallAsync(CancellationToken ct)
+    /// <summary>Step 1.1: the sent XML parsed with DTDs prohibited; a DOCTYPE or broken XML is <see cref="ErrorCode.InvalidXml"/>.</summary>
+    protected override void CheckSentXml()
     {
-        var colours = ColourSwitchOutcome.None;
-        try
+        if (PageWriteScan.ParseProblem(xml) is { } parse)
         {
-            await CallNamingEntryAsync(async () => colours = await Services.Gateway.UpdatePageContentAsync(SentXml, expectedLastModified ?? string.Empty, ct).ConfigureAwait(false)).ConfigureAwait(false);
-            ColourSwitch = colours;
+            throw Refusal(new PageWriteProblem(PageWriteProblemKind.InvalidXml, [], [parse]));
         }
-        catch (OneNoteException ex) when (ex.Code == ErrorCode.InvalidXml)
-        {
-            throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, ex.OutcomeUnknown, RefusedByOneNoteUserAction, ex.Retryable);
-        }
-
-        // AD-7 Colours kept on a dark page background (backlog 59): what the switch around the call did, as warnings.
-        return new PageWriteResult(null, [.. Warnings, .. ColourSwitchWarnings.For(colours)]);
     }
 
-    public override async Task<PageWriteResult> AfterCallAsync(PageWriteResult result, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        var after = await Services.Gateway.GetPageContentAsync(PageId, PageInfo.Basic, ct).ConfigureAwait(false);
-        var diffs = XmlReads.Readable(() => PageWriteCheck.CompareReadBack(SentXml, after, BasicXml), $"GetPageContent({PageId})");
-        if (!NamesIds)
-        {
-            // No read grant: no basis, and the read-back's details stay inside the server; one count-free warning says so.
-            return new PageWriteResult(null, [.. result.Warnings, .. ReadBackWarnings(diffs), new ToolWarning(
-                ToolWarnings.ReadBackWithheld,
-                $"The write to page {PageId} was checked after it was made, but the section has no read grant, so what OneNote kept and a basis for the next write are withheld.",
-                ReadBackWithheldUserAction)]);
-        }
+    /// <summary>The caller's XML, whatever was read.</summary>
+    protected override string PageXml(string? read) => xml;
 
-        var afterBasis = PageBasisResult.From(XmlReads.Readable(() => PageBasis.From(after), $"GetPageContent({PageId})"));
-        return new PageWriteResult(afterBasis, [.. result.Warnings, .. ReadBackWarnings(diffs)]);
-    }
+    protected override IReadOnlyCollection<string> RemovedObjectIds => removeObjectIds;
 
     /// <summary><c>mediaLost</c>'s userAction: unlike an image's, a media file's bytes aren't in the journal entry (AD-8).</summary>
     private const string MediaLostUserAction =
         "Re-read the page first (get_page_content), or, if you can't read it, ask the user to look at it in OneNote, before adding the recording again: for a new Outline, if someone else changed the page, this count may be of another Outline and the recording may be there. Tell the user. If it is gone and this write added it, add it again from the original file. If it was on the page before this write, restore_from_journal may bring it back in a new page, but only while OneNote's temporary copy of it exists: the journal entry doesn't hold the audio.";
-
-    private IReadOnlyList<ToolWarning> ReadBackWarnings(IReadOnlyList<ReadBackDiff> diffs) => ReadBackWarnings(PageId, NamesIds, diffs);
 
     /// <summary>
     /// A page read-back's findings as warnings, for <c>update_page_content</c> and <c>restore_from_journal</c> (backlog 61):
@@ -1042,79 +1189,6 @@ public sealed class UpdatePageContentWrite : PageWrite
         }
 
         return result;
-    }
-
-    private OneNoteException Refusal(PageWriteProblem problem)
-    {
-        var ids = problem.ObjectIds;
-        string Named(string named, string counted) => NamesIds ? named : counted;
-        string N(int n) => n.ToString(CultureInfo.InvariantCulture);
-        return problem.Kind switch
-        {
-            PageWriteProblemKind.InvalidXml when problem.Schema is [{ IsDoctype: true }, ..] => new OneNoteException(
-                ErrorCode.InvalidXml,
-                $"The XML for page {PageId} has a DOCTYPE, which page writes never accept, so nothing was written.",
-                userAction: DoctypeUserAction),
-            PageWriteProblemKind.InvalidXml => new OneNoteException(
-                ErrorCode.InvalidXml,
-                $"The XML for page {PageId} doesn't match the OneNote 2013 schema at {SchemaPlaces(problem.Schema ?? [])}, so nothing was written."),
-            PageWriteProblemKind.PageIdMismatch => Invalid(
-                $"The XML's root isn't a one:Page whose ID is the pageId argument ({PageId}), so nothing was written.",
-                PageIdUserAction),
-            PageWriteProblemKind.UnknownObjectId => new OneNoteException(
-                ErrorCode.UnknownObjectId,
-                Named(
-                    $"Page {PageId} has no {IdList(ids)}, which the XML sends, so nothing was written.",
-                    $"{N(ids.Count)} objectID(s) the XML sends aren't on page {PageId}, so nothing was written.")),
-            PageWriteProblemKind.WrongElement => Invalid(
-                Named(
-                    $"On page {PageId}, {IdList(ids)} is sent on a different kind of element than the page has, so nothing was written.",
-                    $"On page {PageId}, {N(ids.Count)} objectID(s) are sent on a different kind of element than the page has, so nothing was written."),
-                WrongElementUserAction),
-            PageWriteProblemKind.RemovalNotAnOe => Invalid(
-                Named(
-                    $"removeObjectIds names {IdList(ids)}, which isn't an OE inside an Outline this call sends to page {PageId}, so nothing was written.",
-                    $"removeObjectIds names {N(ids.Count)} objectID(s) that aren't OEs inside an Outline this call sends to page {PageId}, so nothing was written."),
-                RemovalUserAction),
-            PageWriteProblemKind.RemovalAlsoSent => Invalid(
-                Named(
-                    $"removeObjectIds names {IdList(ids)}, which the XML also sends to page {PageId}, so nothing was written.",
-                    $"removeObjectIds names {N(ids.Count)} objectID(s) that the XML also sends to page {PageId}, so nothing was written."),
-                RemovalUserAction),
-            PageWriteProblemKind.OeMoved => Invalid(
-                Named(
-                    $"On page {PageId}, OE or other element {IdList(ids)} is sent under a different Outline than the one it is in, so nothing was written.",
-                    $"On page {PageId}, {N(ids.Count)} OE(s) or other element(s) are sent under a different Outline than the one they are in, so nothing was written."),
-                MovedUserAction),
-            PageWriteProblemKind.EmptyOutline => Invalid(
-                Named(
-                    $"On page {PageId}, Outline {IdList(ids)} is sent with no OE, and an Outline can't be empty, so nothing was written.",
-                    $"On page {PageId}, {N(ids.Count)} Outline(s) are sent with no OE, and an Outline can't be empty, so nothing was written."),
-                NamesIds
-                    ? $"An Outline can't be empty, so update_page_content can't remove its last OE. To delete the whole box, call delete_page_content with objectId {IdList(ids)}{(ids.Count > 1 ? " (one Outline per call)" : string.Empty)} and the read's meta.basis; to keep the box, send at least one OE in it."
-                    : EmptyOutlineUserAction),
-            PageWriteProblemKind.EmptyOeChildren => Invalid(
-                ids.Count == 0
-                    ? $"The XML for page {PageId} sends an OE with an empty one:OEChildren, so nothing was written."
-                    : Named(
-                        $"On page {PageId}, OE {IdList(ids)} is sent with an empty one:OEChildren, so nothing was written.",
-                        $"On page {PageId}, {N(ids.Count)} OE(s) are sent with an empty one:OEChildren, so nothing was written."),
-                EmptyOeChildrenUserAction),
-            _ => Invalid(
-                Named(
-                    $"On page {PageId}, the sent Outlines leave out OE {IdList(ids)}, which removeObjectIds doesn't name, so nothing was written: an OE left out would be deleted.",
-                    $"On page {PageId}, the sent Outlines leave out {N(ids.Count)} OE(s) that removeObjectIds doesn't name, so nothing was written: an OE left out would be deleted."),
-                OmittedUserAction),
-        };
-    }
-
-    /// <summary>Line, position and element name of up to five schema problems, then how many more (Q3).</summary>
-    private static string SchemaPlaces(IReadOnlyList<SchemaProblem> problems)
-    {
-        var places = problems.Take(5).Select(p =>
-            string.Create(CultureInfo.InvariantCulture, $"line {p.Line}, position {p.Position}") + (p.DisplayName is { } name ? $" ({name})" : string.Empty));
-        var text = string.Join("; ", places);
-        return problems.Count > 5 ? string.Create(CultureInfo.InvariantCulture, $"{text}; and {problems.Count - 5} more places") : text;
     }
 }
 

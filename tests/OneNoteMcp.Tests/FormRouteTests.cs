@@ -92,7 +92,7 @@ public sealed class FormRouteTests : IAsyncDisposable
         var names = (await client.ListToolsAsync(cancellationToken: Ct)).Select(t => t.Name).Order(StringComparer.Ordinal).ToList();
 
         Assert.Equal(ContractSnapshot.RoleTools(role), names);
-        Assert.Equal(role switch { "asker" => 38, "answerer" => 40, _ => 37 }, names.Count);
+        Assert.Equal(role switch { "asker" => 39, "answerer" => 41, _ => 38 }, names.Count);
     }
 
     [Theory]

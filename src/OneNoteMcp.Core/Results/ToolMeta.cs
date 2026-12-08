@@ -39,6 +39,9 @@ namespace OneNoteMcp.Core.Results;
 /// <c>list_protected_pages</c> (backlog 38) reports a protected section's pages in <see cref="PageDates"/>, ID and date only, an
 /// empty list for a locked section; a list too long for the text block moves to a stored result as <see cref="PageDatesCount"/>
 /// and <see cref="PageDatesResultId"/> (AD-20), a JSON array of the same items.
+/// <c>update_page_elements</c> (#295) reports <see cref="NewObjectIds"/> (one entry per inserting edit, in edit order; null for one not
+/// found in the read-back) and <see cref="ReplacedObjectIds"/> (elements OneNote re-created under a new ID at the same position, old
+/// to new; spine AD-7 Element edits) beside <see cref="Basis"/> and <see cref="JournalEntryId"/>.
 /// They are null, and so omitted on the wire, on every other result.
 /// </summary>
 public sealed record ToolMeta(
@@ -72,7 +75,9 @@ public sealed record ToolMeta(
     IReadOnlyList<PageDate>? PageDates = null,
     int? PageDatesCount = null,
     string? PageDatesResultId = null,
-    PermissionRequestView? PermissionRequest = null);
+    PermissionRequestView? PermissionRequest = null,
+    IReadOnlyList<NewObjectIdEntry?>? NewObjectIds = null,
+    IReadOnlyDictionary<string, string>? ReplacedObjectIds = null);
 
 /// <summary>
 /// A permission request as the in-chat form's tools show it (AD-6 Form route). <c>request_permission</c>, on the model's
