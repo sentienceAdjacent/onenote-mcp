@@ -75,7 +75,7 @@ public sealed class ResultDelivery
             return new DeliveryOutcome(success, null);
         }
 
-        var (tree, warning) = Spans(source.Kind, body);
+        var (tree, warning) = Spans(source, body);
         var original = warning is null ? success : success with { Warnings = [.. success.Warnings, warning] };
         var resultId = Guid.NewGuid().ToString("N");
         var hashChars = SubtreeHashChars(tree, success.Meta.Basis);
@@ -134,11 +134,17 @@ public sealed class ResultDelivery
     /// The body's span tree. XML that can't be indexed is never lost (AD-20): it is stored as one span, <c>/</c>, with an
     /// empty index, so offset reads still reach every character, and the result carries a <c>resultNotIndexed</c> warning.
     /// </summary>
-    private static (SpanTree Tree, ToolWarning? Warning) Spans(ResultKind kind, string body)
+    private static (SpanTree Tree, ToolWarning? Warning) Spans(ResultSource source, string body)
     {
+        // A Markdown read brings its line tree (#296, AD-20 Markdown bodies): lines are known only to the renderer.
+        if (source.Tree is { } built && string.Equals(built.Text, body, StringComparison.Ordinal))
+        {
+            return (built, null);
+        }
+
         try
         {
-            return (kind switch
+            return (source.Kind switch
             {
                 ResultKind.PageXml => ElementSpans.Page(body),
                 ResultKind.HierarchyXml => ElementSpans.Hierarchy(body),
@@ -168,9 +174,12 @@ public sealed class ResultDelivery
         for (var i = tree.Nodes.Count - 1; i >= 0; i--)
         {
             var node = tree.Nodes[i];
-            if (node.HashId is { } id && hashes.TryGetValue(id, out var hash))
+            foreach (var id in node.HashIds)
             {
-                sizes[node.Order] += measure.Json(id) + 1 + measure.Json(hash) + 1; // "id":"hash",
+                if (hashes.TryGetValue(id, out var hash))
+                {
+                    sizes[node.Order] += measure.Json(id) + 1 + measure.Json(hash) + 1; // "id":"hash",
+                }
             }
 
             if (node.Parent is { } parent)

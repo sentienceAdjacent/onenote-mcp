@@ -67,9 +67,12 @@ internal sealed class ResultResponses(ITextBlockMeasure measure)
     {
         var body = entry.Body.Substring(start, end - start);
         var meta = new ToolMeta(correlationId, Basis: PartBasis(entry, start, end), Result: ResultMeta(entry, expiresAt, pages: null));
-        return entry.Kind == ResultKind.Text
-            ? new ToolSuccess(null, meta with { Binary = body }, [])
-            : new ToolSuccess(body, meta, []);
+        return entry.Kind switch
+        {
+            ResultKind.Text => new ToolSuccess(null, meta with { Binary = body }, []),
+            ResultKind.Markdown => new ToolSuccess(null, meta, []) { Markdown = body },
+            _ => new ToolSuccess(body, meta, []),
+        };
     }
 
     /// <summary>
@@ -248,7 +251,11 @@ internal sealed class ResultResponses(ITextBlockMeasure measure)
     private static ResultIndex IndexOf(SpanNode node, int page, List<IndexEntry> entries) =>
         new(node.Ref, node.Length, page, entries, Element: node.Element);
 
-    /// <summary>An expand response carries the expanded element's own hash (AD-17, AD-20), when it is an element AD-17 hashes: an Outline, an OE or a page-level image, ink or file (backlog 5).</summary>
+    /// <summary>
+    /// An expand response carries the expanded element's own hash (AD-17, AD-20), when it is an element AD-17 hashes: an
+    /// Outline, an OE or a page-level image, ink or file (backlog 5); for a Markdown line, the hashes its line carries (#296).
+    /// None when the stored basis has none (a Markdown read without <c>includeHashes</c>).
+    /// </summary>
     private static PageBasisResult? ExpandBasis(StoredResult entry, SpanNode node)
     {
         if (entry.Basis is not { } b)
@@ -256,13 +263,27 @@ internal sealed class ResultResponses(ITextBlockMeasure measure)
             return null;
         }
 
-        IReadOnlyDictionary<string, string>? own = node.HashId is { } id && b.ElementHashes is { } all && all.TryGetValue(id, out var hash)
-            ? new Dictionary<string, string>(StringComparer.Ordinal) { [id] = hash }
-            : null;
+        Dictionary<string, string>? own = null;
+        if (b.ElementHashes is { } all)
+        {
+            foreach (var id in node.HashIds)
+            {
+                if (all.TryGetValue(id, out var hash))
+                {
+                    own ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                    own.TryAdd(id, hash);
+                }
+            }
+        }
+
         return new PageBasisResult(b.PageHash, b.LastModifiedTime, own);
     }
 
-    /// <summary>A page part's basis: the hashes, from the piBasic read, of the hashed elements (Outlines, OEs and page-level objects; backlog 5) wholly inside the part (AD-20).</summary>
+    /// <summary>
+    /// A page part's basis: the hashes, from the piBasic read, of the hashed elements (Outlines, OEs and page-level objects;
+    /// backlog 5) wholly inside the part (AD-20); for a Markdown read, of the lines wholly inside it (#296, plan M3). No
+    /// <c>elementHashes</c> at all when the stored basis has none (a Markdown read without <c>includeHashes</c>).
+    /// </summary>
     private static PageBasisResult? PartBasis(StoredResult entry, int start, int end)
     {
         if (entry.Basis is not { } b)
@@ -270,14 +291,22 @@ internal sealed class ResultResponses(ITextBlockMeasure measure)
             return null;
         }
 
+        if (b.ElementHashes is not { } all)
+        {
+            return new PageBasisResult(b.PageHash, b.LastModifiedTime);
+        }
+
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (b.ElementHashes is { } all && end > start)
+        if (end > start)
         {
             foreach (var node in entry.Tree.Within(start, end))
             {
-                if (node.HashId is { } id && all.TryGetValue(id, out var hash))
+                foreach (var id in node.HashIds)
                 {
-                    hashes.TryAdd(id, hash);
+                    if (all.TryGetValue(id, out var hash))
+                    {
+                        hashes.TryAdd(id, hash);
+                    }
                 }
             }
         }

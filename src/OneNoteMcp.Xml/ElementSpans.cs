@@ -58,6 +58,13 @@ public sealed class SpanNode
     /// <summary>The <c>objectID</c> of an element AD-17 hashes (<see cref="PageBasis.IsHashed"/>); null otherwise.</summary>
     public string? HashId { get; internal set; }
 
+    /// <summary>
+    /// The <c>objectID</c>s whose hashes a part holding this node carries (AD-20): <c>[HashId]</c> for a page XML node
+    /// AD-17 hashes; for a Markdown line (#296, plan M3), the hashed elements its marker names plus, for a table row,
+    /// every hashed element inside the row. Empty otherwise.
+    /// </summary>
+    public IReadOnlyList<string> HashIds { get; internal set; } = [];
+
     /// <summary>Counts of <c>one:Table</c>, <c>one:Image</c> and <c>one:InsertedFile</c> anywhere below this node.</summary>
     public int Tables { get; internal set; }
 
@@ -157,6 +164,7 @@ public static class ElementSpans
             if (PageBasis.IsHashed(element) && (string?)element.Attribute("objectID") is { Length: > 0 } objectId)
             {
                 node.HashId = objectId;
+                node.HashIds = [objectId];
             }
         }
 
@@ -172,6 +180,49 @@ public static class ElementSpans
         ArgumentNullException.ThrowIfNull(text);
         var root = new SpanNode(0, element: null, parent: null, indexInParent: 0, start: 0) { End = text.Length, Ref = "/" };
         return new SpanTree(text, root, [root], new Dictionary<string, SpanNode>(StringComparer.Ordinal) { ["/"] = root }, new Dictionary<string, string>());
+    }
+
+    /// <summary>
+    /// A line body (a Markdown read, #296; AD-20 Markdown bodies): root <c>/</c> spanning it all, one child per line, refs
+    /// <c>/0</c>, <c>/1</c> and so on, no element name. The lines must cover the text in order with no gap or overlap, so a
+    /// run of line nodes is an exact line range.
+    /// </summary>
+    public static SpanTree Lines(string text, IReadOnlyList<LineSpan> lines)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(lines);
+
+        var root = new SpanNode(0, element: null, parent: null, indexInParent: 0, start: 0) { End = text.Length, Ref = "/" };
+        var nodes = new List<SpanNode>(lines.Count + 1) { root };
+        var byRef = new Dictionary<string, SpanNode>(StringComparer.Ordinal) { ["/"] = root };
+        var expected = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (line.Start != expected || line.End <= line.Start || line.End > text.Length)
+            {
+                throw new ArgumentException("The lines must cover the text in order, with no gap or overlap.", nameof(lines));
+            }
+
+            var node = new SpanNode(i + 1, element: null, root, i, line.Start)
+            {
+                End = line.End,
+                Ref = "/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Label = line.Label,
+                HashIds = line.HashIds,
+            };
+            root.Add(node);
+            nodes.Add(node);
+            byRef.Add(node.Ref, node);
+            expected = line.End;
+        }
+
+        if (expected != text.Length)
+        {
+            throw new ArgumentException("The lines must cover the text in order, with no gap or overlap.", nameof(lines));
+        }
+
+        return new SpanTree(text, root, nodes, byRef, new Dictionary<string, string>());
     }
 
     private static SpanTree Scan(string xml, string refAttribute, bool nameLabels)
@@ -292,3 +343,6 @@ public static class ElementSpans
         return positional;
     }
 }
+
+/// <summary>One line of a line body (<see cref="ElementSpans.Lines"/>): its span, end of line included, its label and the hashes a part holding it carries.</summary>
+public readonly record struct LineSpan(int Start, int End, string? Label, IReadOnlyList<string> HashIds);

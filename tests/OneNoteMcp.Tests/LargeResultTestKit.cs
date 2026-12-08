@@ -108,8 +108,8 @@ internal sealed class LargeResultHarness : IDisposable
 
     public void Dispose() => Store.Dispose();
 
-    public async Task<CallToolResult> Page(bool includeBinary = false, bool compact = false) =>
-        Track(await new GetPageContentTool(Runner, new GetPageContentUseCase(Gateway)).GetPageContent("{P}{1}{E1}", includeBinary, compact, Ct));
+    public async Task<CallToolResult> Page(bool includeBinary = false, bool compact = false, PageFormatArgument format = PageFormatArgument.Xml, bool includeHashes = false) =>
+        Track(await new GetPageContentTool(Runner, new GetPageContentUseCase(Gateway)).GetPageContent("{P}{1}{E1}", includeBinary, compact, Ct, format, includeHashes));
 
     public async Task<CallToolResult> Hierarchy() =>
         Track(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(Gateway)).GetHierarchy(cancellationToken: Ct));
@@ -150,6 +150,8 @@ internal static class Envelope
     public static string ResultId(JsonElement root) => root.GetProperty("meta").GetProperty("result").GetProperty("resultId").GetString()!;
 
     public static string? XmlOf(JsonElement root) => root.TryGetProperty("xml", out var x) ? x.GetString() : null;
+
+    public static string? MarkdownOf(JsonElement root) => root.TryGetProperty("markdown", out var m) ? m.GetString() : null;
 
     public static bool HasIndex(JsonElement root) => root.TryGetProperty("index", out var i) && i.ValueKind == JsonValueKind.Object;
 
