@@ -25,7 +25,7 @@ Phill, and anyone who installs the plugin, can have Claude read, search and chan
 
 ## Requirements
 
-- **R1 — Read.** `GetHierarchy` at every scope, `GetHierarchyParent`, `GetPageContent` (binary only when asked), `GetBinaryPageContent`, `GetHyperlinkToObject`, `GetWebHyperlinkToObject`, `GetSpecialLocation`. Returned XML is OneNote's own, changed only as AD-4 allows, and degradations are reported in `meta`. Reads return the basis (AD-17): a page's in `meta.basis`, and a hierarchy node's as the `lastModifiedTime` on its element. (AD-4, AD-5, AD-17 read side)
+- **R1 — Read.** `GetHierarchy` at every scope, `GetHierarchyParent`, `GetPageContent` (binary only when asked), `GetBinaryPageContent`, `GetHyperlinkToObject`, `GetWebHyperlinkToObject`, `GetSpecialLocation`. Returned XML is OneNote's own, changed only as AD-4 allows, and degradations are reported in `meta`. Reads return the basis (AD-17): a page's in `meta.basis`, and a hierarchy node's as the `lastModifiedTime` on its element. (AD-4, AD-5, AD-17 read side) `get_page_content` may also return a compact XML read and a read-only Markdown view (AD-4; change "efficient page edits").
 - **R2 — Search.** `FindPages` and `FindMeta` include unindexed pages, drop recycle-bin pages, require `startNodeId`, pass `fDisplay=false`, and mark results `possiblyIncomplete`. (AD-11 search part, AD-12)
 - **R3 — Robust operation.**
   - The COM binding and the vtable smoke test (AD-1).
@@ -74,6 +74,8 @@ The boundary is the capability: one repo, one owner (Phill, with agent lanes). T
 - **Epic 5:** hierarchy writes and deletes, permanent delete included. It builds third: ids are never reused.
 - **Epic 3:** round 2.
 - **Epic 4:** round 3.
+- **Epic 6:** the docs site and one-click desktop install (R10).
+- **Epic 7, "Efficient page edits":** cheaper page edits and reads (`update_page_elements`, compact and Markdown reads, the date and line-break fixes), before the 1.0 integration run (change "efficient page edits", approved by Phill 2026-12-08).
 
 Out of scope: Microsoft Graph and OneNote on the web, OneNote for Windows 10 (UWP), macOS, and non-Windows clients.
 
@@ -102,3 +104,4 @@ Touch points:
 - Unknown: `Publish` to OneNote format as the permanent-delete backup, and `DeleteHierarchy` on a whole notebook, were never probed. Epic 5 owns both. If the backup route fails, permanent delete is blocked and the spine is amended.
 - Unknown: managed-code events (Microsoft says they aren't supported). Owned by epic 4.
 - Decision (2026-11-09, Phill, epic 2 inception): epic 2 splits in two. Epic 2, "Safe page writes", keeps the pipeline, write grants, the journal, page writes and `restore_from_journal`. A new epic 5, "Hierarchy writes and deletes", takes hierarchy creation, rename and reorder, soft delete and permanent delete with its backup. Epic 5 builds after epic 2 and before round 2, whose move and `restore_from_recycle_bin` need it. v1 is epics 1, 2 and 5. Each ships its own release. Reason: page writes reach real use sooner, and the riskiest work in v1 comes after a retrospective on page writes.
+- Decision (2026-12-08, Phill): a seventh epic, "Efficient page edits", lands before the 1.0 integration run, after real use showed one page edit costing about 514k tokens. Change proposal: `change-efficient-page-edits/change-efficient-page-edits.md`; spine AD-4, AD-7, AD-17 and others amended.
