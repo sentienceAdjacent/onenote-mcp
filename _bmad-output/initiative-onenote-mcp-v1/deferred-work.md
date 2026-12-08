@@ -713,3 +713,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-a-compact-page-read-plan.md`
   summary: Any write that re-sends a line, even unchanged and in full form, makes OneNote mark that line as last modified by the writing account (`lastModifiedByResolutionID`). On a shared page another person's line then shows as changed by the user. Say so in the guide (send only the Outlines you change), and consider whether update_page_elements (#295) avoids it by sending only the changed line.
   evidence: Live check of #292, 2026-12-08: a second account's line re-sent unchanged, compact and then full form, both switched lastModifiedByResolutionID; author, initials and creation time kept.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-line-breaks-inside-tags-and-existing-links-no-longer-refuse-a-write-plan.md`
+  summary: Reconcile spine AD-7's "inside a tag" whitespace rule with the build, which collapses whitespace only in start tags and outside quoted values, once the live capture shows where OneNote breaks lines.
+  evidence: Quick review of #293 (2026-12-07); plan decisions 2 and 3; the only captured sample (nested-Basic.xml) shows a break after the tag name only.

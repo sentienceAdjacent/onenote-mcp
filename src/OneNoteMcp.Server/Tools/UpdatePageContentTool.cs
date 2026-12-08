@@ -26,7 +26,7 @@ public sealed class UpdatePageContentTool(ToolRunner runner, UpdatePageContentUs
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
         "Writes to OneNote: changes a page with OneNote 2013 page XML. Call it only when the user asks to change a page. "
-        + "Read the page first with get_page_content and pass its meta.basis unchanged as basis: a page changed since that read fails with StaleWrite (re-read, then redo the change). Without basis the write runs with the warning noBasis. "
+        + "Read the page first with get_page_content and pass its meta.basis unchanged as basis: a page changed since that read fails with StaleWrite (re-read, then redo the change); if only the page's date moved and its pageHash still matches, the write goes through with the warning dateMoved, which needs no action. Without basis the write runs with the warning noBasis. "
         + "The XML's root is one:Page with the page's ID. OneNote merges it into the page: an Outline sent with its objectID replaces that Outline's whole OE list, so send every OE get_page_content shows under it (nested and table-cell OEs too, with their objectIDs) and name the OEs to delete in removeObjectIds; leaving one out fails with InvalidArgument. "
         + "An Outline or OE sent without an objectID is added. An OE can't move between Outlines: send it without its objectID where it should go and name it for removal where it was. Outlines you don't send are kept. "
         + "The z (stacking order) of each one:Position isn't written: the server leaves it out, so resending an Outline as read doesn't re-stack the page. "

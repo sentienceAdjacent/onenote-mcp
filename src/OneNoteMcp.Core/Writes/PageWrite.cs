@@ -63,6 +63,10 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
     public const string NoBasisUserAction =
         "Pass meta.basis from get_page_content (or from the previous update_page_content or delete_page_content) unchanged as basis, so a change made since your read is caught.";
 
+    /// <summary>What to do after <c>dateMoved</c> (AD-17): nothing; the next write's basis is this result's.</summary>
+    public const string DateMovedUserAction =
+        "Nothing to do: the write went through. Use this result's meta.basis for the next write.";
+
     private readonly DateTimeOffset callStart;
     private readonly List<ToolWarning> warnings = [];
     private string? basicXml;
@@ -256,9 +260,12 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
     /// other elements are ignored. A missing date or target hash adds <c>partialBasis</c>; no basis takes step 3's date
     /// and adds <c>noBasis</c> (both to <see cref="Warnings"/>). With <paramref name="comparePageHash"/> (a page delete,
     /// AD-17), the basis <c>pageHash</c> must also equal step 3's, else <see cref="ErrorCode.StaleWrite"/>; a missing one
-    /// adds <c>partialBasis</c>.
+    /// adds <c>partialBasis</c>. With <paramref name="allowMovedDate"/> (<c>update_page_content</c> and
+    /// <c>delete_page_content</c>; spine AD-17 "A date that moved with nothing else"), a basis date that differs from step
+    /// 3's while the basis carries a <c>pageHash</c> ordinally equal to step 3's isn't stale: step 3's date, as read, goes
+    /// to COM and <c>dateMoved</c> is added; the target hashes are still checked. A page delete leaves it false.
     /// </summary>
-    protected string CheckBasis(PageWriteBasis? basis, IReadOnlyList<string> targets, bool comparePageHash = false)
+    protected string CheckBasis(PageWriteBasis? basis, IReadOnlyList<string> targets, bool comparePageHash = false, bool allowMovedDate = false)
     {
         ArgumentNullException.ThrowIfNull(targets);
         var current = XmlReads.Readable(() => PageBasis.From(BasicXml), $"GetPageContent({PageId})");
@@ -284,14 +291,25 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
                 ?? throw Invalid(
                     $"The basis lastModifiedTime for page {PageId} isn't a date OneNote writes, so nothing was written.",
                     BasisUserAction);
-            if (OneNoteDates.ToUtc(current.LastModifiedTime) != sent)
+            if (OneNoteDates.ToUtc(current.LastModifiedTime) == sent)
+            {
+                expectedLastModified = basis.LastModifiedTime;
+            }
+            else if (allowMovedDate && current.LastModifiedTime is not null && basis.PageHash is not null && string.Equals(basis.PageHash, current.PageHash, StringComparison.Ordinal))
+            {
+                // AD-17 (change "efficient page edits" Q6, O3): OneNote moved the date with nothing on the page changed.
+                expectedLastModified = current.LastModifiedTime;
+                warnings.Add(new ToolWarning(
+                    ToolWarnings.DateMoved,
+                    $"Page {PageId}'s lastModifiedTime moved since the basis was read but its content didn't (the pageHash matched), so the write went on against its current date.",
+                    DateMovedUserAction));
+            }
+            else
             {
                 throw new OneNoteException(
                     ErrorCode.StaleWrite,
                     $"Page {PageId} changed since the basis was read (its lastModifiedTime differs), so nothing was written.");
             }
-
-            expectedLastModified = basis.LastModifiedTime;
         }
 
         if (comparePageHash)
@@ -421,7 +439,8 @@ public abstract class PageWrite : WriteOperation<PageWriteResult>
 /// backlog 45); a reference nothing defines is <see cref="ErrorCode.InvalidArgument"/>.</item>
 /// <item>Step 5 (AD-17, Q5): a basis date must be step 3's instant; each sent Outline's hash, and each sent OE's outside a
 /// sent Outline (the title's), must equal step 3's, else <see cref="ErrorCode.StaleWrite"/>. A missing date or hash is
-/// <c>partialBasis</c>; no basis is <c>noBasis</c>. The caller's date, never the live one, goes to COM.</item>
+/// <c>partialBasis</c>; no basis is <c>noBasis</c>. The caller's date, never the live one, goes to COM, except a date that
+/// moved while the basis <c>pageHash</c> matched step 3's: step 3's date goes, with <c>dateMoved</c> (spine AD-17).</item>
 /// <item>Step 7: <c>UpdatePageContent</c> with the caller's XML less each <c>one:Position</c>'s <c>z</c> and plus the
 /// definitions step 4 added, every other byte unchanged (AD-4), and <c>force: false</c>.</item>
 /// <item>Read-back: <see cref="PageWriteCheck.CompareReadBack"/> against the text sent; <c>readBackDiffers</c>, <c>imageLost</c>,
@@ -828,7 +847,7 @@ public sealed class UpdatePageContentWrite : PageWrite
 
     public override Task CheckBasisAsync(CancellationToken ct)
     {
-        expectedLastModified = CheckBasis(basis, hashTargets);
+        expectedLastModified = CheckBasis(basis, hashTargets, allowMovedDate: true);
         return Task.CompletedTask;
     }
 
@@ -1108,7 +1127,8 @@ public sealed class UpdatePageContentWrite : PageWrite
 /// <item>Step 4 (<see cref="PageWriteCheck.DeleteTarget"/>): an <c>objectId</c> not on the page is
 /// <see cref="ErrorCode.UnknownObjectId"/>; one on the page that isn't a <c>one:Outline</c> is
 /// <see cref="ErrorCode.InvalidArgument"/> with <see cref="NotAnOutlineUserAction"/> (AD-7).</item>
-/// <item>Step 5 (AD-17): the basis date and the deleted Outline's hash only; the caller's date goes to COM.</item>
+/// <item>Step 5 (AD-17): the basis date and the deleted Outline's hash only; the caller's date goes to COM, except a date
+/// that moved while the basis <c>pageHash</c> matched step 3's: step 3's date goes, with <c>dateMoved</c>.</item>
 /// <item>Step 7: <c>DeletePageContent</c> with that date and <c>force: false</c>.</item>
 /// <item>Read-back: the Outline is gone, else <c>readBackDiffers</c>; <c>readBackFailed</c>; and <c>meta.basis</c> from
 /// the re-read (Q3).</item>
@@ -1189,7 +1209,7 @@ public sealed class DeletePageContentWrite : PageWrite
 
     public override Task CheckBasisAsync(CancellationToken ct)
     {
-        expectedLastModified = CheckBasis(basis, [objectId]);
+        expectedLastModified = CheckBasis(basis, [objectId], allowMovedDate: true);
         return Task.CompletedTask;
     }
 
