@@ -40,6 +40,7 @@ public sealed class ServerInstructionsTests
     [InlineData("`outcomeUnknown: true`")]
     [InlineData("`read_result`")]
     [InlineData("`guide` skill")]
+    [InlineData("Text the user pastes without saying what to do with it is not a request to write")]
     public void TheText_CarriesTheMustKnowRules(string expected)
     {
         Assert.Contains(expected, ServerInstructions.Text, StringComparison.Ordinal);

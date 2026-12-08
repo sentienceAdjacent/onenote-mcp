@@ -501,6 +501,8 @@ public abstract class ProtectedSectionToolTestsBase
         var root = Grants.Ok(await h.FindPages("SECRET", V.NotebookId, cache));
 
         Assert.Empty(XDocument.Parse(Grants.Xml(root)).Descendants(One + "Page"));
+        // With no page left, every section and group under the notebook is cut, withheld ones included (#310).
+        Assert.Empty(XDocument.Parse(Grants.Xml(root)).Root!.Elements());
         Assert.Equal([V.VaultId, V.GroupVaultId], Grants.Withheld(root));
         Assert.Equal([ToolWarnings.ReadNotGranted], Grants.WarningCodes(root));
         var filtered = root.GetProperty("meta").GetProperty("filtered").EnumerateArray().Select(f => f.GetProperty("pageId").GetString()).ToList();
@@ -520,8 +522,14 @@ public abstract class ProtectedSectionToolTestsBase
 
         var root = Grants.Ok(await h.FindPages("Open text", V.NotebookId));
 
-        Assert.Equal([V.OpenPageId], XDocument.Parse(Grants.Xml(root)).Descendants(One + "Page").Select(p => (string)p.Attribute("ID")!));
+        var xml = XDocument.Parse(Grants.Xml(root));
+        Assert.Equal([V.OpenPageId], xml.Descendants(One + "Page").Select(p => (string)p.Attribute("ID")!));
+        // The withheld sections' elements are cut, holding no listed page; their IDs stay in meta.withheld (#310).
+        Assert.Null(SectionOf(xml, V.VaultId));
+        Assert.Null(SectionOf(xml, V.GroupVaultId));
+        Assert.Equal([V.OpenSectionId], xml.Descendants(One + "Section").Select(s => (string)s.Attribute("ID")!));
         Assert.Equal([V.VaultId, V.GroupVaultId], Grants.Withheld(root));
+        Assert.Equal([ToolWarnings.ReadNotGranted], Grants.WarningCodes(root));
     }
 
     [Fact]

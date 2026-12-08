@@ -8,7 +8,9 @@ namespace OneNoteMcp.Core.UseCases;
 /// What <see cref="FindPagesUseCase"/> and <see cref="FindMetaUseCase"/> share (AD-12): the exactly-one start rule,
 /// reading the result's pages, cutting the removed ones out byte for byte (AD-4) and the meta every search returns.
 /// Pages withheld under AD-21 are cut too, but kept apart from the removals: they never go in <c>meta.filtered</c>, and
-/// their sections go in <c>meta.withheld</c> instead.
+/// their sections go in <c>meta.withheld</c> instead. Every notebook, section group and section left holding no page is
+/// cut as well (withheld sections included), so the XML holds only the kept pages and their parents under the root
+/// (#310); those containers aren't listed anywhere.
 /// </summary>
 internal static class SearchResults
 {
@@ -40,7 +42,7 @@ internal static class SearchResults
 
     /// <summary>
     /// The XML with every page in <paramref name="removals"/>, and every page <paramref name="broad"/> withholds, cut out,
-    /// as the success result with its meta.
+    /// along with every container below the root left holding no page, as the success result with its meta.
     /// </summary>
     public static ToolSuccess Result(
         ToolCallContext context,
@@ -50,7 +52,7 @@ internal static class SearchResults
         BroadAccess broad,
         string method)
     {
-        var cut = Readable(() => SearchResultFilter.Remove(xml, p => removals.ContainsKey(p.Index) || broad.IsWithheld(p.SectionId)), method);
+        var cut = Readable(() => SearchResultFilter.RemoveAndPrune(xml, p => removals.ContainsKey(p.Index) || broad.IsWithheld(p.SectionId)), method);
         var filtered = pages
             .Where(p => removals.ContainsKey(p.Index))
             .Select(p => new FilteredPage(p.Id, removals[p.Index]))

@@ -22,7 +22,7 @@ public sealed class GetWebHyperlinkToObjectTool(ToolRunner runner, GetWebHyperli
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "Read-only. Returns, in meta.link, a web (https) link to a notebook, section group, section or page, or to one object on a page, for notebooks stored on OneDrive or SharePoint. It does not open the link. "
+        "Read-only. Returns, in meta.link, a web (https) link to a notebook, section group, section or page, or to one object on a page, for notebooks stored on OneDrive or SharePoint. Call it only when the user asks for a web link or a link to share; for \"a link\" give get_hyperlink_to_object's. It does not open the link. "
         + "For a notebook stored only on this computer, meta.link is the empty string and a warning with code webLinkUnavailable is added. "
         + "A page (or an object on a page) in a password-protected section needs the user's read grant: the user may be shown a dialog to grant it, and without a grant the call fails with ReadNotGranted, whose userAction says how the user grants it (you can't grant it yourself). "
         + "Success: {ok:true, meta:{correlationId, link}, warnings:[{code, message, userAction?}]}. "
