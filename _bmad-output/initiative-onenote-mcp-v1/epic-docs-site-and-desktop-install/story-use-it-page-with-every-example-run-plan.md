@@ -3,13 +3,13 @@ title: 'Use it page, with every example run'
 type: 'feature'
 ticket: '7'
 created: '2026-12-08'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'cece0ecc49f079641d369c6ebf0682997bf71e99'
 route: 'full'
 route_source: 'auto'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: ['{project-root}/docs/superpowers/specs/2026-12-04-docs-site-design.md']
 ---
@@ -59,7 +59,7 @@ context: ['{project-root}/docs/superpowers/specs/2026-12-04-docs-site-design.md'
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `site/src/content/docs/use-it.md` -- write the page: a short intro (ask in plain words; reading needs no permission; the first change to a notebook asks); groups below, each example as a quoted request plus one line on what happens; a "Good to know" list (search can lag, a change can be undone, exports land in Documents\OneNote Exports); a closing "Tried in" line with app and version from the run -- the page the ticket asks for.
+- [x] `site/src/content/docs/use-it.md` -- write the page: a short intro (ask in plain words; reading needs no permission; the first change to a notebook asks); groups below, each example as a quoted request plus one line on what happens; a "Good to know" list (search can lag, a change can be undone, exports land in Documents\OneNote Exports); a closing "Tried in" line with app and version from the run -- the page the ticket asks for.
 - [ ] This plan, Implementation Notes -- the live-run table: example, app, version, tools seen, result, change made -- the Verify evidence.
 
 Examples (request · tools it should use · what to check):
@@ -94,9 +94,51 @@ Seed (by the run, through the tool, in MCP Test, before the examples): sections 
 
 ## Implementation Notes
 
+Page written 2026-12-08 (build only; the live run hasn't happened). Groups: Find things, File notes away, Change a page, Tidy up, Undo, Share, OneNote's window, then Good to know and a "Tried in" placeholder line (visible on purpose, so it can't be published unfilled). The three Home examples are reused word for word (checked by string match). Links: Permissions (#writing-to-a-notebook, #reading-a-password-protected-section, #deleting-for-good-without-being-asked), Undo and recovery, Features and limits, and the page's own #good-to-know; all resolve in the built HTML.
+
+Wording choices the run should check:
+- Example 12 (after review): the request is now "Bring back my Packing list as it was this morning." (fresh chat, new page through the recovery journal); the page adds that "undo that change" in the same chat writes the old content back on the page, as Undo and recovery says. Run the new request.
+- Example 4: the line also says the same works for text pasted from another app (Decisions: "summary from another app" includes pasted text). Paste a short text in example 4's chat, or drop that sentence.
+- Example 13: mentions that deleting for good asks first unless allowed in that notebook (Permissions "Deleting for good without being asked"); no permanent delete is run.
+- Example 18 (after review): the request is "Sync my Family notebook now."; in the run, say MCP Test in place of Family.
+- Example 17 (after review): the request is "Write a note saying 'Call the plumber on Friday', and let me pick the section to save it in.", so it works in a fresh chat.
+- Review patches (2026-12-08) applied by the build session, not the implementer; `npm run build` in site/ passed again (16 pages; the delete-for-good link now goes to #deleting-for-good-without-being-asked; no "MCP Test" on the page).
+
+Live run (to fill):
+
+| # | App | Version | Tools seen | Result | Change made |
+|---|-----|---------|-----------|--------|-------------|
+| 1 | | | | not run yet | |
+| 2 | | | | not run yet | |
+| 3 | | | | not run yet | |
+| 4 | | | | not run yet | |
+| 5 | | | | not run yet | |
+| 6 | | | | not run yet | |
+| 7 | | | | not run yet | |
+| 8 | | | | not run yet | |
+| 9 | | | | not run yet | |
+| 10 | | | | not run yet | |
+| 11 | | | | not run yet | |
+| 12 | | | | not run yet | |
+| 13 | | | | not run yet | |
+| 14 | | | | not run yet | |
+| 15 | | | | not run yet | |
+| 16 | | | | not run yet | |
+| 17 | | | | not run yet | |
+| 18 | | | | not run yet | |
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+- Pass 1 (2026-12-08, lens: quick). Verdicts: high 0, medium 3, low 2, false 2, maybe-false 0.
+  - false: live run not done and plan in review. The Decisions leave the run and the "Tried in" line to the later run; the build stops at built by design.
+  - false: frozen block edited. Step 2 writes each Open Questions answer into the frozen block as a decision; that is what the Decisions section is. The Never line's wording fix kept its meaning.
+  - medium, patch: example 12 contradicted undo-and-recovery.md:10-14 (same-chat undo writes back on the page; new page is for older versions). Request changed to "as it was this morning"; same-chat undo stated as the page says.
+  - medium, patch: example 17 had nothing to save in a fresh chat. Request now names the note.
+  - medium, patch: example 18 put "MCP Test" (the real test notebook name, and MCP jargon) on the page. Now "Family"; the run substitutes MCP Test.
+  - low, patch: example 13 linked #deleting-for-good; the lasting permission is under #deleting-for-good-without-being-asked (permissions.mdx:155). Link fixed.
+  - low, patch: "Before every change… you can undo it" and "Changes can be undone" overstated; undo-and-recovery.md:6 says most, with a "What can't be brought back" section. Now "most".
 
 ## Design Notes
 
