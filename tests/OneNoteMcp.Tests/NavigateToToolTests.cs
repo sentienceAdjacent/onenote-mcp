@@ -225,7 +225,7 @@ public sealed class NavigateToToolTests
     }
 
     /// <summary>The write tools: not read-only, and not user-visible either (they don't take focus).</summary>
-    internal static readonly string[] WriteTools = [CreatePageTool.Name, UpdatePageContentTool.Name, DeletePageContentTool.Name, RestoreFromJournalTool.Name, CreateSectionTool.Name, CreateSectionGroupTool.Name, CreateNotebookTool.Name, RenameHierarchyObjectTool.Name, ReorderHierarchyChildrenTool.Name, MoveHierarchyObjectTool.Name, RestoreFromRecycleBinTool.Name, SetPageLevelTool.Name, MergeSectionsTool.Name, DeleteHierarchyObjectTool.Name, PermanentlyDeleteHierarchyObjectTool.Name, PublishTool.Name, OpenPackageTool.Name];
+    internal static readonly string[] WriteTools = [CreatePageTool.Name, UpdatePageContentTool.Name, UpdatePageElementsTool.Name, DeletePageContentTool.Name, RestoreFromJournalTool.Name, CreateSectionTool.Name, CreateSectionGroupTool.Name, CreateNotebookTool.Name, RenameHierarchyObjectTool.Name, ReorderHierarchyChildrenTool.Name, MoveHierarchyObjectTool.Name, RestoreFromRecycleBinTool.Name, SetPageLevelTool.Name, MergeSectionsTool.Name, DeleteHierarchyObjectTool.Name, PermanentlyDeleteHierarchyObjectTool.Name, PublishTool.Name, OpenPackageTool.Name];
 
     [Fact]
     public void WriteTools_DontClaimToBeUserVisible()

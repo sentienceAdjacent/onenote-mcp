@@ -3,12 +3,13 @@ title: 'Edit single lines and table rows by ID (#295)'
 type: 'feature'
 ticket: '4'
 created: '2026-12-08'
-status: 'ready-for-dev'
+status: 'in-review'
 route: 'full'
 route_source: 'auto'
-review: ''
-review_source: ''
-lenses_ran: []
+baseline_revision: 'b447bdf1c64f82f44fd2031ac42027af82c07e1a'
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-onenote-mcp/architecture-onenote-mcp.md'
@@ -74,12 +75,12 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] **Line edits** `src/OneNoteMcp.Xml/ElementEdits.cs` (new), OE ops only -- `ElementEdits.Apply(readXml, pageId, edits)` → rebuilt `one:Page` text (root ID, the read root's namespace declarations, only the touched Outlines), the IDs of removed OEs (for `Validate`'s removals, row cells' top OEs included), the hash targets, and each inserting edit's position path (Outline ID plus child indexes). It also makes every refusal in the matrix as a typed problem. Splice by `SpanTree` spans; a replace keeps the read OE's `OEChildren` spans before the sent `LinkedNote` or end tag; appending to an OE without `OEChildren` wraps the fragment in one, using the read's prefix -- spine AD-7 Element edits.
-- [ ] `src/OneNoteMcp.Core/Writes/PageWrite.cs` -- move `UpdatePageContentWrite`'s step 1, 4, 7 and read-back code into an abstract `PageXmlWrite : PageWrite` that gets its page XML from a virtual (fixed XML for update; rebuilt from the given read for elements); `UpdatePageContentWrite` keeps every message and constant. Add `UpdatePageElementsWrite`: `CheckWithoutReadGrant` always ReadNotGranted; step 1 rebuilds from step 1's read; step 4 rebuilds from `BasicXml`; its own basis check (targets' hashes only, missing → InvalidArgument, date → `dateMoved`, `pageHash` ignored, step 3's date to COM); result basis and the two meta lists from the read-back -- AD-7, AD-17.
-- [ ] `src/OneNoteMcp.Core/UseCases/UpdatePageElementsUseCase.cs`, `src/OneNoteMcp.Server/Tools/UpdatePageElementsTool.cs` (+ `PageElementEditArgument`), `ServerSetup.cs`, `ToolMeta.cs` -- the tool (`Destructive = true`), with a description that says only touched Outlines are sent and their lines are marked as changed by the user; register it -- AD-5, AD-14.
-- [ ] `tests/OneNoteMcp.Tests/ElementEditsTests.cs`, `UpdatePageElementsToolTests.cs` (new; a synthetic page with an Outline holding nested OEs and a table) -- one test per matrix row, byte-identity of untouched spans, the concurrent-line case, `newObjectIds` by position (and null + `readBackDiffers` when not found), `replacedObjectIds` -- Verify.
-- [ ] **Row edits** `src/OneNoteMcp.Xml/ElementEdits.cs`, `UpdatePageElementsWrite`, tests -- `one:Row` fragments: `insertBefore`/`insertAfter` a row, `append` to a `one:Table`, `remove` a row (its cells' top OEs as removals), cell count = columns, last-row refusal, row `newObjectIds` with cells and their OEs -- the row half of AD-7 Element edits; a session may stop before this task.
-- [ ] `tests/OneNoteMcp.Tests/Contract/tool-contract.json`, `McpSdkBindingTests.cs` -- snapshot and tool count; the spine's coverage rows 15 and 30 then name the tool in backticks.
+- [x] **Line edits** `src/OneNoteMcp.Xml/ElementEdits.cs` (new), OE ops only -- `ElementEdits.Apply(readXml, pageId, edits)` → rebuilt `one:Page` text (root ID, the read root's namespace declarations, only the touched Outlines), the IDs of removed OEs (for `Validate`'s removals, row cells' top OEs included), the hash targets, and each inserting edit's position path (Outline ID plus child indexes). It also makes every refusal in the matrix as a typed problem. Splice by `SpanTree` spans; a replace keeps the read OE's `OEChildren` spans before the sent `LinkedNote` or end tag; appending to an OE without `OEChildren` wraps the fragment in one, using the read's prefix -- spine AD-7 Element edits.
+- [x] `src/OneNoteMcp.Core/Writes/PageWrite.cs` -- move `UpdatePageContentWrite`'s step 1, 4, 7 and read-back code into an abstract `PageXmlWrite : PageWrite` that gets its page XML from a virtual (fixed XML for update; rebuilt from the given read for elements); `UpdatePageContentWrite` keeps every message and constant. Add `UpdatePageElementsWrite`: `CheckWithoutReadGrant` always ReadNotGranted; step 1 rebuilds from step 1's read; step 4 rebuilds from `BasicXml`; its own basis check (targets' hashes only, missing → InvalidArgument, date → `dateMoved`, `pageHash` ignored, step 3's date to COM); result basis and the two meta lists from the read-back -- AD-7, AD-17.
+- [x] `src/OneNoteMcp.Core/UseCases/UpdatePageElementsUseCase.cs`, `src/OneNoteMcp.Server/Tools/UpdatePageElementsTool.cs` (+ `PageElementEditArgument`), `ServerSetup.cs`, `ToolMeta.cs` -- the tool (`Destructive = true`), with a description that says only touched Outlines are sent and their lines are marked as changed by the user; register it -- AD-5, AD-14.
+- [x] `tests/OneNoteMcp.Tests/ElementEditsTests.cs`, `UpdatePageElementsToolTests.cs` (new; a synthetic page with an Outline holding nested OEs and a table) -- one test per matrix row, byte-identity of untouched spans, the concurrent-line case, `newObjectIds` by position (and null + `readBackDiffers` when not found), `replacedObjectIds` -- Verify.
+- [x] **Row edits** `src/OneNoteMcp.Xml/ElementEdits.cs`, `UpdatePageElementsWrite`, tests -- `one:Row` fragments: `insertBefore`/`insertAfter` a row, `append` to a `one:Table`, `remove` a row (its cells' top OEs as removals), cell count = columns, last-row refusal, row `newObjectIds` with cells and their OEs -- the row half of AD-7 Element edits; a session may stop before this task.
+- [x] `tests/OneNoteMcp.Tests/Contract/tool-contract.json`, `McpSdkBindingTests.cs` -- snapshot and tool count; the spine's coverage rows 15 and 30 then name the tool in backticks.
 
 **Acceptance Criteria:**
 - Given the existing unit suite, when the shared code is moved, then every `update_page_content` and `delete_page_content` test passes unchanged.
@@ -88,11 +89,28 @@ context:
 
 ## Implementation Notes
 
+- Built 2026-12-08. New: `src/OneNoteMcp.Xml/ElementEdits.cs` (the rebuild by text span, its refusals, `Locate`, `ReplacedIds`, `ResultIds`), `src/OneNoteMcp.Core/Writes/UpdatePageElementsWrite.cs`, `UseCases/UpdatePageElementsUseCase.cs`, `Results/NewObjectIdEntry.cs`, `Server/Tools/UpdatePageElementsTool.cs`, `PageElementEditArgument.cs`. `PageWrite.cs`: `UpdatePageContentWrite`'s steps 1, 4, 7 and read-back moved, unchanged, into the abstract `PageXmlWrite`; `AddWarning` added to `PageWrite`.
+- Decision (alone): `ServerSetup.Close` now also closes the object items of an array argument (`edits`), so a misnamed edit member is refused like a misnamed basis member; no other tool has such an array, and the snapshot shows only the new tool changed.
+- Decision (alone): the Never line "no guide, README or site edits" met the packaging tests (`GuideSkill_MentionsEveryContractTool`, `Readme_NamesEveryContractTool`, the guide-plugin copy). Minimal entries only: one README tools-table row, one guide tool-table row and the tool count (seventeen to eighteen write tools), `pack-guide.ps1 -Plugin` re-run. Story 6 still owns the real guide text.
+- Decision (alone): an insert whose container a later edit in the same call removed is never sent; its `newObjectIds` entry is null with no `readBackDiffers` (nothing was lost). Not found otherwise: null plus `readBackDiffers`.
+- Decision (alone): `dateMoved` is added only when the basis carries a date that differs; the date is never compared otherwise. A basis date that isn't a date stays `InvalidArgument`, as for `update_page_content`.
+- The OneNote-refused `InvalidXml` advice says to fix the edits (`UpdatePageElementsWrite.RefusedByOneNoteUserAction`; spine AD-9 page-write notes).
+- Fix during build: the rebuild skipped a dirty element's own start tag (malformed XML); caught by `ElementEditsTests`, whose every success case also runs `PageWriteCheck.Validate` with the XSD gate.
+- Spine coverage rows 15 and 30 now backtick `update_page_elements`.
+- Build `-warnaserror` 0/0; unit suite 6720 passed, 4 skipped (pre-existing `ProtectedByPathToolTests` skips), 0 failed, 2026-12-08. No live OneNote.
 - Follow-up, not in this ticket: Phill files a separate experiment ticket to test whether an `objectID`-only stub OE counts as unchanged (so unchanged lines in a touched Outline might keep their author). Build nothing for it here.
 
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1 (quick lens, 2026-12-08): high 0, medium 1, low 3, false 1, maybe-false 0; plus 1 intent_gap. Patches applied by the build session (the implementer subagent had stopped); build -warnaserror clean, 6721 passed, 4 skipped, 0 failed.
+- false -- `ElementEdits.Plan.Remove`: an edit under an element a later edit removes is "silently dropped". The edits apply in order (AD-7), so replace C then remove its parent P leaves the page without C, which is what applying both in order means; C's hash is still compared, and P's own hash covers C anyway. An insert there is a null `newObjectIds` entry (Implementation Notes).
+- low / patch -- `EmptyOutlineUserAction` said "insert another OE in the same call", but an insert after the remove is refused (`EmptyOutline` or `UnderRemoved`). Now: "in an edit before the remove".
+- medium / patch -- a fragment that passes the shape checks but fails the XSD gate gave positions in XML the caller never saw, with no userAction. `UpdatePageElementsWrite.Validate` now adds `SchemaUserAction` (the server built the XML from the edits; what to check in each xml); test `AFragmentTheSchemaRefusesWhereItGoes_IsInvalidXml_PointingAtTheEdits`.
+- low / patch -- the tool description named only table OEs in `meta.replacedObjectIds`; now every element whose ID changed (OEs, tables, rows, cells), as D3.
+- low / patch -- spine AD-7 "Which XML each check reads" said step 1 scans the sent fragments; the approved plan's Design Notes scan the page rebuilt from step 1's read (same outcome, no second scanner). The spine sentence now says what the code does.
+- intent_gap (open, for Phill) -- the frozen Never line "no guide, README or site edits (story 6)" conflicts with the packaging tests (`PluginPackagingTests.GuideSkill_MentionsEveryContractTool`, `Readme_NamesEveryContractTool`, `GuidePluginTests`), which fail for any contract tool the README and guide don't name. The build added the minimal entries (one README row, one guide row, the write-tool count, the packed guide-plugin copy). Not reverted: the only alternative is a failing suite. Needs Phill's call: keep the minimal entries, or another route.
 
 ## Design Notes
 

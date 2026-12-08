@@ -265,6 +265,7 @@ public static class ServerSetup
             sp.GetRequiredService<PageSnapshot>(),
             sp.GetRequiredService<IssuedPathCaches>()));
         services.AddSingleton<UpdatePageContentUseCase>();
+        services.AddSingleton<UpdatePageElementsUseCase>();
         services.AddSingleton<DeletePageContentUseCase>();
 
         // restore_from_journal (AD-8): a Create that reads one entry from the journal folder settings.json names, re-read
@@ -389,6 +390,7 @@ public static class ServerSetup
             .WithTools<ListProtectedPagesTool>(EnvelopeJson.Options)
             .WithTools<CreatePageTool>(EnvelopeJson.Options)
             .WithTools<UpdatePageContentTool>(EnvelopeJson.Options)
+            .WithTools<UpdatePageElementsTool>(EnvelopeJson.Options)
             .WithTools<DeletePageContentTool>(EnvelopeJson.Options)
             .WithTools<RestoreFromJournalTool>(EnvelopeJson.Options)
             .WithTools<CreateSectionTool>(EnvelopeJson.Options)
@@ -560,7 +562,7 @@ public static class ServerSetup
 
     /// <summary>
     /// Closes <paramref name="schema"/> and every object argument inside it that declares its members (story 2.9:
-    /// <c>update_page_content</c>'s <c>basis</c>), so a misnamed member is refused rather than ignored. A dictionary
+    /// <c>update_page_content</c>'s <c>basis</c>), and the object items of an array argument (<c>update_page_elements</c>' <c>edits</c>), so a misnamed member is refused rather than ignored. A dictionary
     /// (<c>additionalProperties</c> as a schema, no <c>properties</c>) stays open.
     /// </summary>
     private static void Close(JsonObject schema)
@@ -576,6 +578,12 @@ public static class ServerSetup
             if (property is JsonObject nested && nested["properties"] is JsonObject && nested["additionalProperties"] is null)
             {
                 Close(nested);
+            }
+
+            // An array of objects (update_page_elements' edits): each item's members are closed too.
+            if (property is JsonObject array && array["items"] is JsonObject items && items["properties"] is JsonObject && items["additionalProperties"] is null)
+            {
+                Close(items);
             }
         }
     }

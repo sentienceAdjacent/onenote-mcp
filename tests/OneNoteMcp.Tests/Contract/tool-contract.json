@@ -38,7 +38,8 @@
       "restore_from_recycle_bin",
       "set_page_level",
       "sync_hierarchy",
-      "update_page_content"
+      "update_page_content",
+      "update_page_elements"
     ],
     "asker": [
       "close_notebook",
@@ -78,7 +79,8 @@
       "restore_from_recycle_bin",
       "set_page_level",
       "sync_hierarchy",
-      "update_page_content"
+      "update_page_content",
+      "update_page_elements"
     ],
     "answerer": [
       "answer_permission",
@@ -120,7 +122,8 @@
       "restore_from_recycle_bin",
       "set_page_level",
       "sync_hierarchy",
-      "update_page_content"
+      "update_page_content",
+      "update_page_elements"
     ],
     "neither": [
       "close_notebook",
@@ -159,7 +162,8 @@
       "restore_from_recycle_bin",
       "set_page_level",
       "sync_hierarchy",
-      "update_page_content"
+      "update_page_content",
+      "update_page_elements"
     ]
   },
   "envelope": {
@@ -1076,6 +1080,44 @@
                 "kind",
                 "status"
               ],
+              "default": null
+            },
+            "newObjectIds": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "objectId": {
+                    "type": "string"
+                  },
+                  "descendantIds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": null
+                  }
+                },
+                "required": [
+                  "objectId"
+                ]
+              },
+              "default": null
+            },
+            "replacedObjectIds": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": {
+                "type": "string"
+              },
               "default": null
             }
           },
@@ -2758,6 +2800,107 @@
         "required": [
           "pageId",
           "xml"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": "envelope",
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
+      }
+    },
+    {
+      "name": "update_page_elements",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pageId": {
+            "type": "string"
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "replace",
+                    "insertBefore",
+                    "insertAfter",
+                    "append",
+                    "remove",
+                    null
+                  ],
+                  "default": null
+                },
+                "target": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "xml": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "basis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "lastModifiedTime": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "pageHash": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "elementHashes": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "default": null
+              }
+            },
+            "default": null,
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "pageId",
+          "edits"
         ],
         "additionalProperties": false
       },

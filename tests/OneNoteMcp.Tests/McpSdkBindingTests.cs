@@ -91,7 +91,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
         // stripped), so a schema the SDK serialises differently from the registration fails here too.
         var expected = ContractSnapshot.Tools();
         var actual = tools.Select(t => t.ProtocolTool).OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
-        Assert.Equal(40, actual.Count);
+        Assert.Equal(41, actual.Count);
         Assert.Equal(expected.Count, actual.Count);
         for (var i = 0; i < actual.Count; i++)
         {
@@ -280,7 +280,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     {
         var tools = await Client.ListToolsAsync(cancellationToken: Ct);
 
-        Assert.Equal(40, tools.Count);
+        Assert.Equal(41, tools.Count);
         foreach (var tool in tools)
         {
             Assert.True(
@@ -400,7 +400,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     [Fact]
     public void SnapshotToolNames_AreAllFortyTools()
     {
-        Assert.Equal(40, SnapshotToolNames().Count);
+        Assert.Equal(41, SnapshotToolNames().Count);
     }
 
     [Theory]
@@ -415,7 +415,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
             // A string, reorder_hierarchy_children's childIds, an array of strings (story 5.4), or set_page_level's level, an integer (story 3.14).
             var type = schema["properties"]![required]!["type"]!.GetValue<string>();
             Assert.Contains(type, new[] { "string", "array", "integer" });
-            arguments[required] = type == "array" ? new[] { "x" } : type == "integer" ? 1 : (name, required) == ("get_special_location", "location") ? "backUpFolder" : "x";
+            arguments[required] = type == "array" ? SampleArray(schema["properties"]![required]!) : type == "integer" ? 1 : (name, required) == ("get_special_location", "location") ? "backUpFolder" : "x";
         }
 
         arguments["bogusArgument"] = true;
@@ -479,8 +479,8 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     public void SnapshotToolProperties_CoverEveryToolWithArguments()
     {
         // Every tool but list_grants and get_windows, which take no arguments; 101 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292).
-        Assert.Equal(38, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
-        Assert.Equal(101, SnapshotToolProperties().Count);
+        Assert.Equal(39, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
+        Assert.Equal(104, SnapshotToolProperties().Count);
     }
 
     [Theory]
@@ -565,7 +565,13 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
         Assert.Empty(gateway.DeleteHierarchyCalls);
     }
 
-    /// <summary>The tool's required arguments with valid values: an enum's first value, <c>["x"]</c> for an array, else <c>"x"</c>.</summary>
+    /// <summary>A valid one-item array for an array argument: <c>["x"]</c>, or for update_page_elements' edits (objects) one <c>{op: "remove", target: "x"}</c>.</summary>
+    private static object SampleArray(JsonNode property) =>
+        property["items"]?["type"]?.GetValueKind() == JsonValueKind.String && property["items"]!["type"]!.GetValue<string>() == "object"
+            ? new[] { new Dictionary<string, object?>(StringComparer.Ordinal) { ["op"] = "remove", ["target"] = "x" } }
+            : new[] { "x" };
+
+    /// <summary>The tool's required arguments with valid values: an enum's first value, <c>["x"]</c> for an array (<see cref="SampleArray"/>), else <c>"x"</c>.</summary>
     private static Dictionary<string, object?> RequiredArguments(string tool)
     {
         var schema = SnapshotTools().Single(t => t!["name"]!.GetValue<string>() == tool)!["inputSchema"]!;
@@ -575,7 +581,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
             var property = schema["properties"]![required]!;
             var type = property["type"]?.GetValueKind() == JsonValueKind.String ? property["type"]!.GetValue<string>() : null;
             arguments[required] = type == "array"
-                ? new[] { "x" }
+                ? SampleArray(property)
                 : type == "integer" ? 1 : property["enum"]?.AsArray()[0]!.GetValue<string>() ?? "x";
         }
 
