@@ -55,6 +55,8 @@ context:
 - If the first deploy rejects the rate-limiting binding, drop the binding and ship with Turnstile plus the duplicate rule.
 - The builder's caps and the site key as a dashboard secret stand. Phill has created the widget and set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` as Worker secrets.
 
+- Amended 2026-12-08 (Phill, after the security review): user text goes into the issue body as fenced code blocks, not quoted lines, so GitHub turns nothing in it into a mention or a reference; the title gets a zero-width joiner after every @, & and #.
+
 </frozen-after-approval>
 
 ## Code Map
