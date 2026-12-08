@@ -68,6 +68,12 @@ public static class ToolWarnings
     public const string PartialBasis = "partialBasis";
 
     /// <summary>
+    /// The basis date differed from the page's current one but its <c>pageHash</c> matched, so an
+    /// <c>update_page_content</c> or <c>delete_page_content</c> went on with the current date; no action is needed (AD-17).
+    /// </summary>
+    public const string DateMoved = "dateMoved";
+
+    /// <summary>
     /// After a page write, the re-read page differs from what was sent: an attribute OneNote changed or didn't apply, an OE
     /// re-created under a new objectID, or OE lists of another length (AD-7). Names objectIDs and attribute names, and for a
     /// style the CSS property with its sent and read-back values (backlog 60); never page text. After a
