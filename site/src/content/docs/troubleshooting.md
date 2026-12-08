@@ -67,6 +67,7 @@ Each problem below says what you see, why it happens, and what to do. Claude usu
 
 - The form puts its line in the chat's **message box**, under a "Use caution" note, and waits for you to **press Enter**. Until you send it, Claude doesn't know you answered.
 - If the form doesn't appear within 30 seconds, ask Claude to try again: its next message also gives a command you can type in a terminal instead. The question stays open for 10 minutes, so a form that turns up late still works.
+- Some desktop chats don't show the form at all ([#285](https://github.com/sentienceAdjacent/onenote-mcp/issues/285)). Use the app's **Code** tab instead, or the typed command below.
 - If you added OneNote MCP as a **plugin** (under Settings > Plugins) rather than as an **extension**, the form doesn't show in a normal chat. Install the extension (see [Install in the Claude desktop app](/install/desktop-app/)).
 
 **In Claude Code:**

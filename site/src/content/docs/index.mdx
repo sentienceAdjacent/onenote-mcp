@@ -3,8 +3,41 @@ title: OneNote MCP
 description: Let Claude read and manage the notebooks in your OneNote desktop app on Windows.
 ---
 
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
 OneNote MCP lets Claude read and manage the notebooks in your OneNote desktop app on Windows, on your own computer.
 
 **Early preview.** It works, but it is still being tested, and things may change before version 1.0.
+
+## What you can ask
+
+Once it's installed, you ask Claude in plain words, and it works in OneNote for you. For example:
+
+- **Tidy up:** "My Recipes section is a mess. Sort the pages by title and put the cake recipes under a page called Cakes."
+- **File notes away:** "Save a summary of this chat as a new page in my Garden Plans section."
+- **Find things:** "Find my notes about the boiler service and tell me when it's next due."
+
+Claude reads your notebooks without asking, except password-protected sections, which need your permission. It asks you before it first changes a notebook, and every time before it deletes something for good. It keeps a copy of what it changed so you can [get it back](/undo-and-recovery/). See [Use it](/use-it/) for more examples, and [Features and limits](/features-and-limits/) for what it can't do.
+
+## Install it
+
+You need Windows, the OneNote desktop app that comes with Microsoft 365, and one of the two Claude apps. Pick the one you use:
+
+<CardGrid>
+  <LinkCard
+    title="Claude desktop app"
+    description="The Claude app with chats. Download one file and drag it into the app's settings."
+    href="/install/desktop-app/"
+  />
+  <LinkCard
+    title="Claude Code"
+    description="Claude in a terminal or in the desktop app's Code tab. Type two commands."
+    href="/install/claude-code/"
+  />
+</CardGrid>
+
+Setting it up for another app, or building it yourself? See [For developers](/install/for-developers/).
+
+## Licence
 
 Free to use for any noncommercial purpose, and inside any organization for its own internal use. See the [licence](https://github.com/sentienceAdjacent/onenote-mcp/blob/main/LICENSE.md) for the exact terms.

@@ -40,17 +40,53 @@ const ISSUES = [
   { number: 7, title: 'Older bug', created_at: '2026-12-01T10:00:00Z', html_url: 'https://github.com/x/7', labels: [{ name: 'bug' }] },
 ];
 
+const DL = 'https://github.com/' + REPO + '/releases/download/';
+
+function asset(tag: string, name: string) {
+  return { name, browser_download_url: DL + tag + '/' + name };
+}
+
+// Newest first, as GitHub lists them: a draft, a release without the bundle, then the one to pick.
+const RELEASES = [
+  { tag_name: 'v0.14.0-rc.1', draft: true, prerelease: true, published_at: null, html_url: 'https://github.com/' + REPO + '/releases/tag/v0.14.0-rc.1', assets: [asset('v0.14.0-rc.1', 'onenote-com-mcp.mcpb')] },
+  { tag_name: 'v0.13.1-rc.1', draft: false, prerelease: true, published_at: '2026-12-06T10:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v0.13.1-rc.1', assets: [asset('v0.13.1-rc.1', 'OneNoteMcp.exe')] },
+  {
+    tag_name: 'v0.13.0-rc.2',
+    draft: false,
+    prerelease: true,
+    published_at: '2026-12-05T10:00:00Z',
+    html_url: 'https://github.com/' + REPO + '/releases/tag/v0.13.0-rc.2',
+    assets: [asset('v0.13.0-rc.2', 'onenote-com-mcp.mcpb'), asset('v0.13.0-rc.2', 'onenote-com-mcp.mcpb.sha256')],
+  },
+];
+
+/** A KV namespace in memory: get (json), put, delete. */
+function memoryKv(): KVNamespace {
+  const store = new Map<string, string>();
+  return {
+    get: async (key: string, type?: string) => {
+      const value = store.get(key);
+      if (value === undefined) return null;
+      return type === 'json' ? JSON.parse(value) : value;
+    },
+    put: async (key: string, value: string) => void store.set(key, value),
+    delete: async (key: string) => void store.delete(key),
+  } as unknown as KVNamespace;
+}
+
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
 
-function mockGitHub(opts: { token?: Handler; issues?: Handler } = {}) {
+function mockGitHub(opts: { token?: Handler; issues?: Handler; releases?: Handler } = {}) {
   const calls: { url: string; init: RequestInit }[] = [];
   const tokenHandler: Handler =
     opts.token ?? (() => Response.json({ token: TOKEN, expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 }));
   const issuesHandler: Handler = opts.issues ?? (() => Response.json(ISSUES));
+  const releasesHandler: Handler = opts.releases ?? (() => Response.json(RELEASES));
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     calls.push({ url, init });
     if (url.includes('/access_tokens')) return tokenHandler(url, init);
+    if (url.includes('/releases')) return releasesHandler(url, init);
     if (url.includes('/issues')) return issuesHandler(url, init);
     return new Response('unexpected', { status: 500 });
   });
@@ -240,5 +276,84 @@ describe('routing', () => {
     const response = await call('/bugs/', env);
     expect(await response.text()).toBe('asset');
     expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('GET /api/release', () => {
+  it('returns the newest non-draft release with the bundle, prereleases included', async () => {
+    const { calls } = mockGitHub();
+    const response = await call('/api/release');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      tag: 'v0.13.0-rc.2',
+      prerelease: true,
+      published: '2026-12-05T10:00:00Z',
+      mcpb: DL + 'v0.13.0-rc.2/onenote-com-mcp.mcpb',
+      sha256: DL + 'v0.13.0-rc.2/onenote-com-mcp.mcpb.sha256',
+      page: 'https://github.com/' + REPO + '/releases/tag/v0.13.0-rc.2',
+    });
+    expect(Number.isNaN(Date.parse(String(body.updated)))).toBe(false);
+    expect(body.stale).toBeUndefined();
+    const list = calls.find((c) => c.url.includes('/releases'))!;
+    const url = new URL(list.url);
+    expect(url.pathname).toBe('/repos/' + REPO + '/releases');
+    expect(url.searchParams.get('per_page')).toBe('30');
+    expect((list.init.headers as Record<string, string>).Authorization).toBe('Bearer ' + TOKEN);
+  });
+
+  it('gives sha256 null when the release has no hash file', async () => {
+    mockGitHub({ releases: () => Response.json([{ ...RELEASES[2], assets: [asset('v0.13.0-rc.2', 'onenote-com-mcp.mcpb')] }]) });
+    const body = (await (await call('/api/release')).json()) as Record<string, unknown>;
+    expect(body.sha256).toBeNull();
+  });
+
+  it('gives 404 when none of the newest releases has the bundle', async () => {
+    mockGitHub({ releases: () => Response.json([RELEASES[0], RELEASES[1]]) });
+    const response = await call('/api/release');
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'not found' });
+  });
+
+  it('ignores a download address that is not on GitHub', async () => {
+    mockGitHub({ releases: () => Response.json([{ ...RELEASES[2], assets: [{ name: 'onenote-com-mcp.mcpb', browser_download_url: 'https://evil.example/x.mcpb' }] }]) });
+    expect((await call('/api/release')).status).toBe(404);
+  });
+
+  it('serves the stored copy, marked stale, when GitHub fails', async () => {
+    const env = makeEnv({ SITE_KV: memoryKv() });
+    mockGitHub();
+    expect((await call('/api/release', env)).status).toBe(200);
+    vi.unstubAllGlobals();
+    mockGitHub({ releases: () => new Response('down', { status: 503 }) });
+    const response = await call('/api/release', env);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.tag).toBe('v0.13.0-rc.2');
+    expect(body.stale).toBe(true);
+    expect(logs.join('\n')).toContain('503');
+  });
+
+  it('gives 502 when GitHub fails and nothing is stored', async () => {
+    mockGitHub({ releases: () => new Response('down', { status: 503 }) });
+    const response = await call('/api/release');
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: 'unavailable' });
+  });
+
+  it('gives 502 without the App credentials (previews), and never calls GitHub anonymously', async () => {
+    const { fetchMock } = mockGitHub();
+    const response = await call('/api/release', makeEnv({ GITHUB_APP_ID: undefined, GITHUB_APP_INSTALLATION_ID: undefined, GITHUB_APP_PRIVATE_KEY: undefined }));
+    expect(response.status).toBe(502);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['POST', 'PUT', 'DELETE'])('%s gives 405 with Allow: GET', async (method) => {
+    const { fetchMock } = mockGitHub();
+    const response = await call('/api/release', makeEnv(), method);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('GET');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

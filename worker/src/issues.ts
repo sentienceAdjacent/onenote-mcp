@@ -89,7 +89,8 @@ async function getPaged<T>(firstUrl: string, token: string): Promise<T[]> {
   return all;
 }
 
-function repoPath(repo: string): string {
+/** /repos/owner/repo, each part URL-encoded. */
+export function repoPath(repo: string): string {
   return '/repos/' + repo.split('/').map(encodeURIComponent).join('/');
 }
 
