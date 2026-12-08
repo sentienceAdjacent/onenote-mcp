@@ -97,18 +97,26 @@ export function formState(env: Env): FormState {
 /** Zero-width joiner. */
 const ZWJ = String.fromCharCode(0x200d);
 
-/** A zero-width joiner after every @, so GitHub never turns user text into a mention that notifies someone. */
+/**
+ * For the issue title: a zero-width joiner after every @, & and #, so GitHub never turns it into a mention or a
+ * reference that notifies someone. GitHub decodes HTML entities, so &#64;, &#x40; and &commat; would otherwise
+ * become an @; a joiner after the & stops any entity forming. A joiner, not &amp;amp;, because titles and the
+ * site's pages show the text as plain text, where &amp;amp; would appear literally.
+ */
 export function neutraliseMentions(text: string): string {
-  return text.replace(/@/g, '@' + ZWJ);
+  return text.replace(/[@&#]/g, (c) => c + ZWJ);
 }
 
-/** Every line of text as a Markdown quote line. */
-function quoted(text: string): string {
-  return text
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => (line === '' ? '>' : '> ' + line))
-    .join('\n');
+/**
+ * User text as a fenced code block, for the issue body. GitHub makes no mentions, references, links or entities
+ * inside code, so nothing in it can notify a person or another issue. The fence is longer than any run of
+ * backticks in the text (at least 3), so the text can't close it.
+ */
+export function fenced(text: string): string {
+  const normalised = text.replace(/\r\n?/g, '\n');
+  const longest = Math.max(0, ...(normalised.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return fence + '\n' + normalised + '\n' + fence;
 }
 
 /** One line: control characters and line breaks become spaces. */
@@ -125,19 +133,19 @@ export function issueLabels(kind: Kind): string[] {
 }
 
 /**
- * The issue body: a line saying where it came from, then each field as quoted lines under a heading.
+ * The issue body: a line saying where it came from, then each field as a fenced code block under a heading.
  * The headings match the GitHub issue forms.
  */
 export function issueBody(fields: Omit<Fields, 'token'>): string {
   const parts: string[] = ["_Sent from the site's report form. Sender not verified by GitHub._"];
   const add = (heading: string, text: string) => {
     if (text.trim() === '') return;
-    parts.push('### ' + heading + '\n\n' + quoted(neutraliseMentions(text)));
+    parts.push('### ' + heading + '\n\n' + fenced(text));
   };
   add(fields.kind === 'bug' ? 'What happened?' : 'What would you like?', fields.body);
   if (fields.kind === 'bug') add('Steps to make it happen again', fields.steps);
   add('Version', oneLine(fields.version));
-  add('Credit', fields.name === '' ? '' : 'Credit: ' + oneLine(fields.name));
+  add('Credit', oneLine(fields.name));
   return parts.join('\n\n') + '\n';
 }
 
@@ -328,6 +336,34 @@ async function ensureLabels(repo: string, token: string, number: number, wanted:
   }
 }
 
+/**
+ * The request body, read chunk by chunk; past max bytes the stream is cancelled and 'too-large' returned, so an
+ * oversized body is never buffered whole.
+ */
+export async function readLimited(request: Request, max: number): Promise<Uint8Array | 'too-large'> {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return 'too-large';
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
+}
+
 // --- The route -----------------------------------------------------------------------------------
 
 /** POST /api/submit, checked in the story plan's order. */
@@ -340,13 +376,14 @@ export async function submit(request: Request, env: Env, deps: SubmitDeps): Prom
 
   const declared = Number(request.headers.get('Content-Length') ?? '0');
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return json({ error: 'too-large' }, 413);
-  let rawBody: ArrayBuffer;
+  // Content-Length can be absent or wrong (chunked), so the bytes are counted as they arrive.
+  let rawBody: Uint8Array | 'too-large';
   try {
-    rawBody = await request.arrayBuffer();
+    rawBody = await readLimited(request, MAX_BODY_BYTES);
   } catch {
     return json({ error: 'invalid' }, 400);
   }
-  if (rawBody.byteLength > MAX_BODY_BYTES) return json({ error: 'too-large' }, 413);
+  if (rawBody === 'too-large') return json({ error: 'too-large' }, 413);
 
   let parsed: unknown;
   try {

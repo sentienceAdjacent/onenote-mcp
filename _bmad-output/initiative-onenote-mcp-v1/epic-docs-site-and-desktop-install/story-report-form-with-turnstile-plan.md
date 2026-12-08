@@ -97,6 +97,8 @@ context:
 - Credit renders as `### Credit` then `> Credit: <name>`.
 - Checked 2026-12-08 against a local `wrangler dev` with the preview vars: `/api/form` open in dry run, the real siteverify accepted the test pair, and the page (Playwright) pre-filled from `#`, cut a 130-char title with a note, dropped steps on a request, and showed the dry-run result.
 
+- 2026-12-08, push security review (relayed by the build lead): (1) the body is read chunk by chunk and cancelled past 32 KB, since Content-Length can be absent or wrong; (2) every user field goes into the issue body as a fenced code block whose fence is longer than any backtick run in it, so mentions, entities and references (#123, owner/repo#123, SHAs, issue URLs) stay inert; the title gets a zero-width joiner after every @, & and #. This replaces "quoted lines" in the frozen Always rule; the frozen text is left for Phill to amend.
+
 ## Plan Change Log
 
 ## Review Triage Log

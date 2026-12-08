@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Env } from '../src/env';
 import { resetTokenCache } from '../src/github-app';
-import { CAPS, issueBody, issueTitle, neutraliseMentions, submit } from '../src/submit';
+import { CAPS, fenced, issueBody, issueTitle, neutraliseMentions, submit } from '../src/submit';
 
 // Everything here is made up for the tests: the key, the names, the address and the secrets.
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -221,11 +221,11 @@ describe('POST /api/submit: filed', () => {
     expect(sent.labels).toEqual(['from-site', 'bug']);
     expect(sent.title).toBe(TITLE);
     expect(sent.body.startsWith("_Sent from the site's report form. Sender not verified by GitHub._")).toBe(true);
-    expect(sent.body).toContain('### What happened?\n\n> I asked Claude');
-    expect(sent.body).toContain('@' + ZWJ + 'robin-example');
-    expect(sent.body).not.toMatch(/@(?!\u{200d})/u);
-    expect(sent.body).toContain('### Steps to make it happen again\n\n> 1. Open OneNote.\n> 2. Ask Claude.');
-    expect(sent.body).toContain('### Credit\n\n> Credit: Robin Example');
+    expect(sent.body).toContain('### What happened?\n\n```\nI asked Claude');
+    // Inside a code block GitHub makes no mentions, so the text goes in unchanged.
+    expect(sent.body).toContain('Ask @robin-example.\n```');
+    expect(sent.body).toContain('### Steps to make it happen again\n\n```\n1. Open OneNote.\n2. Ask Claude.');
+    expect(sent.body).toContain('### Credit\n\n```\nRobin Example\n```');
     expect(calls.some((c) => c.url.endsWith('/labels'))).toBe(false);
 
     expect(JSON.parse(kv.store.get('report:42')!)).toMatchObject({ v: 1, number: 42 });
@@ -285,7 +285,7 @@ describe('POST /api/submit: dry run', () => {
     expect(body.dryRun).toBe(true);
     expect(body.title).toBe(TITLE);
     expect(body.labels).toEqual(['from-site', 'bug']);
-    expect(body.body).toContain('> I asked Claude');
+    expect(body.body).toContain('```\nI asked Claude');
     expect(calls.some((c) => c.url.includes('api.github.com'))).toBe(false);
     expect(calls).toHaveLength(1);
     expect(kv.store.size).toBe(0);
@@ -349,6 +349,41 @@ describe('POST /api/submit: bad input', () => {
     const response = await send(post(JSON.stringify(report({ body: 'x'.repeat(40_000) }))), makeEnv());
     expect(response.status).toBe(413);
     expect(calls).toHaveLength(0);
+  });
+
+  it('a chunked body with no length over 32 KB gives 413, and the stream is cancelled', async () => {
+    const { calls } = mockFetch();
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new TextEncoder().encode('x'.repeat(8 * 1024));
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        if (pulled > 100) controller.close();
+        else controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const request = new Request(ORIGIN + '/api/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: ORIGIN, 'CF-Connecting-IP': ADDRESS },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit);
+    expect(request.headers.get('Content-Length')).toBeNull();
+    const response = await send(request, makeEnv());
+    expect(response.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a body that understates its length is still counted', async () => {
+    mockFetch();
+    const response = await send(post(JSON.stringify(report({ body: 'x'.repeat(40_000) })), { 'Content-Length': '10' }), makeEnv());
+    expect(response.status).toBe(413);
   });
 
   it('a declared length over 32 KB gives 413 before reading', async () => {
@@ -531,9 +566,53 @@ describe('text helpers', () => {
     expect(neutraliseMentions('@a and @b@c')).toBe('@' + ZWJ + 'a and @' + ZWJ + 'b@' + ZWJ + 'c');
   });
 
-  it('quotes every line, so user text cannot add headings of its own', () => {
+  it('stops HTML entities from forming an @ (&#64;, &#x40;, &commat;)', () => {
+    for (const entity of ['&#64;', '&#x40;', '&#X40;', '&commat;', '&#064;']) {
+      const out = neutraliseMentions(entity + 'robin-example');
+      expect(out).not.toMatch(/&(#[0-9]+|#x[0-9a-f]+|[a-z]+);/i);
+      expect(out.startsWith('&' + ZWJ)).toBe(true);
+    }
+  });
+
+  it('title: no mention, entity or reference can form', () => {
+    const title = issueTitle({ title: '@robin &#64;sam &#x40;kim &commat;max #123 example-owner/other#4' });
+    expect(title).not.toMatch(/&(#[0-9]+|#x[0-9a-f]+|[a-z]+);/i);
+    for (const c of ['@', '&', '#']) {
+      expect(title.split(c).slice(1).every((rest) => rest.startsWith(ZWJ))).toBe(true);
+    }
+    expect(title).toContain('#' + ZWJ + '123');
+    expect(title).toContain('other#' + ZWJ + '4');
+  });
+
+  it('body: every field is a code block, so mentions, entities and references stay inert', () => {
+    const fields = {
+      kind: 'bug' as const,
+      title: 't',
+      body: 'ask &#x40;kim or @lee about #123 and example-owner/other#4',
+      steps: '1. ping &commat;max',
+      version: '&#64;0.1',
+      name: '@pat',
+    };
+    const body = issueBody(fields);
+    expect(body).toContain('### What happened?\n\n```\nask &#x40;kim or @lee about #123 and example-owner/other#4\n```');
+    expect(body).toContain('### Steps to make it happen again\n\n```\n1. ping &commat;max\n```');
+    expect(body).toContain('### Version\n\n```\n&#64;0.1\n```');
+    expect(body).toContain('### Credit\n\n```\n@pat\n```');
+    // Outside the code blocks, only our own text.
+    const outside = body.split(/```[\s\S]*?```/).join('');
+    expect(outside).not.toMatch(/[@&]|#[0-9]/);
+  });
+
+  it('the fence is longer than any backtick run in the text, so the text cannot close it', () => {
+    expect(fenced('plain')).toBe('```\nplain\n```');
+    expect(fenced('a ``` b')).toBe('````\na ``` b\n````');
+    expect(fenced('`````\n@x\n`````')).toBe('``````\n`````\n@x\n`````\n``````');
+    expect(fenced('one\r\ntwo')).toBe('```\none\ntwo\n```');
+  });
+
+  it('a heading in user text stays inside the code block', () => {
     const body = issueBody({ kind: 'bug', title: 't', body: '## Heading\n\n- list', steps: '', version: '', name: '' });
-    expect(body).toContain('> ## Heading\n>\n> - list');
+    expect(body).toContain('```\n## Heading\n\n- list\n```');
     expect(body).not.toContain('Version');
     expect(body).not.toContain('Credit');
   });
