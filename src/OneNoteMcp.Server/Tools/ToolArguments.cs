@@ -86,6 +86,17 @@ public enum PublishFormatArgument
     Onepkg,
 }
 
+/// <summary><c>get_page_content</c>'s <c>format</c> on the wire (AD-4, AD-14; #296).</summary>
+[JsonConverter(typeof(StrictStringEnumConverter<PageFormatArgument>))]
+public enum PageFormatArgument
+{
+    [JsonStringEnumMemberName("xml")]
+    Xml,
+
+    [JsonStringEnumMemberName("markdown")]
+    Markdown,
+}
+
 /// <summary>Maps the wire enums to Core's. Total over each, so an unknown value is a bug, never a silent default.</summary>
 public static class ToolArguments
 {
@@ -100,6 +111,13 @@ public static class ToolArguments
         PublishFormatArgument.One => ExportFormat.OneNote,
         PublishFormatArgument.Onepkg => ExportFormat.OneNotePackage,
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown export format."),
+    };
+
+    public static Core.UseCases.PageFormat ToCore(this PageFormatArgument format) => format switch
+    {
+        PageFormatArgument.Xml => Core.UseCases.PageFormat.Xml,
+        PageFormatArgument.Markdown => Core.UseCases.PageFormat.Markdown,
+        _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown page format."),
     };
 
     public static NewPageStyle ToCore(this PageStyleArgument style) => style switch

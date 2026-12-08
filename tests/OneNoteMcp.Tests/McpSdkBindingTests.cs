@@ -133,7 +133,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "get_page_content is missing the required argument \"pageId\" (a string). get_page_content doesn't declare the argument \"page_id\". Its arguments are: pageId, includeBinary, compact.",
+            "get_page_content is missing the required argument \"pageId\" (a string). get_page_content doesn't declare the argument \"page_id\". Its arguments are: pageId, includeBinary, compact, format, includeHashes.",
             error.GetProperty("message").GetString());
         Assert.Equal(InvalidArgumentUserAction, error.GetProperty("userAction").GetString());
         Assert.Empty(gateway.Calls);
@@ -160,7 +160,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "get_page_content is missing the required argument \"pageId\" (a string). Its arguments are: pageId, includeBinary, compact.",
+            "get_page_content is missing the required argument \"pageId\" (a string). Its arguments are: pageId, includeBinary, compact, format, includeHashes.",
             error.GetProperty("message").GetString());
         Assert.Empty(gateway.Calls);
     }
@@ -478,9 +478,23 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     [Fact]
     public void SnapshotToolProperties_CoverEveryToolWithArguments()
     {
-        // Every tool but list_grants and get_windows, which take no arguments; 101 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292).
+        // Every tool but list_grants and get_windows, which take no arguments; 101 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292; its format and includeHashes, #296).
         Assert.Equal(39, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
-        Assert.Equal(104, SnapshotToolProperties().Count);
+        Assert.Equal(106, SnapshotToolProperties().Count);
+    }
+
+    [Fact]
+    public async Task PageContentFormat_OutsideItsEnum_IsInvalidArgument_BeforeAnyRead()
+    {
+        // #296: format takes xml or markdown only; anything else is refused by the schema check, never read.
+        var arguments = RequiredArguments("get_page_content");
+        arguments["format"] = JsonDocument.Parse("\"html\"").RootElement.Clone();
+
+        var error = AssertInvalidArgument(await Client.CallToolAsync("get_page_content", arguments, cancellationToken: Ct));
+
+        Assert.StartsWith("get_page_content's argument \"format\" must be ", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("markdown", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(gateway.Calls);
     }
 
     [Theory]

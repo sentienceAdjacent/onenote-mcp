@@ -253,6 +253,12 @@
             "null"
           ]
         },
+        "markdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "index": {
           "type": [
             "object",
@@ -1698,6 +1704,18 @@
             "default": false
           },
           "compact": {
+            "type": "boolean",
+            "default": false
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "xml",
+              "markdown"
+            ],
+            "default": "xml"
+          },
+          "includeHashes": {
             "type": "boolean",
             "default": false
           }

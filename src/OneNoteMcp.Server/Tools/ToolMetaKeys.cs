@@ -14,6 +14,6 @@ public static class ToolMetaKeys
 
     /// <summary>The sentence every tool that returns a body adds to its description (AD-9, AD-20).</summary>
     public const string LargeResultNote =
-        "The text content is one line of the envelope's JSON without the body, then a newline, then the body (the XML, or the base64) unchanged. "
+        "The text content is one line of the envelope's JSON without the body, then a newline, then the body (the XML, the Markdown, or the base64) unchanged. "
         + "A result too large to return whole returns meta.result {resultId, totalChars, expiresAt, namespaces, pages} and an index instead of the body (meta.basis then has no elementHashes); read the body with read_result. ";
 }

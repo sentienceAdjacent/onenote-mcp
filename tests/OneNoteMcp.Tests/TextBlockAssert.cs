@@ -5,7 +5,7 @@ using Xunit;
 namespace OneNoteMcp.Tests;
 
 /// <summary>
-/// AD-9's text content block: a success with a body (<c>xml</c>, or <c>meta.binary</c>) is one line of compact JSON,
+/// AD-9's text content block: a success with a body (<c>xml</c>, <c>markdown</c> or <c>meta.binary</c>) is one line of compact JSON,
 /// the envelope without the body, then <c>\n</c> and the body unchanged; anything else is the whole envelope JSON.
 /// </summary>
 internal static class TextBlockAssert
@@ -19,7 +19,7 @@ internal static class TextBlockAssert
         var envelope = JsonNode.Parse(raw)!.AsObject();
 
         var ok = envelope["ok"]!.GetValue<bool>();
-        var body = !ok ? null : envelope["xml"]?.GetValue<string>() ?? envelope["meta"]?["binary"]?.GetValue<string>();
+        var body = !ok ? null : envelope["xml"]?.GetValue<string>() ?? envelope["markdown"]?.GetValue<string>() ?? envelope["meta"]?["binary"]?.GetValue<string>();
         if (body is null)
         {
             Assert.Equal(raw, text);
@@ -32,6 +32,7 @@ internal static class TextBlockAssert
 
         var expectedHeader = envelope.DeepClone().AsObject();
         expectedHeader.Remove("xml");
+        expectedHeader.Remove("markdown");
         expectedHeader["meta"]!.AsObject().Remove("binary");
         Assert.True(
             JsonNode.DeepEquals(expectedHeader, JsonNode.Parse(text[..newline])),

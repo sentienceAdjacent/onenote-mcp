@@ -16,6 +16,10 @@ namespace OneNoteMcp.Core.UseCases;
 /// With <c>compact</c>, the returned XML (piBasic or piBinaryData) has <see cref="CompactPage"/>'s attributes cut below
 /// the root by text span (AD-4 compact read); <c>meta.basis</c> and an oversized result's part hashes still come from
 /// the full piBasic read (AD-17, AD-20).
+/// With <see cref="PageFormat.Markdown"/> (#296, AD-4 Markdown read) it renders the piBasic read as Markdown instead
+/// (<see cref="MarkdownPage"/>), carried in <c>markdown</c>; <c>meta.basis</c> is that read's, with
+/// <c>elementHashes</c> only when <c>includeHashes</c> asks. Markdown with <c>includeBinary</c> or <c>compact</c>
+/// is <c>InvalidArgument</c> before any read (plan M4).
 /// </summary>
 /// <remarks>
 /// Basic is read first so that, if the page changes between the two reads, the basis is the older one and a write
@@ -40,12 +44,36 @@ public sealed class GetPageContentUseCase(IOneNoteGateway gateway, ReadAccess ac
     public Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, CancellationToken ct) =>
         ExecuteAsync(context, pageId, includeBinary, compact: false, ct);
 
-    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, bool compact, CancellationToken ct)
+    public Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, bool compact, CancellationToken ct) =>
+        ExecuteAsync(context, pageId, includeBinary, compact, PageFormat.Xml, includeHashes: false, ct);
+
+    /// <summary>What a mixed Markdown call (with <c>includeBinary</c> or <c>compact</c>) is told to do (plan M4).</summary>
+    public const string MarkdownMixUserAction =
+        "Call get_page_content with format markdown and without includeBinary or compact, or read the page as XML (format xml) for binary content or a compact read.";
+
+    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, bool compact, PageFormat format, bool includeHashes, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        // M4: refused before the access check and before any read. The message names the arguments only (AD-9).
+        if (format == PageFormat.Markdown && (includeBinary || compact))
+        {
+            throw new OneNoteException(
+                ErrorCode.InvalidArgument,
+                $"get_page_content's format markdown can't be combined with {(includeBinary ? "includeBinary" : "compact")}{(includeBinary && compact ? " or compact" : string.Empty)}.",
+                userAction: MarkdownMixUserAction,
+                retryable: false);
+        }
+
         var id = pageId ?? string.Empty;
         var granted = await access.CheckObjectAsync(context, id, ct).ConfigureAwait(false);
+        if (format == PageFormat.Markdown)
+        {
+            var (markdown, basicXml) = await MarkdownAsync(context, id, includeHashes, ct).ConfigureAwait(false);
+            ToolWarning[] fileCopies = granted.Grant is not null && Readable(() => PageFiles.Any(basicXml), id) ? [FileCopyMayRemain(id)] : [];
+            return markdown with { Warnings = [.. granted.Warnings, .. fileCopies], Grants = granted.ResultGrants };
+        }
+
         var success = await ReadAsync(context, id, includeBinary, ct).ConfigureAwait(false);
         if (compact && success.Xml is { } full)
         {
@@ -58,6 +86,28 @@ public sealed class GetPageContentUseCase(IOneNoteGateway gateway, ReadAccess ac
             ? [FileCopyMayRemain(id)]
             : [];
         return success with { Warnings = [.. granted.Warnings, .. copies, .. success.Warnings], Grants = granted.ResultGrants };
+    }
+
+    /// <summary>
+    /// The Markdown read (#296): one piBasic read, the basis from it (AD-17), the body rendered from it. No
+    /// <c>pathCache</c> is issued: the Markdown holds none.
+    /// </summary>
+    private async Task<(ToolSuccess Success, string Basic)> MarkdownAsync(ToolCallContext context, string id, bool includeHashes, CancellationToken ct)
+    {
+        var basic = await gateway.GetPageContentAsync(id, PageInfo.Basic, ct).ConfigureAwait(false);
+        var basis = PageBasisResult.From(Readable(() => PageBasis.From(basic), id));
+        if (!includeHashes)
+        {
+            basis = basis with { ElementHashes = null };
+        }
+
+        var page = Readable(() => MarkdownPage.Render(basic), id);
+        var success = new ToolSuccess(null, new ToolMeta(context.CorrelationId, Basis: basis), [])
+        {
+            Markdown = page.Text,
+            Source = new ResultSource(ResultKind.Markdown, Tree: page.Tree),
+        };
+        return (success, basic);
     }
 
     private async Task<ToolSuccess> ReadAsync(ToolCallContext context, string id, bool includeBinary, CancellationToken ct)

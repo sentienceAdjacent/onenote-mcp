@@ -21,8 +21,11 @@ public sealed record ToolSuccess(string? Xml, ToolMeta Meta, IReadOnlyList<ToolW
     /// </summary>
     public LargeResults.ResultGrants? Grants { get; init; }
 
-    /// <summary>The body the text block carries after its header line (AD-9): <c>xml</c>, or <c>meta.binary</c>; null when there is none.</summary>
-    public string? Body => Xml ?? Meta.Binary;
+    /// <summary>A Markdown read's body (AD-4, AD-9; #296), carried in the field <c>markdown</c> instead of <c>xml</c>.</summary>
+    public string? Markdown { get; init; }
+
+    /// <summary>The body the text block carries after its header line (AD-9): <c>xml</c>, <c>markdown</c> or <c>meta.binary</c>; null when there is none.</summary>
+    public string? Body => Xml ?? Markdown ?? Meta.Binary;
 
     public static ToolSuccess WithXml(string xml, ToolMeta meta) => new(xml, meta, []);
 }
@@ -38,8 +41,15 @@ public enum ResultKind
 
     /// <summary>Not XML, such as <c>get_binary_page_content</c>'s base64: no children, read by offset.</summary>
     Text,
+
+    /// <summary>
+    /// A Markdown page read (AD-4, AD-20 Markdown bodies; #296): refs are lines (<c>/0</c>, <c>/1</c>, …), parts travel in
+    /// <c>markdown</c> and carry a basis whose hashes are those of the lines they hold, when the read asked for them.
+    /// </summary>
+    Markdown,
 }
 
 /// <param name="Kind">How to index the body.</param>
 /// <param name="PiBasicXml">For a page read, the piBasic XML the basis was computed from, kept so part hashes always come from piBasic (AD-17, AD-20), even when the body is the piBinaryData XML.</param>
-public sealed record ResultSource(ResultKind Kind, string? PiBasicXml = null);
+/// <param name="Tree">A span tree already built for the body, used instead of indexing it again: a Markdown read's line tree (#296).</param>
+public sealed record ResultSource(ResultKind Kind, string? PiBasicXml = null, Xml.SpanTree? Tree = null);

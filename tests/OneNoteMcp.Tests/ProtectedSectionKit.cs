@@ -422,10 +422,10 @@ internal sealed class VaultHarness : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public Task<CallToolResult> PageContent(string pageId, IGrantPrompt? prompt = null, bool includeBinary = false)
+    public Task<CallToolResult> PageContent(string pageId, IGrantPrompt? prompt = null, bool includeBinary = false, PageFormat format = PageFormat.Xml)
     {
         var useCase = new GetPageContentUseCase(Gateway, Access);
-        return Runner.RunAsync("get_page_content", useCase, (c, ct) => useCase.ExecuteAsync(c, pageId, includeBinary, ct), Ct, prompt);
+        return Runner.RunAsync("get_page_content", useCase, (c, ct) => useCase.ExecuteAsync(c, pageId, includeBinary, compact: false, format, includeHashes: false, ct), Ct, prompt);
     }
 
     public Task<CallToolResult> Binary(string pageId, IGrantPrompt? prompt = null)

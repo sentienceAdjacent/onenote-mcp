@@ -189,7 +189,7 @@ public sealed partial class ToolRunner
     }
 
     /// <summary>
-    /// AD-9's text content block. A success with a body (<c>xml</c>, or <c>meta.binary</c>) is the compact JSON of the
+    /// AD-9's text content block. A success with a body (<c>xml</c>, <c>markdown</c> or <c>meta.binary</c>) is the compact JSON of the
     /// envelope without the body, a <c>\n</c>, then the body unchanged. Anything else is the whole envelope JSON.
     /// </summary>
     public static string TextBlock(ToolEnvelope envelope) =>
@@ -209,7 +209,7 @@ public sealed partial class ToolRunner
             ? JsonSerializer.Serialize(Header(envelope), EnvelopeJson.Options) + "\n" + body
             : whole.GetRawText();
 
-    private static string? Body(ToolEnvelope envelope) => envelope.Ok ? envelope.Xml ?? envelope.Meta.Binary : null;
+    private static string? Body(ToolEnvelope envelope) => envelope.Ok ? envelope.Xml ?? envelope.Markdown ?? envelope.Meta.Binary : null;
 
     /// <summary>The envelope without its body: everything else, <c>meta.basis</c>, <c>meta.result</c> and <c>warnings</c> included, stays.</summary>
     private static ToolEnvelope Header(ToolEnvelope envelope) => new()
