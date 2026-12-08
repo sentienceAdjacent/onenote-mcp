@@ -157,6 +157,179 @@ public sealed partial class SearchResultFilterTests
         Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
     }
 
+    // --- RemoveAndPrune: only the kept pages and their parents (#310) ----------------------------------------------
+
+    [Fact]
+    public void Prune_OneHitAmongManySections_KeepsOnlyTheRootAndTheHitsChain()
+    {
+        var sections = string.Concat(Enumerable.Range(0, 12).Select(i => "<one:Section ID=\"s" + i + "\" name=\"S" + i + "\"><one:Page ID=\"p" + i + "\" name=\"n\"/></one:Section>"));
+        var xml = "<?xml version=\"1.0\"?>\n<one:Notebooks " + Ns + ">"
+            + "<one:Notebook ID=\"recipes\" name=\"Recipes\">" + sections + "</one:Notebook>"
+            + "<one:Notebook ID=\"home\" name=\"Home\">" + sections
+            + "<one:SectionGroup ID=\"upkeep\" name=\"Upkeep\"><one:Section ID=\"house\" name=\"House\"><one:Page ID=\"other\" name=\"o\"/>"
+            + "<one:Page ID=\"boiler\" name=\"Boiler service\"><one:Meta name=\"m\" content=\"1\"/></one:Page></one:Section>"
+            + "<one:Section ID=\"car\" name=\"Car\"><one:Page ID=\"tyres\" name=\"t\"/></one:Section></one:SectionGroup></one:Notebook>"
+            + "<one:Notebook ID=\"garden\" name=\"Garden\">" + sections + "</one:Notebook></one:Notebooks>";
+
+        var cut = SearchResultFilter.RemoveAndPrune(xml, p => p.Id != "boiler");
+
+        Assert.Equal(
+            "<?xml version=\"1.0\"?>\n<one:Notebooks " + Ns + "><one:Notebook ID=\"home\" name=\"Home\">"
+            + "<one:SectionGroup ID=\"upkeep\" name=\"Upkeep\"><one:Section ID=\"house\" name=\"House\">"
+            + "<one:Page ID=\"boiler\" name=\"Boiler service\"><one:Meta name=\"m\" content=\"1\"/></one:Page></one:Section>"
+            + "</one:SectionGroup></one:Notebook></one:Notebooks>",
+            cut.Xml);
+        Assert.Equal(PageIdsByRegex(xml).Where(id => id != "boiler"), cut.RemovedIds);
+        Assert.Equal(PruneByRegex(xml, [.. cut.RemovedIds]), cut.Xml);
+    }
+
+    [Fact]
+    public void Prune_NoHit_LeavesTheRootAlone_EvenFromRoot()
+    {
+        var cut = SearchResultFilter.RemoveAndPrune(Fixture, _ => true);
+
+        Assert.Equal(17, cut.RemovedIds.Count);
+        var rootStart = Fixture.IndexOf("<one:Notebook ", StringComparison.Ordinal);
+        var rootTagEnd = Fixture.IndexOf('>', rootStart) + 1;
+        Assert.Equal(Fixture[..rootTagEnd] + Fixture[Fixture.LastIndexOf("</one:Notebook>", StringComparison.Ordinal)..], cut.Xml);
+    }
+
+    [Fact]
+    public void Prune_HitInANestedGroup_KeepsTheWholeChain_CutsSiblingSectionsAndGroups()
+    {
+        var xml = "<one:Notebook " + Ns + " ID=\"n\">"
+            + "<one:SectionGroup ID=\"g1\"><one:Section ID=\"sib\"><one:Page ID=\"x\"/></one:Section>"
+            + "<one:SectionGroup ID=\"g2\"><one:Section ID=\"deep\"><one:Page ID=\"hit\"/></one:Section><one:SectionGroup ID=\"g3\"/></one:SectionGroup>"
+            + "<one:SectionGroup ID=\"g4\"><one:Section ID=\"s4\"><one:Page ID=\"y\"/></one:Section></one:SectionGroup></one:SectionGroup>"
+            + "<one:Section ID=\"top\"><one:Page ID=\"z\"/></one:Section></one:Notebook>";
+
+        var cut = SearchResultFilter.RemoveAndPrune(xml, p => p.Id != "hit");
+
+        Assert.Equal(
+            "<one:Notebook " + Ns + " ID=\"n\"><one:SectionGroup ID=\"g1\"><one:SectionGroup ID=\"g2\"><one:Section ID=\"deep\"><one:Page ID=\"hit\"/></one:Section>"
+            + "</one:SectionGroup></one:SectionGroup></one:Notebook>",
+            cut.Xml);
+        Assert.Equal(["x", "y", "z"], cut.RemovedIds);
+    }
+
+    [Fact]
+    public void Prune_StartIsASection_NoHit_TheSectionRootStaysEmpty()
+    {
+        var xml = "<?xml version=\"1.0\"?>\n<one:Section " + Ns + " ID=\"s\" name=\"House\">\n  <one:Page ID=\"a\" name=\"a\"/>\n</one:Section>";
+
+        var cut = SearchResultFilter.RemoveAndPrune(xml, _ => true);
+
+        Assert.Equal("<?xml version=\"1.0\"?>\n<one:Section " + Ns + " ID=\"s\" name=\"House\">\n  \n</one:Section>", cut.Xml);
+        Assert.Equal(["a"], cut.RemovedIds);
+
+        var selfClosed = "<one:Section " + Ns + " ID=\"s\"/>";
+        Assert.Same(selfClosed, SearchResultFilter.RemoveAndPrune(selfClosed, _ => true).Xml);
+    }
+
+    [Fact]
+    public void Prune_WithheldSection_HoldingNoListedPage_IsCut()
+    {
+        // The caller removes a withheld section's pages; its element then holds none and goes too (AD-21, #310).
+        var xml = "<one:Notebook " + Ns + " ID=\"n\"><one:Section ID=\"vault\" encrypted=\"true\"><one:Page ID=\"secret\"/></one:Section>"
+            + "<one:Section ID=\"locked\" encrypted=\"true\" locked=\"true\"/>"
+            + "<one:Section ID=\"open\"><one:Page ID=\"hit\"/></one:Section></one:Notebook>";
+
+        var cut = SearchResultFilter.RemoveAndPrune(xml, p => p.SectionId == "vault");
+
+        Assert.Equal("<one:Notebook " + Ns + " ID=\"n\"><one:Section ID=\"open\"><one:Page ID=\"hit\"/></one:Section></one:Notebook>", cut.Xml);
+        Assert.Equal(["secret"], cut.RemovedIds);
+    }
+
+    [Fact]
+    public void Prune_RecycleBin_PagesRemoved_TheGroupAndItsSectionsCut()
+    {
+        var cut = SearchResultFilter.RemoveAndPrune(Fixture, p => p.InRecycleBin);
+
+        var binIds = SearchResultFilter.Pages(Fixture).Where(p => p.InRecycleBin).Select(p => p.Id).ToList();
+        Assert.Equal(binIds, cut.RemovedIds);
+        Assert.Equal(PruneByRegex(Fixture, binIds), cut.Xml);
+        var groupStart = Fixture.IndexOf("<one:SectionGroup ", StringComparison.Ordinal);
+        var groupEnd = Fixture.IndexOf("</one:SectionGroup>", StringComparison.Ordinal) + "</one:SectionGroup>".Length;
+        Assert.Equal(Fixture[..groupStart] + Fixture[groupEnd..], cut.Xml);
+        Assert.Equal(7, SearchResultFilter.Pages(cut.Xml).Count);
+    }
+
+    [Fact]
+    public void Prune_EmptySectionsAndOpenSections_AreCut_EvenWithNoPageRemoved()
+    {
+        var xml = "<one:Notebooks " + Ns + "><one:Notebook ID=\"n\"><one:Section ID=\"empty\"></one:Section><one:Section ID=\"selfClosed\"/>"
+            + "<one:Section ID=\"s\"><one:Page ID=\"a\"/></one:Section></one:Notebook>"
+            + "<one:OpenSections><one:Section ID=\"loose\"><one:Page ID=\"b\"/></one:Section></one:OpenSections>"
+            + "<one:OpenSections><one:Section ID=\"loose2\"/></one:OpenSections></one:Notebooks>";
+
+        Assert.Equal(
+            "<one:Notebooks " + Ns + "><one:Notebook ID=\"n\"><one:Section ID=\"s\"><one:Page ID=\"a\"/></one:Section></one:Notebook>"
+            + "<one:OpenSections><one:Section ID=\"loose\"><one:Page ID=\"b\"/></one:Section></one:OpenSections></one:Notebooks>",
+            SearchResultFilter.RemoveAndPrune(xml, _ => false).Xml);
+        Assert.Equal(
+            "<one:Notebooks " + Ns + "><one:Notebook ID=\"n\"><one:Section ID=\"s\"><one:Page ID=\"a\"/></one:Section></one:Notebook></one:Notebooks>",
+            SearchResultFilter.RemoveAndPrune(xml, p => p.Id == "b").Xml);
+    }
+
+    [Fact]
+    public void Prune_UnfiledNotesWithNoHit_IsCut_AndKeptWithOne()
+    {
+        var xml = "<one:Notebooks " + Ns + "><one:Notebook ID=\"n\"><one:Section ID=\"s\"><one:Page ID=\"a\"/></one:Section></one:Notebook>"
+            + "<one:UnfiledNotes><one:Section ID=\"quick\"><one:Page ID=\"q\"/></one:Section></one:UnfiledNotes></one:Notebooks>";
+
+        Assert.Equal(
+            "<one:Notebooks " + Ns + "><one:Notebook ID=\"n\"><one:Section ID=\"s\"><one:Page ID=\"a\"/></one:Section></one:Notebook></one:Notebooks>",
+            SearchResultFilter.RemoveAndPrune(xml, p => p.Id == "q").Xml);
+        Assert.Equal(
+            "<one:Notebooks " + Ns + "><one:UnfiledNotes><one:Section ID=\"quick\"><one:Page ID=\"q\"/></one:Section></one:UnfiledNotes></one:Notebooks>",
+            SearchResultFilter.RemoveAndPrune(xml, p => p.Id == "a").Xml);
+    }
+
+    [Fact]
+    public void Prune_NothingToCut_ReturnsTheExactInputString()
+    {
+        var xml = "<one:Notebook " + Ns + " ID=\"n\"><one:Section ID=\"s\"><one:Page ID=\"a\"/><one:Page ID=\"b\"/></one:Section></one:Notebook>";
+
+        var cut = SearchResultFilter.RemoveAndPrune(xml, _ => false);
+
+        Assert.Same(xml, cut.Xml);
+        Assert.Empty(cut.RemovedIds);
+    }
+
+    [Fact]
+    public void Prune_KeepsCrLfWhitespaceCommentsAndOddAttributes_ByteForByte()
+    {
+        var keep = "  <one:Section ID=\"keep\" name='a > b \U0001F600'>\r\n    <!-- kept -->\r\n    <one:Page\r\n      ID=\"hit\"\r\n      name=\"z\"/>\r\n"
+            + "    <one:Page ID=\"miss\" name=\"w\"></one:Page>\r\n  </one:Section >\r\n";
+        var xml = "<?xml version=\"1.0\"?>\r\n<one:Notebook " + Ns + " ID=\"n\">\r\n"
+            + "  <!-- a <one:Section ID=\"c\"/> in a comment -->\r\n"
+            + keep
+            + "  <one:Section ID=\"gone\" name=\"x > y\">\r\n    <!-- cut with its section -->\r\n    <one:Page ID=\"p\" name=\"\U0001F600\"><one:Meta name=\"m\" content=\"1\"/></one:Page>\r\n  </one:Section>\r\n"
+            + "</one:Notebook>\r\n";
+
+        var cut = SearchResultFilter.RemoveAndPrune(xml, p => p.Id != "hit");
+
+        var expectedKeep = keep.Replace("<one:Page ID=\"miss\" name=\"w\"></one:Page>", string.Empty, StringComparison.Ordinal);
+        Assert.Equal(
+            "<?xml version=\"1.0\"?>\r\n<one:Notebook " + Ns + " ID=\"n\">\r\n  <!-- a <one:Section ID=\"c\"/> in a comment -->\r\n" + expectedKeep + "  \r\n</one:Notebook>\r\n",
+            cut.Xml);
+        Assert.Equal(["miss", "p"], cut.RemovedIds);
+    }
+
+    [Fact]
+    public void HierarchyCut_StillKeepsEverySection()
+    {
+        // get_hierarchy's AD-21 cut is not search's: its sections stay, emptied.
+        var sectionIds = SearchResultFilter.Pages(Fixture).Select(p => p.SectionId).ToHashSet(StringComparer.Ordinal);
+
+        var cut = SearchResultFilter.RemovePagesInSections(Fixture, sectionIds);
+
+        Assert.Equal(17, cut.RemovedIds.Count);
+        Assert.Equal(CutByRegex(Fixture, PageIdsByRegex(Fixture)), cut.Xml);
+        Assert.Equal(Regex.Count(Fixture, "<one:Section "), Regex.Count(cut.Xml, "<one:Section "));
+        Assert.Equal(Regex.Count(Fixture, "<one:SectionGroup "), Regex.Count(cut.Xml, "<one:SectionGroup "));
+    }
+
     // --- PageText ---------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -197,6 +370,27 @@ public sealed partial class SearchResultFilterTests
     public static string CutByRegex(string xml, IReadOnlyCollection<string> ids) =>
         PageSpan().Replace(xml, m => ids.Contains(m.Groups["id"].Value) && !InComment(xml, m.Index) ? string.Empty : m.Value);
 
+    /// <summary>
+    /// The oracle for <see cref="SearchResultFilter.RemoveAndPrune"/> on XML with no comment inside a container:
+    /// <see cref="CutByRegex"/>, then, until nothing changes, every notebook, section group, section, open-sections or unfiled-notes
+    /// element below the root that is self-closed or holds only whitespace is cut, found by regex.
+    /// </summary>
+    public static string PruneByRegex(string xml, IReadOnlyCollection<string> ids)
+    {
+        var current = CutByRegex(xml, ids);
+        var rootStart = Regex.Match(current, "<[^?!]").Index;
+        while (true)
+        {
+            var next = EmptyContainer().Replace(current, m => m.Index == rootStart ? m.Value : string.Empty);
+            if (next == current)
+            {
+                return current;
+            }
+
+            current = next;
+        }
+    }
+
     private static string StripComments(string xml) => Regex.Replace(xml, "<!--.*?-->", string.Empty, RegexOptions.Singleline);
 
     private static bool InComment(string xml, int index)
@@ -210,4 +404,7 @@ public sealed partial class SearchResultFilterTests
 
     [GeneratedRegex("<one:Page\\s(?:[^>\"']|\"[^\"]*\"|'[^']*')*?\\bID=\"(?<id>[^\"]*)\"(?:[^>\"']|\"[^\"]*\"|'[^']*')*?(?:/>|>.*?</one:Page\\s*>)", RegexOptions.Singleline)]
     private static partial Regex PageSpan();
+
+    [GeneratedRegex("<one:(?<n>Notebook|SectionGroup|Section|OpenSections|UnfiledNotes)(?:\\s(?:[^>\"']|\"[^\"]*\"|'[^']*')*?)?(?:/>|>\\s*</one:\\k<n>\\s*>)")]
+    private static partial Regex EmptyContainer();
 }

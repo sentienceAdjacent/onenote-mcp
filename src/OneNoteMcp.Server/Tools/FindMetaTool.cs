@@ -23,8 +23,8 @@ public sealed class FindMetaTool(ToolRunner runner, FindMetaUseCase useCase)
     [Description(
         "Read-only. Finds the pages carrying a one:Meta element with the given name, and returns them as OneNote hierarchy XML in the OneNote 2013 schema. "
         + "Give exactly one of startNodeId or fromRoot: true; neither or both fails with InvalidQuery. "
-        + "Unindexed pages are always searched. Recycle-bin pages and pages with no one:Meta of exactly that name (case-sensitive) are removed from the XML, and nothing else in it is changed; "
-        + "each removed page is listed in meta.filtered as {pageId, reason}, reason recycleBin or noMatch. "
+        + "Unindexed pages are always searched. Recycle-bin pages and pages with no one:Meta of exactly that name (case-sensitive) are removed from the XML, which returns only the matching pages and the notebooks, section groups and sections they're in (under the start node, which always stays); nothing else in it is changed. "
+        + "Each removed page is listed in meta.filtered as {pageId, reason}, reason recycleBin or noMatch. "
         + "Results are possibly incomplete (meta.possiblyIncomplete is always true): a notebook that is still syncing can lack pages. "
         + "Pages in password-protected sections the user hasn't granted a read of are never searched or listed (not even in meta.filtered); each such section in the searched scope has its ID in meta.withheld, whether or not it would have matched, and one warning with code readNotGranted gives their count. When meta.filtered would make the result too long to return, it comes as meta.filteredCount plus meta.filteredResultId instead: read the list (JSON, the same {pageId, reason} items) with read_result(filteredResultId, ref \"/\", offset). If it is still too long with meta.withheld, that comes as meta.withheldCount plus meta.withheldResultId the same way: a JSON array of the section IDs. "
         + ToolMetaKeys.LargeResultNote

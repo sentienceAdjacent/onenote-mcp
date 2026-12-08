@@ -59,7 +59,8 @@ public sealed class SearchToolTests
 
         var filtered = Filtered(root);
         Assert.Equal(BinIds, filtered.Where(f => f.Reason == FilterReasons.RecycleBin).Select(f => f.PageId));
-        Assert.Equal(SearchResultFilterTests.CutByRegex(FindPagesFixture, [.. filtered.Select(f => f.PageId)]), root.GetProperty("xml").GetString());
+        Assert.Equal(SearchResultFilterTests.PruneByRegex(FindPagesFixture, [.. filtered.Select(f => f.PageId)]), root.GetProperty("xml").GetString());
+        Assert.DoesNotContain("isRecycleBin", root.GetProperty("xml").GetString()!, StringComparison.Ordinal); // the emptied bin group is cut (#310)
         Assert.True(root.GetProperty("meta").GetProperty("possiblyIncomplete").GetBoolean());
         Assert.DoesNotContain(gateway.PageReads, r => BinIds.Contains(r.PageId));
         Assert.Equal([(NotebookId, "Fixture", true)], gateway.FindPagesCalls);
@@ -166,7 +167,8 @@ public sealed class SearchToolTests
         Assert.Equal(
             [(SeedA, FilterReasons.NoMatch), (SeedB, FilterReasons.NoMatch), .. Fixtures.Skip(1).Select(id => (id, FilterReasons.NoMatch)), .. BinIds.Select(id => (id, FilterReasons.RecycleBin))],
             filtered.Select(f => (f.PageId, f.Reason)));
-        Assert.Equal(SearchResultFilterTests.CutByRegex(FindMetaFixture, [.. filtered.Select(f => f.PageId)]), xml);
+        Assert.Equal(SearchResultFilterTests.PruneByRegex(FindMetaFixture, [.. filtered.Select(f => f.PageId)]), xml);
+        Assert.DoesNotContain("name=\"Seed\"", xml, StringComparison.Ordinal); // a section left with no page is cut (#310)
         Assert.Empty(gateway.PageReads);
         Assert.Equal([(NotebookId, "onenote-mcp-fixture", true)], gateway.FindMetaCalls);
         Assert.True(root.GetProperty("meta").GetProperty("possiblyIncomplete").GetBoolean());
@@ -206,7 +208,8 @@ public sealed class SearchToolTests
         foreach (var root in new[] { pages, meta })
         {
             Assert.Equal([("binned", FilterReasons.RecycleBin)], Filtered(root).Select(f => (f.PageId, f.Reason)));
-            Assert.Equal(SearchResultFilterTests.CutByRegex(xml, ["binned"]), root.GetProperty("xml").GetString());
+            // The bin section, left with no page, goes with its page (#310).
+            Assert.Equal(xml.Replace("<one:Section ID=\"s\" isInRecycleBin=\"true\"><one:Page ID=\"binned\" name=\"Fixture\"><one:Meta name=\"m\" content=\"1\"/></one:Page></one:Section>", string.Empty, StringComparison.Ordinal), root.GetProperty("xml").GetString());
         }
 
         Assert.Empty(pagesGateway.PageReads); // "live"'s name holds the term, so it isn't read
@@ -234,6 +237,56 @@ public sealed class SearchToolTests
             Assert.Contains("\"filtered\":[]", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text, StringComparison.Ordinal);
             Assert.True(root.GetProperty("meta").GetProperty("possiblyIncomplete").GetBoolean());
         }
+    }
+
+    // --- Only the matches and their parents (#310) -----------------------------------------------------------------
+
+    [Theory]
+    [InlineData("find_pages")]
+    [InlineData("find_meta")]
+    public async Task FromRoot_OneHitAmongManySections_ReturnsOnlyTheRootAndTheHitsChain(string tool)
+    {
+        // 3 notebooks, 40 sections, one hit: Home > Upkeep group > House section > "Boiler service".
+        var builder = new System.Text.StringBuilder("<?xml version=\"1.0\"?>\n<one:Notebooks " + Ns + ">\n");
+        var section = 0;
+        foreach (var notebook in new[] { "Recipes", "Home", "Garden" })
+        {
+            builder.Append("  <one:Notebook name=\"" + notebook + "\" ID=\"{nb-" + notebook + "}\">\n");
+            for (var i = 0; i < (notebook == "Home" ? 12 : 13); i++, section++)
+            {
+                builder.Append("    <one:Section name=\"S" + section + "\" ID=\"{s" + section + "}\">" + Page("{p" + section + "}", "Notes " + section) + "</one:Section>\n");
+            }
+
+            if (notebook == "Home")
+            {
+                builder.Append("    <one:SectionGroup name=\"Upkeep\" ID=\"{g}\">\n"
+                    + "      <one:Section name=\"House\" ID=\"{house}\">"
+                    + Page("{boiler}", "Boiler service", "<one:Meta name=\"m\" content=\"1\"/>") + Page("{gutters}", "Gutters") + "</one:Section>\n"
+                    + "      <one:Section name=\"Car\" ID=\"{car}\"/>\n    </one:SectionGroup>\n");
+                section++;
+            }
+
+            builder.Append("  </one:Notebook>\n");
+        }
+
+        var xml = builder.Append("</one:Notebooks>").ToString();
+        Assert.Equal(40, System.Text.RegularExpressions.Regex.Count(xml, "<one:Section "));
+        var gateway = new SearchGateway { SearchXml = xml };
+        foreach (var id in SearchResultFilter.Pages(xml).Select(p => p.Id).Where(id => id != "{boiler}"))
+        {
+            gateway.PageXml[id] = PageXml("nothing here");
+        }
+
+        var root = Ok(await Call(tool, gateway, tool == "find_pages" ? "boiler" : "m", string.Empty, fromRoot: true));
+
+        var expected = "<?xml version=\"1.0\"?>\n<one:Notebooks " + Ns + ">\n  \n"
+            + "  <one:Notebook name=\"Home\" ID=\"{nb-Home}\">\n" + string.Concat(Enumerable.Repeat("    \n", 12))
+            + "    <one:SectionGroup name=\"Upkeep\" ID=\"{g}\">\n"
+            + "      <one:Section name=\"House\" ID=\"{house}\">" + Page("{boiler}", "Boiler service", "<one:Meta name=\"m\" content=\"1\"/>") + "</one:Section>\n"
+            + "      \n    </one:SectionGroup>\n  </one:Notebook>\n  \n</one:Notebooks>";
+        Assert.Equal(expected, root.GetProperty("xml").GetString());
+        Assert.Equal(39, Filtered(root).Count); // every other page is still listed; the cut containers aren't
+        Assert.False(root.GetProperty("meta").TryGetProperty("withheld", out _));
     }
 
     // --- Start rule -------------------------------------------------------------------------------------------------

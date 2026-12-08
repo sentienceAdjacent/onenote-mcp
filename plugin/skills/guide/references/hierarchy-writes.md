@@ -122,7 +122,7 @@ When the user asks to delete a page, section or section group and doesn't say "p
 
 ## 7. Merge one section into another
 
-`mcp__plugin_onenote-com-mcp_desktop__merge_sections` copies every page of a source section to the end of a destination section, in the same notebook or another. The source stays as it was: nothing is deleted.
+`mcp__plugin_onenote-com-mcp_desktop__merge_sections` copies every page of a source section to the end of a destination section, in the same notebook or another. The source stays as it was: nothing is deleted. Use it when the user asks to merge sections or to copy (or bring over) every page of one section into another: never re-create the pages with `mcp__plugin_onenote-com-mcp_desktop__create_page`, which would lose their formatting, images and tables.
 
 1. Confirm with the user which section's pages go into which, and that the source stays. Merging twice makes a second set of copies, and the server can't tell, so never merge again because a result looked odd: read the destination first.
 2. Read the source's parent (`scope: children`) for the source's `{lastModifiedTime}`.

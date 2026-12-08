@@ -19,14 +19,15 @@ public sealed record SearchResultCut(string Xml, IReadOnlyList<string> RemovedId
 
 /// <summary>
 /// AD-4's exceptions: search may remove whole <c>one:Page</c> elements, and so may AD-21's withholding, from search or
-/// hierarchy XML alike. The cut is by text span, so every byte
-/// outside a removed page is exactly what OneNote returned, and with nothing removed the input string itself comes back.
-/// The XML is never re-serialised. Malformed XML throws <see cref="OneNoteXmlException"/>.
+/// hierarchy XML alike; search also removes every notebook, section group and section left holding no page (#310).
+/// The cut is by text span, so every byte outside a removed element is exactly what OneNote returned, and with nothing
+/// removed the input string itself comes back. The XML is never re-serialised. Malformed XML throws
+/// <see cref="OneNoteXmlException"/>.
 /// </summary>
 public static class SearchResultFilter
 {
     /// <summary>Every outermost <c>one:Page</c> in <paramref name="xml"/>, in document order.</summary>
-    public static IReadOnlyList<SearchResultPage> Pages(string xml) => [.. Scan(xml).Select(s => s.Page)];
+    public static IReadOnlyList<SearchResultPage> Pages(string xml) => [.. Scan(xml).Pages.Select(s => s.Page)];
 
     /// <summary>
     /// Returns <paramref name="xml"/> with each page that <paramref name="remove"/> picks cut out, start tag to end tag
@@ -36,22 +37,52 @@ public static class SearchResultFilter
     {
         ArgumentNullException.ThrowIfNull(remove);
 
-        var spans = Scan(xml).Where(s => remove(s.Page)).ToList();
-        if (spans.Count == 0)
+        var spans = Scan(xml).Pages.Where(s => remove(s.Page)).ToList();
+        return Cut(xml, [.. spans.Select(s => (s.Start, s.End))], [.. spans.Select(s => s.Page.Id)]);
+    }
+
+    /// <summary>
+    /// Search's cut (AD-4, AD-12, #310): each page that <paramref name="remove"/> picks is cut as in
+    /// <see cref="Remove"/>, and so is every <c>one:Notebook</c>, <c>one:SectionGroup</c>, <c>one:Section</c> and
+    /// <c>one:OpenSections</c> or <c>one:UnfiledNotes</c> below the root that holds no kept page (an empty one included), whole, start tag to end tag.
+    /// What is left is the kept pages and their chains of parents. The root element always stays, even with no page kept.
+    /// <see cref="SearchResultCut.RemovedIds"/> lists only pages, every one picked, in document order. With nothing cut the
+    /// input string itself comes back.
+    /// </summary>
+    public static SearchResultCut RemoveAndPrune(string xml, Func<SearchResultPage, bool> remove)
+    {
+        ArgumentNullException.ThrowIfNull(remove);
+
+        var scan = Scan(xml);
+        var removed = scan.Pages.Select(s => remove(s.Page)).ToArray();
+        var spans = new List<(int Start, int End)>();
+        spans.AddRange(scan.Pages.Where((_, i) => removed[i]).Select(s => (s.Start, s.End)));
+        foreach (var container in scan.Containers)
         {
-            return new SearchResultCut(xml, []);
+            var holdsKeptPage = false;
+            for (var i = container.FirstPage; i < container.EndPage && !holdsKeptPage; i++)
+            {
+                holdsKeptPage = !removed[i];
+            }
+
+            if (!holdsKeptPage)
+            {
+                spans.Add((container.Start, container.End));
+            }
         }
 
-        var builder = new System.Text.StringBuilder(xml.Length);
-        var next = 0;
+        // Outermost spans only: a span inside one already cut goes with it.
+        spans.Sort((a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
+        var outermost = new List<(int Start, int End)>(spans.Count);
         foreach (var span in spans)
         {
-            builder.Append(xml, next, span.Start - next);
-            next = span.End;
+            if (outermost.Count == 0 || span.Start >= outermost[^1].End)
+            {
+                outermost.Add(span);
+            }
         }
 
-        builder.Append(xml, next, xml.Length - next);
-        return new SearchResultCut(builder.ToString(), [.. spans.Select(s => s.Page.Id)]);
+        return Cut(xml, outermost, [.. scan.Pages.Where((_, i) => removed[i]).Select(s => s.Page.Id)]);
     }
 
     /// <summary>
@@ -66,12 +97,38 @@ public static class SearchResultFilter
             : Remove(xml, p => p.SectionId.Length > 0 && sectionIds.Contains(p.SectionId));
     }
 
-    private static List<PageSpan> Scan(string xml)
+    /// <summary>The input with each span cut out; the spans are in document order and don't overlap.</summary>
+    private static SearchResultCut Cut(string xml, IReadOnlyList<(int Start, int End)> spans, IReadOnlyList<string> removedIds)
+    {
+        if (spans.Count == 0)
+        {
+            return new SearchResultCut(xml, removedIds);
+        }
+
+        var builder = new System.Text.StringBuilder(xml.Length);
+        var next = 0;
+        foreach (var (start, end) in spans)
+        {
+            builder.Append(xml, next, start - next);
+            next = end;
+        }
+
+        builder.Append(xml, next, xml.Length - next);
+        return new SearchResultCut(builder.ToString(), removedIds);
+    }
+
+    private static bool IsContainer(string local) => local is "Notebook" or "SectionGroup" or "Section" or "OpenSections" or "UnfiledNotes";
+
+    private static ScanResult Scan(string xml)
     {
         ArgumentNullException.ThrowIfNull(xml);
 
         var positions = new XmlPositions(xml);
         var result = new List<PageSpan>();
+
+        // Every container below the root, outside any page, with the range of page indices it holds.
+        var containers = new List<ContainerSpan>();
+        var openContainers = new Stack<(int Start, int Depth, int FirstPage)>();
 
         // One entry per open element: whether it, or an ancestor, is a recycle-bin Section or SectionGroup.
         var binStack = new Stack<bool>();
@@ -119,6 +176,18 @@ public static class SearchResultFilter
                         {
                             page.MetaNames.Add(reader.GetAttribute("name") ?? string.Empty);
                         }
+                        else if (page is null && isOne && depth > 0 && IsContainer(local))
+                        {
+                            var start = positions.StartTagStart(reader);
+                            if (isEmpty)
+                            {
+                                containers.Add(new ContainerSpan(start, positions.StartTagEnd(start), result.Count, result.Count));
+                            }
+                            else
+                            {
+                                openContainers.Push((start, depth, result.Count));
+                            }
+                        }
 
                         var inBin = parentInBin || (isOne && (local is "Section" or "SectionGroup") && IsBinFlagged(reader));
                         if (!isEmpty)
@@ -139,6 +208,11 @@ public static class SearchResultFilter
                             result.Add(page.Build(positions.EndTagEnd(reader)));
                             page = null;
                         }
+                        else if (page is null && openContainers.Count > 0 && openContainers.Peek().Depth == reader.Depth)
+                        {
+                            var open = openContainers.Pop();
+                            containers.Add(new ContainerSpan(open.Start, positions.EndTagEnd(reader), open.FirstPage, result.Count));
+                        }
 
                         break;
                     }
@@ -150,7 +224,7 @@ public static class SearchResultFilter
             throw XmlPositions.NotWellFormed(ex);
         }
 
-        return result;
+        return new ScanResult(result, containers);
     }
 
     private static bool IsBinFlagged(XmlReader reader) =>
@@ -175,6 +249,11 @@ public static class SearchResultFilter
     }
 
     private sealed record PageSpan(SearchResultPage Page, int Start, int End);
+
+    /// <summary>A container's span and the pages it holds, as the index range [FirstPage, EndPage).</summary>
+    private sealed record ContainerSpan(int Start, int End, int FirstPage, int EndPage);
+
+    private sealed record ScanResult(List<PageSpan> Pages, List<ContainerSpan> Containers);
 
     private sealed class PageBuilder(int index, int start, string id, string name, bool inRecycleBin, DateTimeOffset? lastModifiedTime, string sectionId)
     {

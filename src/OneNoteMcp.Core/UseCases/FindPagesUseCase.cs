@@ -11,7 +11,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// text, ignoring case (<c>noMatch</c>). A page whose <c>name</c> already holds every term is kept without a read; the
 /// others are read with piBasic in document order. A page deleted since the
 /// search (<see cref="ErrorCode.ObjectNotFound"/> on its read) is removed as <c>notFound</c>; any other read error fails
-/// the call. Every other byte is OneNote's (AD-4). Throws only <see cref="OneNoteException"/>.
+/// the call. Every notebook, section group and section then left holding no page is cut too, so the XML holds only the
+/// matches and their parents (#310). Every other byte is OneNote's (AD-4). Throws only <see cref="OneNoteException"/>.
 /// <para>
 /// A candidate's text comes from <see cref="PageTextCache"/> when the page was cached at the <c>lastModifiedTime</c> the
 /// search XML gives it, and is read otherwise (AD-12); the result is the same either way. <c>search.cacheMaxMB</c> is

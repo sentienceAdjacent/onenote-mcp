@@ -7,7 +7,9 @@ namespace OneNoteMcp.Core.UseCases;
 /// <c>FindMeta</c>, always with unindexed pages included (AD-12). OneNote then returns every page under the start node
 /// (story 9's finding), so the server removes, in order: recycle-bin pages (<c>recycleBin</c>), then pages with no child
 /// <c>one:Meta</c> whose <c>name</c> is <c>name</c>, compared ordinally (<c>noMatch</c>). That check uses the result's own
-/// metadata, with no page reads. Every other byte is OneNote's (AD-4). Throws only <see cref="OneNoteException"/>.
+/// metadata, with no page reads. Every notebook, section group and section then left holding no page is cut too, so the
+/// XML holds only the matches and their parents (#310). Every other byte is OneNote's (AD-4). Throws only
+/// <see cref="OneNoteException"/>.
 /// Before either, pages in password-protected sections without a read grant are dropped (AD-21): never matched, never
 /// in <c>meta.filtered</c>; their sections go in <c>meta.withheld</c>.
 /// </summary>
