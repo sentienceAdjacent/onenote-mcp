@@ -36,7 +36,7 @@ context:
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |---|---|---|---|
 | Cell edit | `replace` of a cell's OE, target hash in basis | Only that Outline sent; the OE's content replaced, its nested OEs kept; ok | — |
-| Two inserts, one anchor | two \`insertAfter\` X, or 16 \`append\`s to one table | Land in edit order after X / at the end | — |
+| Two inserts, one anchor | two `insertAfter` X, or 16 `append`s to one table | `insertAfter` X with A then B gives X, A, B; `insertBefore` X with A then B gives A, B, X; appends land at the end in edit order | — |
 | Row append | `append` with `one:Row` to a `one:Table` | Row last in table; `newObjectIds[i]` holds the row's, cells' and OEs' IDs | Cell count ≠ the table's columns → InvalidArgument |
 | Insert / remove | `insertBefore`/`insertAfter` an OE or row; `remove` an OE (with nested), a row, or a table's OE | Applied in order, all or none | — |
 | Concurrent line | Another writer added an OE to the Outline before the lock | Kept (rebuilt from step 3's read) | — |
@@ -99,7 +99,7 @@ context:
 - Step 1 runs the existing scans on the page rebuilt from step 1's read, not on bare fragments. Untouched elements are "unchanged on the same element", so only the edits count as new: the same outcome as scanning the fragments, with no second scanner.
 - A `replace` root without `objectID` gets the target's added by text; with a different one, it is InvalidArgument.
 - `meta.newObjectIds`: one `{objectId, descendantIds?}` per inserting edit, in edit order; `descendantIds` lists a new row's cells and their OEs (and an inserted OE's nested ones) in document order. `meta.replacedObjectIds`: an old→new map of every element with an `objectID` whose ID changed at the same position in a sent Outline (D3).
-- Result `elementHashes`: the replaced or new elements, their ancestor OEs and Outlines, the parents of removed elements, and the re-created table OEs, all from the read-back.
+- Result `elementHashes`: the replaced or new elements, their ancestor OEs and Outlines, the parents of removed elements, and the elements re-created under new IDs (D3), where hashed, all from the read-back.
 - Considered copying `UpdatePageContentWrite`'s checks; going with the shared base, because the HTML, path and link gates are security code and must not fork.
 
 ## Verification
