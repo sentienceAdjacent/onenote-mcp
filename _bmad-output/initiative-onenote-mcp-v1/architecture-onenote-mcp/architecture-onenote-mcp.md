@@ -1129,7 +1129,7 @@ Every member of the hand-declared `IApplication` (`src/OneNoteMcp.Com/Interop/IA
 | 12 | `CloseNotebook` | `close_notebook` (4, story 4.4), never with `force` | |
 | 13 | `GetHierarchyParent` | `get_hierarchy_parent` (1) | |
 | 14 | `GetPageContent` | `get_page_content` (1); `create_page` given a title (backlog 43) | |
-| 15 | `UpdatePageContent` | `update_page_content`, `restore_from_journal` (2); `update_page_elements` (change "efficient page edits"); `create_page` given a title (backlog 43) | |
+| 15 | `UpdatePageContent` | `update_page_content`, `restore_from_journal` (2); update_page_elements, planned in change "efficient page edits" (backticked here once released, as CoverageTableTests requires); `create_page` given a title (backlog 43) | |
 | 16 | `GetBinaryPageContent` | `get_binary_page_content` (1) | |
 | 17 | `DeletePageContent` | `delete_page_content` (2) | |
 | 18 | `NavigateTo` | `navigate_to` (1, story 1.21; onto the `AppState` pipeline in story 4.3, `window` in 4.6) | |
@@ -1144,7 +1144,7 @@ Every member of the hand-declared `IApplication` (`src/OneNoteMcp.Com/Interop/IA
 | 27 | `QuickFiling` | `quick_filing` (4, story 4.9) | |
 | 28 | `SyncHierarchy` | `sync_hierarchy` (4, story 4.3); `close_notebook`'s sync before the close (4.4) | |
 | 29 | `SetFilingLocation` | none | Not exposed (Phill, 2026-11-12, epic 4 Q8 b): it changes a lasting OneNote option the server can't read or undo, one of its targets is Internet Explorer, and the user can set it in OneNote's options in seconds. Epic 4 entry 8 dropped |
-| 30 | `Windows` | `get_windows` (4, story 4.6); the `window` argument of `navigate_to` (4.6) and `navigate_to_url` (4.7); the redraw bounce of `update_page_content` and `update_page_elements` (backlog 62) | The window setters aren't exposed (below) |
+| 30 | `Windows` | `get_windows` (4, story 4.6); the `window` argument of `navigate_to` (4.6) and `navigate_to_url` (4.7); the redraw bounce of `update_page_content` (backlog 62), and of update_page_elements once released | The window setters aren't exposed (below) |
 | 31 | `Dummy1` | none | Not exposed (round-3 spine amendments, plan approved by Phill 2026-11-22): an undocumented placeholder slot with no documented behaviour, declared only to keep the vtable's order |
 | 32 | `MergeSections` | `merge_sections` (3) | |
 | 33 | `COMAddIns` | none | Not exposed (Phill, 2026-11-12, epic 4 Q11 a); a read-only add-in listing was rejected |
