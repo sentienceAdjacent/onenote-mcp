@@ -111,3 +111,9 @@ After patches: build 0 warnings/0 errors; `dotnet test tests/OneNoteMcp.Tests` 6
 **Commands:**
 - `dotnet build OneNoteMcp.slnx -warnaserror` -- expected: 0 warnings, 0 errors
 - `dotnet test tests/OneNoteMcp.Tests` -- expected: all pass
+
+**Live check (2026-12-08, main session, combined build of #299/#300/#301): PASSED.** A page in a notebook two accounts share, with lines typed from each.
+- Size: compact body 5,988 characters vs 10,436 for the full read (57%); meta.basis identical.
+- On this page the two accounts differ per line only in `lastModifiedByResolutionID` (author names are the same text).
+- Compact write (one line edited, a second account's line re-sent unchanged): ok; author, initials and creation times kept on every line. The re-sent line's `lastModifiedByResolutionID` changed to the writing account.
+- Control: the same account's next line re-sent unchanged in the **full** form (attributes included) changed the same way. So OneNote reassigns "last modified by" on any re-sent line; compact adds nothing. Recorded in deferred-work.md.
