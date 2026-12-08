@@ -2,6 +2,7 @@ import type { Env } from './env';
 import { cached, defaultCache, isOutage, MissingCredentialsError, type CacheDeps } from './cache';
 import { GitHubError, getInstallationToken } from './github-app';
 import { backlogRows, bugsRows, getReport, listOpenIssues } from './issues';
+import { newestBundle } from './releases';
 
 function json(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -98,12 +99,27 @@ async function report(url: URL, env: Env): Promise<Response> {
   );
 }
 
+/** The newest release's desktop bundle, prereleases included. The download button falls back to the releases page. */
+async function release(url: URL, env: Env): Promise<Response> {
+  return respond(
+    'release',
+    'release',
+    async () => newestBundle(env.GITHUB_REPO, await token(env)),
+    (data) => ({ ...data }),
+    deps(url, env),
+  );
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/api/issues') {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, { Allow: 'GET' });
       return issues(url, env);
+    }
+    if (url.pathname === '/api/release') {
+      if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, { Allow: 'GET' });
+      return release(url, env);
     }
     if (url.pathname.startsWith('/api/report/')) {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, { Allow: 'GET' });

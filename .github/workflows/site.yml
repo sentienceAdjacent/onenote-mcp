@@ -50,6 +50,14 @@ jobs:
           npm ci
           npm run build
 
+      # README "For agents installing this" and the For agents page must list the same commands, and every
+      # command on the Install and privacy pages must be in README "Install".
+      - name: Install commands match the README
+        working-directory: site
+        run: |
+          npm run check:install
+          node --test scripts/check-install-commands.test.mjs
+
       - name: Worker typecheck and tests
         working-directory: worker
         run: |

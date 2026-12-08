@@ -1,0 +1,74 @@
+---
+title: Install in the Claude desktop app
+description: Install OneNote MCP in the Claude desktop app on Windows, add its guide, and check that it works.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import DownloadButton from '../../../components/DownloadButton.astro';
+
+The Claude desktop app takes OneNote MCP as an **extension**: one file you download and drag into the app's settings. It takes about five minutes.
+
+**You need:** Windows 10 or 11, the OneNote desktop app that comes with Microsoft 365 (open in a window while you use Claude), and the Claude desktop app.
+
+**Tried with:** the Claude desktop app on Windows, in December 2026. Installing and listing notebooks were tried with a test build of release 0.12.0-rc.1, and the permission form with release 0.13.0-rc.1. The app's own version number wasn't recorded.
+
+## Install
+
+<Steps>
+
+1. **Download the extension.** It's a file named `onenote-com-mcp.mcpb`, attached to the newest release.
+
+   <DownloadButton />
+
+2. **Install it.** In the Claude desktop app, open **Settings > Desktop app > Extensions**, and drag `onenote-com-mcp.mcpb` from your Downloads folder onto that page, where it says "Drag .MCPB or .DXT files here to install". Double-clicking the file doesn't work: Windows doesn't know to open it with Claude.
+
+3. **Confirm.** The app shows an install page for "OneNote MCP". The extension isn't signed, so the app warns you, in these words: "Installing will grant this extension access to everything on your computer. Any developer information shown has not been verified by Anthropic. Ensure you trust the source of this extension before installation." Install it if you trust this project.
+
+4. **Quit the app fully and start it again.** Closing its window isn't enough: quit the app itself, then start it again.
+
+5. **Add the guide.** A small plugin teaches Claude how to use OneNote MCP well, such as reading a page before changing it. In the app, open **Customize > Plugins**, choose **Add > Add marketplace**, and enter `sentienceAdjacent/plugins`. Then add the **onenote-com-mcp-guide** plugin from it.
+
+   The app may say that 1 plugin failed validation. That's expected: the same list holds the Claude Code version, which the desktop app can't use. The guide still installs.
+
+6. **Try it.** Make sure OneNote is open, then start a new chat and type: **list my OneNote notebooks**. Claude should list them. The app may ask you to approve OneNote actions as Claude uses them. That's the app's own check, and you can change it under "Tool permissions" on the extension's **Configure** page.
+
+</Steps>
+
+<details>
+<summary>Optional: check the download</summary>
+
+This proves the file is exactly the one the release published. You need a second file from the same release, `onenote-com-mcp.mcpb.sha256`, in the same folder.
+
+1. Open your Downloads folder in File Explorer, click the address bar, type `powershell` and press Enter. A PowerShell window opens in that folder.
+2. Paste this line and press Enter:
+
+   ```powershell
+   (Get-FileHash onenote-com-mcp.mcpb -Algorithm SHA256).Hash -eq (Get-Content onenote-com-mcp.mcpb.sha256).Split(' ')[0]
+   ```
+
+3. It should print `True`. If it prints `False`, don't install the file: download it again.
+
+</details>
+
+## The first time Claude changes a notebook
+
+Claude can read your notebooks straight away, except password-protected sections. The first time it wants to change a notebook, a permission form appears in the chat. It puts a line in the message box: press **Enter** to send it. See [Permissions](/permissions/) for what each question means.
+
+Some desktop chats don't show the form. If it never appears, see [The permission question never appeared](/troubleshooting/#the-permission-question-never-appeared). If no OneNote tools appear at all, see [No OneNote tools after installing](/troubleshooting/#no-onenote-tools-after-installing).
+
+## Updating
+
+Claude tells you once when a newer version is out. Download the new extension with the button above and install it the same way. To get the newer guide too, open the marketplace's **⋯** menu under **Customize > Plugins** and choose **Check for updates**.
+
+## Moving from the old name, `onenote`
+
+Earlier versions of the extension were also called "OneNote MCP", but under the name `onenote`. The new one installs beside it rather than replacing it, so:
+
+1. Remove the old "OneNote MCP" extension in **Settings > Desktop app > Extensions**.
+2. Install the new one as above.
+
+Your permissions, settings and recovery copies carry over. The extension's **Configure** switch, "Keep colours on a dark page background", goes back to on. Don't use the uninstall steps' purge for this: it would delete your permissions and recovery copies.
+
+## Uninstalling
+
+Remove it in the right order, so no copies of your notes are left behind: see [Your notes and privacy](/privacy/#uninstalling).

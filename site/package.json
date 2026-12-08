@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "check:install": "node scripts/check-install-commands.mjs"
   },
   "engines": {
     "node": ">=22.23.4"

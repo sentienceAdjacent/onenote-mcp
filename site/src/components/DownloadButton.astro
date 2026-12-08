@@ -1,0 +1,81 @@
+---
+// The desktop app's download button. Without script, or when the Worker can't say, it links to the
+// releases page. In the browser it asks /api/release for the newest release's bundle (prereleases
+// included) and, if the answer is a GitHub download address, points the button straight at it.
+// Text is written with textContent only, never innerHTML.
+const releasesPage = 'https://github.com/sentienceAdjacent/onenote-mcp/releases';
+---
+
+<div class="download" data-releases={releasesPage}>
+  <a class="download-button" href={releasesPage}>Download the extension</a>
+  <p class="download-note">
+    <span class="download-detail">On the releases page, open the newest release and download <code>onenote-com-mcp.mcpb</code>.</span>
+  </p>
+</div>
+
+<script>
+  type Release = { tag?: string; prerelease?: boolean; mcpb?: string; sha256?: string | null; page?: string };
+
+  const ASSET = 'onenote-com-mcp.mcpb';
+  const DOWNLOADS = 'https://github.com/sentienceAdjacent/onenote-mcp/releases/download/';
+  const PAGES = 'https://github.com/sentienceAdjacent/onenote-mcp/releases/tag/';
+
+  function isDownload(url: unknown, name: string): url is string {
+    return typeof url === 'string' && url.startsWith(DOWNLOADS) && url.endsWith('/' + name);
+  }
+
+  async function upgrade(root: HTMLElement) {
+    try {
+      const response = await fetch('/api/release');
+      if (!response.ok) return;
+      const data = (await response.json()) as Release;
+      if (typeof data.tag !== 'string' || !isDownload(data.mcpb, ASSET)) return;
+      const button = root.querySelector<HTMLAnchorElement>('.download-button')!;
+      button.href = data.mcpb;
+      button.textContent = 'Download ' + ASSET + ' (' + data.tag + ')';
+      const detail = root.querySelector<HTMLElement>('.download-detail')!;
+      detail.textContent = 'Release ' + data.tag + (data.prerelease === true ? ', an early preview.' : '.');
+      if (typeof data.page === 'string' && data.page.startsWith(PAGES)) {
+        const page = document.createElement('a');
+        page.href = data.page;
+        page.textContent = 'What changed';
+        detail.append(' ', page, '.');
+      }
+      if (isDownload(data.sha256, ASSET + '.sha256')) {
+        const hash = document.createElement('a');
+        hash.href = data.sha256;
+        hash.textContent = 'its check file';
+        detail.append(' For the optional check below, also download ', hash, '.');
+      }
+    } catch {
+      // Keep the link to the releases page.
+    }
+  }
+
+  document.querySelectorAll<HTMLElement>('.download').forEach((root) => {
+    void upgrade(root);
+  });
+</script>
+
+<style>
+  .download {
+    margin-block: 1rem;
+  }
+  .download-button {
+    display: inline-block;
+    padding: 0.5rem 1.25rem;
+    border-radius: 999rem;
+    background: var(--sl-color-text-accent);
+    color: var(--sl-color-black);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .download-button:hover {
+    background: var(--sl-color-white);
+    color: var(--sl-color-black);
+  }
+  .download-note {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+  }
+</style>
