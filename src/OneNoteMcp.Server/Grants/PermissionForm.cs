@@ -23,8 +23,8 @@ public static class PermissionForm
     public const string ResourceName = "permission_form";
     private const string EmbeddedName = "OneNoteMcp.Server.Grants.permission-form.html";
 
-    /// <summary>The form as embedded, with its hash placeholders.</summary>
-    public static string Template { get; } = ReadTemplate();
+    /// <summary>The form as embedded, with its hash placeholders and LF line endings (<see cref="Lf"/>).</summary>
+    public static string Template { get; } = Lf(ReadTemplate());
 
     /// <summary>The one inline script's text, as served.</summary>
     public static string Script { get; } = Between(Template, "<script>", "</script>");
@@ -38,9 +38,24 @@ public static class PermissionForm
     public static string StyleHash { get; } = Hash(Style);
 
     /// <summary>The served HTML: the template with both hashes filled in.</summary>
-    public static string Html { get; } = Template
-        .Replace("__SCRIPT_HASH__", ScriptHash, StringComparison.Ordinal)
-        .Replace("__STYLE_HASH__", StyleHash, StringComparison.Ordinal);
+    public static string Html { get; } = Serve(Template);
+
+    /// <summary>
+    /// The HTML served for <paramref name="template"/>: its line endings made LF, then both hashes filled in. A browser reads
+    /// CRLF as LF before it checks an inline script's or style's CSP hash, so a hash taken over CRLF text never matches and
+    /// the block is refused. The release build checks the form out with CRLF, and its form stayed blank in the desktop app
+    /// (#285, 2026-12-08).
+    /// </summary>
+    public static string Serve(string template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        var lf = Lf(template);
+        return lf
+            .Replace("__SCRIPT_HASH__", Hash(Between(lf, "<script>", "</script>")), StringComparison.Ordinal)
+            .Replace("__STYLE_HASH__", Hash(Between(lf, "<style>", "</style>")), StringComparison.Ordinal);
+    }
+
+    private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
     /// <summary>
     /// The form's URI, which changes whenever the served HTML does: <c>ui://onenote/permission-form-</c>, the first 12 hex
