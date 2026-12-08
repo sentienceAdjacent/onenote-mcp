@@ -717,3 +717,6 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-line-breaks-inside-tags-and-existing-links-no-longer-refuse-a-write-plan.md`
   summary: Reconcile spine AD-7's "inside a tag" whitespace rule with the build, which collapses whitespace only in start tags and outside quoted values, once the live capture shows where OneNote breaks lines.
   evidence: Quick review of #293 (2026-12-07); plan decisions 2 and 3; the only captured sample (nested-Basic.xml) shows a break after the tag name only.
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-guide-docs-permission-form-wording-and-the-0-14-contract-plan.md`
+  summary: CLAUDE.md's "Pack the plugin" line names `claude plugin validate --strict dist/stage/onenote`, but pack-plugin.ps1 stages `dist/stage/onenote-com-mcp`.
+  evidence: 2026-12-08, `ls dist/stage` after `pwsh -File scripts/pack-plugin.ps1` lists only `onenote-com-mcp`; validating `dist/stage/onenote` fails with "File not found".

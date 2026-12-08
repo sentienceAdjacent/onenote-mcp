@@ -506,9 +506,13 @@ public sealed class FormRouteTests : IAsyncDisposable
 
         var askerText = onAsker.Content.OfType<TextContentBlock>().Single().Text;
         var neitherText = onNeither.Content.OfType<TextContentBlock>().Single().Text;
-        Assert.DoesNotContain("OneNoteMcp grant", askerText, StringComparison.Ordinal);
+        // #297 (change §4.9): the asker's text leads with the form, and names the command only after it, for a form the user doesn't see.
         Assert.Contains("OneNoteMcp grant", neitherText, StringComparison.Ordinal);
         Assert.Contains("request_permission", askerText, StringComparison.Ordinal);
+        Assert.True(
+            askerText.IndexOf("request_permission", StringComparison.Ordinal) < askerText.IndexOf("see the form, they can run", StringComparison.Ordinal)
+            && askerText.IndexOf("see the form, they can run", StringComparison.Ordinal) < askerText.IndexOf("OneNoteMcp grant", StringComparison.Ordinal),
+            askerText);
     }
 
     // --- Helpers ---------------------------------------------------------------------------------------------------------------

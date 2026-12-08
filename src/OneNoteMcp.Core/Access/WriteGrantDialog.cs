@@ -52,11 +52,11 @@ public sealed class WriteGrantDialog
     /// and hasn't fetched the request within 30 seconds (for a kind with no grant command: file paths, a new notebook).
     /// </summary>
     internal static string FormUserActionWith(string requestId, bool formNotShown, string noForm) =>
-        $"Call request_permission with permissionRequestId \"{requestId}\": it shows the user a permission form in the chat. "
+        $"Call request_permission with permissionRequestId \"{requestId}\": it should show the user a permission form in the chat. "
         + "Wait for the user's answer, then retry this same call. Never run the grant command yourself."
         + (formNotShown
             ? " " + noForm + " The request stays open for 10 minutes, so a late form still works."
-            : string.Empty);
+            : " If the user doesn't see the form, wait about 30 seconds, then retry this same call: once the form hasn't appeared for 30 seconds, its userAction says what they can do instead.");
 
     /// <summary>
     /// Asks for the grant <paramref name="missing"/> lacks and stores it, or throws. Returns only when the grant was

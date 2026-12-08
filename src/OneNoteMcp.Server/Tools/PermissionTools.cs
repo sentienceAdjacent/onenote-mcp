@@ -32,9 +32,11 @@ public sealed class PermissionTools(
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [McpAppUi(ResourceUri = PermissionForm.AttributeUri)]
     [Description(
-        "Shows the user a permission form in the chat for a pending permission request. Call it when a OneNote tool fails with error.permissionRequestId, "
+        "Asks the user about a pending permission request in a permission form, which should appear in the chat. Call it when a OneNote tool fails with error.permissionRequestId, "
         + "passing that ID; then wait for the user's answer in the form and retry the same call with the same arguments. "
-        + "To remove a permission the user wants gone, call it instead with kind revoke, grantKind and grantKey from a list_grants row (kind and key): the form asks the user, and nothing needs retrying; call list_grants afterwards to see the result. "
+        + "If the user doesn't see the form, wait about 30 seconds and retry the same call: once the form hasn't appeared for 30 seconds, its error's userAction says what the user can do instead (for a write or read grant, the grant command to run in a terminal). "
+        + "To remove a permission the user wants gone, call it instead with kind revoke, grantKind and grantKey from a list_grants row (kind and key): the form, which should appear in the chat, asks the user, and nothing needs retrying; call list_grants afterwards to see the result. "
+        + "If the user doesn't see that form, they can remove the grant with the OneNoteMcp grant --revoke command in a terminal instead (--write, --permanent-delete or --read-section with the notebook's or section's name). "
         + "It grants nothing itself: only the user's answer in the form does, and you can't answer the form. "
         + "Success: {ok:true, meta:{correlationId, permissionRequest:{permissionRequestId, kind, status (pending, allowed or denied), expiresAt}}, warnings:[]}. "
         + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
