@@ -69,3 +69,13 @@ after = [5]
 hitl = false
 risk = "low"
 unknown = "The desktop app's real update step for the guide plugin (O4, tested separately)."
+
+[[entry]]
+id = 7
+type = "spike"
+title = "Do OE stubs keep untouched lines' last-modified-by?"
+description = "When a tool re-sends an Outline, OneNote marks every line in it as last modified by the writing account (live check of #292, 2026-12-08). Test whether sending an untouched line as an <one:OE objectID=\"…\"/> stub, with no text, (a) keeps its text and formatting and (b) keeps its last-modified-by. Test notebook only, on a page with lines from two accounts. If (a) fails, nothing changes. If both hold, update_page_elements (#295) could send stubs for untouched lines."
+verify = "Findings note with the XML sent, the page before and after, and a yes/no for (a) and (b)."
+after = [4]
+hitl = true
+risk = "low"
