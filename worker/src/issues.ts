@@ -55,6 +55,29 @@ function labelNames(labels: Label[] | undefined): string[] {
   return (labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter((n) => n !== '');
 }
 
+/**
+ * A report body with the code-block fences the site's form adds (submit.ts fenced()) taken out, so the report
+ * page shows the text as typed. Only that exact shape is removed: a line of 3 or more backticks and nothing else,
+ * closed by a later line that is the same fence. An unclosed fence, or one with a language after it, stays.
+ */
+export function unfence(body: string): string {
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^`{3,}$/.test(line)) {
+      const close = lines.indexOf(line, i + 1);
+      if (close !== -1) {
+        out.push(...lines.slice(i + 1, close));
+        i = close;
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /** The board label in plain words: review over in-progress over backlog; none of them gives null. */
 export function plainStatus(labels: Label[] | undefined): string | null {
   const names = labelNames(labels);
@@ -169,7 +192,7 @@ export async function getReport(
   return {
     number: issue.number,
     title: issue.title,
-    body: issue.body ?? '',
+    body: unfence(issue.body ?? ''),
     state: issue.state ?? 'open',
     status: plainStatus(issue.labels),
     created: issue.created_at,

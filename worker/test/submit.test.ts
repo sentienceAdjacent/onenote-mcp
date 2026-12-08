@@ -4,6 +4,7 @@ import worker from '../src/index';
 import type { Env } from '../src/env';
 import { resetTokenCache } from '../src/github-app';
 import { CAPS, fenced, issueBody, issueTitle, neutraliseMentions, submit } from '../src/submit';
+import { unfence } from '../src/issues';
 
 // Everything here is made up for the tests: the key, the names, the address and the secrets.
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -619,5 +620,41 @@ describe('text helpers', () => {
 
   it('keeps a title on one line and neutralises mentions in it', () => {
     expect(issueTitle({ title: 'two\nlines @robin' })).toBe('two lines @' + ZWJ + 'robin');
+  });
+});
+
+describe('unfence (report page)', () => {
+  it('gives back the text as typed for a body the form filed', () => {
+    const typed = {
+      kind: 'bug' as const,
+      title: 't',
+      body: 'line one\n\nuses ``` and `code`\n@robin #12',
+      steps: '1. a\n2. b',
+      version: '0.1',
+      name: 'Robin Example',
+    };
+    expect(unfence(issueBody(typed))).toBe(
+      "_Sent from the site's report form. Sender not verified by GitHub._\n\n" +
+        '### What happened?\n\nline one\n\nuses ``` and `code`\n@robin #12\n\n' +
+        '### Steps to make it happen again\n\n1. a\n2. b\n\n' +
+        '### Version\n\n0.1\n\n' +
+        '### Credit\n\nRobin Example\n',
+    );
+  });
+
+  it('keeps a fenced text whose own lines are backtick fences shorter than the outer one', () => {
+    const text = '```\ninner\n```';
+    expect(unfence(fenced(text))).toBe(text);
+  });
+
+  it('leaves an unclosed fence, a fence with a language, and indented fences alone', () => {
+    expect(unfence('a\n```\nb')).toBe('a\n```\nb');
+    expect(unfence('```js\nx\n```js')).toBe('```js\nx\n```js');
+    expect(unfence(' ```\nx\n ```')).toBe(' ```\nx\n ```');
+    expect(unfence('````\nx\n```')).toBe('````\nx\n```');
+  });
+
+  it('leaves a body with no fences unchanged', () => {
+    expect(unfence('> quoted\nplain')).toBe('> quoted\nplain');
   });
 });
