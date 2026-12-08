@@ -710,6 +710,3 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-permissions-undo-limits-and-troubleshooting-pages-plan.md`
   summary: Check which button labels Claude Code shows on the read-grant dialog (it has a lifetime list), and correct the Permissions page picture if they aren't Accept and Decline.
   evidence: Unverified, medium if wrong. Accept/Decline was seen only for field-less asks (spike-in-chat-form-safety-findings.md check 7); entry 12's live check 3 calls the read dialog "Allow/Deny plus the lifetime list". One look at the read dialog in Claude Code settles it.
-- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-home-install-agent-and-privacy-pages-plan.md`
-  summary: worker/test/live.test.ts "missing credentials with a stored answer still serves it, stale" fails from 2026-12-08 UTC because it stores a copy dated 2026-12-01 and uses the real clock, so cache.ts's 7-day STALE_MAX_MS drops it.
-  evidence: Reproduced 2026-12-07/08 in the s246 worktree (1 failed, 107 passed); the test file is untouched by this story, and the site workflow's Worker test step will fail on every PR until the date is made relative to now.

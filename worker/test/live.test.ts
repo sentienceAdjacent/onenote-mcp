@@ -322,10 +322,12 @@ describe('GET /api/issues', () => {
 
   it('missing credentials with a stored answer still serves it, stale', async () => {
     const kv = new FakeKV();
-    kv.store.set(kvCacheKey('issues:bugs'), JSON.stringify({ v: 1, saved: '2026-12-01T00:00:00.000Z', data: [] }));
+    // A day old, so it stays inside the 7-day limit on any run date.
+    const saved = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    kv.store.set(kvCacheKey('issues:bugs'), JSON.stringify({ v: 1, saved, data: [] }));
     mockGitHub({});
     const response = await call('/api/issues?list=bugs', makeEnv(kv, { GITHUB_APP_PRIVATE_KEY: undefined }));
-    expect(await response.json()).toEqual({ items: [], updated: '2026-12-01T00:00:00.000Z', stale: true });
+    expect(await response.json()).toEqual({ items: [], updated: saved, stale: true });
   });
 
   it('a throwing KV degrades to no stored copy: fresh answers still work, failures give 502', async () => {
