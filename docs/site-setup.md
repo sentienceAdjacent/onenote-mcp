@@ -32,4 +32,20 @@ The docs site (`site/`) and its Worker (`worker/`) deploy to Cloudflare through 
    - `/report/<number>` of a `from-site` issue shows it, with only the maintainer's and the App's replies.
    - The Actions run is green.
 
-Later stories add the Turnstile widget and its `TURNSTILE_SECRET`. Their steps are added here when those stories land.
+## The report form
+
+The "Report a bug or request a feature" page files reports through the Worker's `/api/submit`, behind a Cloudflare Turnstile check. Until both Turnstile secrets are set, the form says reports are paused and links to GitHub's issue forms.
+
+11. **Cloudflare → Turnstile → Add widget.**
+    - Name it after the site. Widget mode: **Managed**.
+    - Hostname: `onenote-com-mcp.sentienceadjacent.com`. Don't add the workers.dev or preview hostnames: previews use Turnstile's published test keys instead.
+    - Create it, and copy the **Site Key** and the **Secret Key**.
+12. **Workers & Pages → onenote-com-mcp → Settings → Variables and Secrets:** add `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET`, each with **Type: Secret**, then **Deploy**. The site key is public once it's on the page; keeping it a secret just keeps account-specific values out of the repo.
+13. **The off switch.** To pause the form, add a secret named `REPORTS_PAUSED` with any value (for example `yes`) and **Deploy**. The form then says reports are paused and links to GitHub's issue forms. To reopen it, delete the secret and **Deploy**. It's a secret, not a Text variable, so deploys from the repo don't clear it.
+14. **The rate limiter.** `worker/wrangler.jsonc` declares a rate-limiting binding, `SUBMIT_LIMITER` (3 sends a minute per address). After the first deploy with it:
+    - Check the Actions run: a green deploy means Cloudflare accepted it, and **Settings → Bindings** lists `SUBMIT_LIMITER`.
+    - If the deploy fails on the `ratelimits` entry (the free plan may not offer it), remove that entry from `worker/wrangler.jsonc` in a PR. The form keeps working with Turnstile and the one-minute duplicate rule.
+15. **Previews run the form in test mode.** `previews.vars` in `worker/wrangler.jsonc` sets `SUBMIT_DRY_RUN` and Turnstile's published always-pass test keys, so a preview's form shows the report it would file and never calls GitHub. Never add `SUBMIT_DRY_RUN` to the production variables or secrets.
+16. **Check it.**
+    - On a PR preview: the form shows the test check, and a send shows the dry-run result with labels `from-site` and `bug` (or `request`). Nothing appears on GitHub.
+    - After the merge, on https://onenote-com-mcp.sentienceadjacent.com/send-a-report/: send one test report with made-up text. It arrives on GitHub labelled `from-site` plus its kind, posted by the App's bot, and opens on its `/report/<number>` page. Sending the same report again within a minute is refused. Delete the test issue afterwards.
