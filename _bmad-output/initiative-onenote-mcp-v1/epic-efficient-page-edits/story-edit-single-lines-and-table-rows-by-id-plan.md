@@ -3,7 +3,7 @@ title: 'Edit single lines and table rows by ID (#295)'
 type: 'feature'
 ticket: '4'
 created: '2026-12-08'
-status: 'draft'
+status: 'ready-for-dev'
 route: 'full'
 route_source: 'auto'
 review: ''
@@ -36,17 +36,26 @@ context:
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |---|---|---|---|
 | Cell edit | `replace` of a cell's OE, target hash in basis | Only that Outline sent; the OE's content replaced, its nested OEs kept; ok | — |
+| Two inserts, one anchor | two \`insertAfter\` X, or 16 \`append\`s to one table | Land in edit order after X / at the end | — |
 | Row append | `append` with `one:Row` to a `one:Table` | Row last in table; `newObjectIds[i]` holds the row's, cells' and OEs' IDs | Cell count ≠ the table's columns → InvalidArgument |
 | Insert / remove | `insertBefore`/`insertAfter` an OE or row; `remove` an OE (with nested), a row, or a table's OE | Applied in order, all or none | — |
 | Concurrent line | Another writer added an OE to the Outline before the lock | Kept (rebuilt from step 3's read) | — |
 | Moved date | Basis date ≠ step 3's | ok + `dateMoved` | never StaleWrite |
 | Stale target | Target hash ≠ step 3's | StaleWrite, no snapshot, no COM | — |
 | Missing hash | `replace`/`remove` with no hash for its target | InvalidArgument, userAction: read the element for its hash | — |
-| Bad target | Unknown ID / wrong kind / title / same target twice / under a removed element | UnknownObjectId / InvalidArgument | before COM |
+| Bad target | Unknown ID / wrong kind / title / two replace or remove edits on one target / under a removed element | UnknownObjectId / InvalidArgument | before COM |
 | Bad fragment | Root not OE or Row, several roots, no 2013 namespace, DOCTYPE | InvalidXml | — |
 | Fragment IDs | An `objectID` in `xml` but a replace root's own; `one:OEChildren` in a replace; replacing a table's OE | InvalidArgument | — |
 | Empty container | Last OE of an Outline / of a cell; last row | InvalidArgument with spine's userAction | — |
 | Protected, no read grant | Any call | ReadNotGranted before the page is read | — |
+
+## Decisions (Phill, 2026-12-08, via the team lead)
+
+- **D1 size:** one plan, no split, though it runs to about 3,500 tokens against the 1,600 limit. Row-edit tasks come after line-edit tasks, so a session can stop cleanly between them.
+- **D2 inserts at one anchor:** "two edits on one target" covers `replace` and `remove` only; several inserts at one anchor are allowed and land in edit order (spine AD-7 amended in this branch).
+- **D3 `replacedObjectIds`:** every element with an `objectID` at the same position whose ID changed in a rewritten Outline (OEs, tables, rows, cells), not table OEs only (spine AD-7, AD-9, AD-17 amended in this branch).
+- **D4 no basis:** an insert-only call with no basis gives no warning; with a `replace` or `remove`, the missing target hash is InvalidArgument.
+- **D5 smallest unit:** the Outline is the smallest unit sent; the tool description says lines in a touched Outline are marked as changed by the writing account. No stub-OE work here (see Notes).
 
 </frozen-after-approval>
 
@@ -65,10 +74,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/OneNoteMcp.Xml/ElementEdits.cs` (new) -- `ElementEdits.Apply(readXml, pageId, edits)` → rebuilt `one:Page` text (root ID, the read root's namespace declarations, only the touched Outlines), the IDs of removed OEs (for `Validate`'s removals, row cells' top OEs included), the hash targets, and each inserting edit's position path (Outline ID plus child indexes). It also makes every refusal in the matrix as a typed problem. Splice by `SpanTree` spans; a replace keeps the read OE's `OEChildren` spans before the sent `LinkedNote` or end tag; appending to an OE without `OEChildren` wraps the fragment in one, using the read's prefix -- spine AD-7 Element edits.
+- [ ] **Line edits** `src/OneNoteMcp.Xml/ElementEdits.cs` (new), OE ops only -- `ElementEdits.Apply(readXml, pageId, edits)` → rebuilt `one:Page` text (root ID, the read root's namespace declarations, only the touched Outlines), the IDs of removed OEs (for `Validate`'s removals, row cells' top OEs included), the hash targets, and each inserting edit's position path (Outline ID plus child indexes). It also makes every refusal in the matrix as a typed problem. Splice by `SpanTree` spans; a replace keeps the read OE's `OEChildren` spans before the sent `LinkedNote` or end tag; appending to an OE without `OEChildren` wraps the fragment in one, using the read's prefix -- spine AD-7 Element edits.
 - [ ] `src/OneNoteMcp.Core/Writes/PageWrite.cs` -- move `UpdatePageContentWrite`'s step 1, 4, 7 and read-back code into an abstract `PageXmlWrite : PageWrite` that gets its page XML from a virtual (fixed XML for update; rebuilt from the given read for elements); `UpdatePageContentWrite` keeps every message and constant. Add `UpdatePageElementsWrite`: `CheckWithoutReadGrant` always ReadNotGranted; step 1 rebuilds from step 1's read; step 4 rebuilds from `BasicXml`; its own basis check (targets' hashes only, missing → InvalidArgument, date → `dateMoved`, `pageHash` ignored, step 3's date to COM); result basis and the two meta lists from the read-back -- AD-7, AD-17.
 - [ ] `src/OneNoteMcp.Core/UseCases/UpdatePageElementsUseCase.cs`, `src/OneNoteMcp.Server/Tools/UpdatePageElementsTool.cs` (+ `PageElementEditArgument`), `ServerSetup.cs`, `ToolMeta.cs` -- the tool (`Destructive = true`), with a description that says only touched Outlines are sent and their lines are marked as changed by the user; register it -- AD-5, AD-14.
 - [ ] `tests/OneNoteMcp.Tests/ElementEditsTests.cs`, `UpdatePageElementsToolTests.cs` (new; a synthetic page with an Outline holding nested OEs and a table) -- one test per matrix row, byte-identity of untouched spans, the concurrent-line case, `newObjectIds` by position (and null + `readBackDiffers` when not found), `replacedObjectIds` -- Verify.
+- [ ] **Row edits** `src/OneNoteMcp.Xml/ElementEdits.cs`, `UpdatePageElementsWrite`, tests -- `one:Row` fragments: `insertBefore`/`insertAfter` a row, `append` to a `one:Table`, `remove` a row (its cells' top OEs as removals), cell count = columns, last-row refusal, row `newObjectIds` with cells and their OEs -- the row half of AD-7 Element edits; a session may stop before this task.
 - [ ] `tests/OneNoteMcp.Tests/Contract/tool-contract.json`, `McpSdkBindingTests.cs` -- snapshot and tool count; the spine's coverage rows 15 and 30 then name the tool in backticks.
 
 **Acceptance Criteria:**
@@ -78,6 +88,8 @@ context:
 
 ## Implementation Notes
 
+- Follow-up, not in this ticket: Phill files a separate experiment ticket to test whether an `objectID`-only stub OE counts as unchanged (so unchanged lines in a touched Outline might keep their author). Build nothing for it here.
+
 ## Plan Change Log
 
 ## Review Triage Log
@@ -86,17 +98,9 @@ context:
 
 - Step 1 runs the existing scans on the page rebuilt from step 1's read, not on bare fragments. Untouched elements are "unchanged on the same element", so only the edits count as new: the same outcome as scanning the fragments, with no second scanner.
 - A `replace` root without `objectID` gets the target's added by text; with a different one, it is InvalidArgument.
-- `meta.newObjectIds`: one `{objectId, descendantIds?}` per inserting edit, in edit order; `descendantIds` lists a new row's cells and their OEs (and an inserted OE's nested ones) in document order. `meta.replacedObjectIds`: an old→new map.
+- `meta.newObjectIds`: one `{objectId, descendantIds?}` per inserting edit, in edit order; `descendantIds` lists a new row's cells and their OEs (and an inserted OE's nested ones) in document order. `meta.replacedObjectIds`: an old→new map of every element with an `objectID` whose ID changed at the same position in a sent Outline (D3).
 - Result `elementHashes`: the replaced or new elements, their ancestor OEs and Outlines, the parents of removed elements, and the re-created table OEs, all from the read-back.
 - Considered copying `UpdatePageContentWrite`'s checks; going with the shared base, because the HTML, path and link gates are security code and must not fork.
-
-## Open Questions
-
-1. **Split?** The plan is about 3,500 tokens, twice the 1,600 limit, and the story note foresaw a split. (a) Keep it as one plan; (b) split into line edits (OE ops, the engine, the tool) and row edits (row ops, row refusals, row `newObjectIds`), each with its own Verify. Recommended: (b).
-2. **Several inserts at one anchor.** The spine refuses "two edits on one target". Read literally, 16 rows can't be appended to one table in one call. (a) The rule covers `replace` and `remove` only, and inserts at one anchor land in edit order; (b) literal. Recommended: (a); it needs a one-line spine edit.
-3. **Which re-created IDs `replacedObjectIds` lists.** The spine says table OEs. Whether rows and cells keep their IDs when an Outline is rewritten was never measured, and if they don't, a chained row edit fails with UnknownObjectId. (a) Table OEs only, as the spine says; (b) every element with an `objectID` at the same position whose ID changed. Recommended: (b), with a spine edit.
-4. **No basis on an insert-only call.** (a) No warning, since the tool compares nothing else; (b) `noBasis` as `update_page_content` gives it. Recommended: (a).
-5. **Lines re-marked in touched Outlines.** (a) Accept the Outline as the smallest unit and say so in the description (and in the guide, in story 6); (b) also file a spike to probe whether OneNote accepts a bare `objectID`-only OE as "unchanged". That is unmeasured and could blank lines. Recommended: (a), and (b) only if shared pages matter before 1.0.
 
 ## Verification
 
