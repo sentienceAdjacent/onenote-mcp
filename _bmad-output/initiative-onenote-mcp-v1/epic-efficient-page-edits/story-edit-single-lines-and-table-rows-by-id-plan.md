@@ -129,3 +129,16 @@ Pass 1 (quick lens, 2026-12-08): high 0, medium 1, low 3, false 1, maybe-false 0
 
 **Manual checks (if no CLI):**
 - Live check (hitl, main session, after build): on a large table page, append a row, edit a cell and remove a row; add an OE in OneNote between the read and the write and confirm it survives; `restore_from_journal` restores the old content as a new page; try row edits in a merged table, a nested table and a cloud notebook, and record any that need `NotSupported`; measure the tokens of the reported 16-row, 9-cell update; record whether row and cell IDs survive a rewrite.
+
+### Live check (Phill + main session, 2026-12-08, build 0.14.0-rc.1, MCP Test Cloud > Probes)
+
+All passed; no case needs `NotSupported`.
+
+- **Table edits (9 columns, 40 rows):** one call appended a row, replaced a cell's OE and removed a row; all applied. The Table, every Row and every Cell kept its objectID, and so did the edited cell's OE. Only the OE holding the table got a new ID, reported in `replacedObjectIds` with a `readBackDiffers` note. `newObjectIds` held the row, its 9 cells and their OEs, all present in the re-read. A row remove is checked through its cells' OE hashes (rows have no hash of their own), as designed.
+- **Line typed by hand:** Phill typed a line in OneNote after the read; a replace in the same Outline with the older basis returned ok with `dateMoved`, and the typed line was still there.
+- **Journal restore:** `restore_from_journal` on the first edit's entry made a new page with the content before the edit.
+- **Nested table:** row append to the inner table, replace of an inner cell's OE, append of an OE to a cell, and a remove of an outer row: all applied; both table-holding OEs got new IDs, both reported.
+- **Merged cells:** after Phill merged two cells in OneNote, the read shows a plain table with one fewer column and the merged cell holding both contents (the 2013 schema has no span). A row append with the new column count, and replaces in the merged table and its nested table, all applied.
+- **Size:** appending 16 rows of 9 cells took 17.6k characters sent and 33.6k returned, against about 514k tokens for the same change before. A compact read of the 40-row page is 99k characters, a full read 299k.
+- **Untouched Outlines:** their OEs kept their `lastModifiedTime`; every OE in a touched Outline got a new one (matches the #292 finding).
+- Cloud notebook: all of the above ran in a cloud (OneDrive) notebook.
