@@ -9,10 +9,13 @@ namespace OneNoteMcp.Core.UseCases;
 /// <c>GetPageContent</c>. Always reads piBasic first and computes <c>meta.basis</c> from it (AD-17). With
 /// <c>includeBinary</c> it then reads piBinaryData and returns that XML instead. Images in the piBasic read that the
 /// piBinaryData read lacks have no local binary, so their count goes in <c>meta.binaryUnavailable</c>, with one
-/// <c>binaryUnavailable</c> warning (AD-4). The XML is returned unchanged. Throws only <see cref="OneNoteException"/>.
+/// <c>binaryUnavailable</c> warning (AD-4). The XML is returned unchanged unless <c>compact</c> is set (below). Throws only <see cref="OneNoteException"/>.
 /// Before any page read, the AD-21 check resolves the page's section, and a page in a password-protected section needs
 /// a read grant, asked for through the dialog when the client supports it; without one it is <c>ReadNotGranted</c>. A page
 /// read under one that holds an attachment or a recording carries <c>fileCopyMayRemain</c> (backlog 42).
+/// With <c>compact</c>, the returned XML (piBasic or piBinaryData) has <see cref="CompactPage"/>'s attributes cut below
+/// the root by text span (AD-4 compact read); <c>meta.basis</c> and an oversized result's part hashes still come from
+/// the full piBasic read (AD-17, AD-20).
 /// </summary>
 /// <remarks>
 /// Basic is read first so that, if the page changes between the two reads, the basis is the older one and a write
@@ -34,13 +37,21 @@ public sealed class GetPageContentUseCase(IOneNoteGateway gateway, ReadAccess ac
 
     public OperationClass Class => OperationClass.Read;
 
-    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, CancellationToken ct)
+    public Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, CancellationToken ct) =>
+        ExecuteAsync(context, pageId, includeBinary, compact: false, ct);
+
+    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string pageId, bool includeBinary, bool compact, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         var id = pageId ?? string.Empty;
         var granted = await access.CheckObjectAsync(context, id, ct).ConfigureAwait(false);
         var success = await ReadAsync(context, id, includeBinary, ct).ConfigureAwait(false);
+        if (compact && success.Xml is { } full)
+        {
+            // Only the returned body: the basis and Source.PiBasicXml stay the full piBasic read (AD-17, AD-20).
+            success = success with { Xml = Readable(() => CompactPage.Cut(full), id) };
+        }
 
         // A grant is set only for a protected section (AD-21). On the piBasic read, whatever includeBinary is (backlog 42).
         ToolWarning[] copies = granted.Grant is not null && success.Source?.PiBasicXml is { } basic && Readable(() => PageFiles.Any(basic), id)

@@ -1,5 +1,5 @@
 {
-  "contractVersion": "0.13",
+  "contractVersion": "0.14",
   "roles": {
     "elicitation": [
       "close_notebook",
@@ -1652,6 +1652,10 @@
             "type": "string"
           },
           "includeBinary": {
+            "type": "boolean",
+            "default": false
+          },
+          "compact": {
             "type": "boolean",
             "default": false
           }
