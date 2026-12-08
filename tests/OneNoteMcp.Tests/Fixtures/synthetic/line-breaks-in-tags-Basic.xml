@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<one:Page
+  xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote"
+  ID="{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000293}"
+  name="Synthetic Line Breaks"
+  dateTime="2026-12-07T00:00:00.000Z"
+  lastModifiedTime="2026-12-07T00:00:00.000Z"
+  pageLevel="1"
+  lang="en-US">
+  <one:QuickStyleDef index="0" name="PageTitle" fontColor="automatic" highlightColor="automatic" font="Calibri Light" fontSize="20.0" spaceBefore="0.0" spaceAfter="0.0" />
+  <one:QuickStyleDef index="1" name="p" fontColor="automatic" highlightColor="automatic" font="Calibri" fontSize="11.0" spaceBefore="0.0" spaceAfter="0.0" />
+  <one:PageSettings RTL="false" color="automatic">
+    <one:PageSize>
+      <one:Automatic />
+    </one:PageSize>
+    <one:RuleLines visible="false" />
+  </one:PageSettings>
+  <one:Title lang="en-US">
+    <one:OE creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000001}{10}{B0}" alignment="left" quickStyleIndex="0">
+      <one:T><![CDATA[Synthetic line breaks]]></one:T>
+    </one:OE>
+  </one:Title>
+  <one:Outline lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000001}{20}{B0}">
+    <one:Position x="36.0" y="86.4" z="0" />
+    <one:Size width="300.0" height="80.0" />
+    <one:OEChildren>
+      <one:OE creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000001}{21}{B0}" alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[Due <span
+style='font-weight:bold'>Friday</span>, see <a
+href="onenote:#Plan&amp;section-id={5E9A0000-0000-4000-8000-000000000293}&amp;page-id={5E9B0000-0000-4000-8000-000000000293}&amp;end&amp;base-path=https://d.docs.live.net/0123456789abcdef/Documents/Notebook%20A/Section%20B.one">Plan</a> first]]></one:T>
+      </one:OE>
+      <one:OE creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000001}{22}{B0}" alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[Second <span
+style='font-style:italic'>line</span> &amp; more]]></one:T>
+      </one:OE>
+      <one:OE creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000001}{23}{B0}" alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A web <a
+href="https://example.com/a/long/path">link</a>]]></one:T>
+      </one:OE>
+    </one:OEChildren>
+  </one:Outline>
+</one:Page>

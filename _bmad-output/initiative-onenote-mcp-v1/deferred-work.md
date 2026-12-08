@@ -710,3 +710,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-permissions-undo-limits-and-troubleshooting-pages-plan.md`
   summary: Check which button labels Claude Code shows on the read-grant dialog (it has a lifetime list), and correct the Permissions page picture if they aren't Accept and Decline.
   evidence: Unverified, medium if wrong. Accept/Decline was seen only for field-less asks (spike-in-chat-form-safety-findings.md check 7); entry 12's live check 3 calls the read dialog "Allow/Deny plus the lifetime list". One look at the read dialog in Claude Code settles it.
+
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-line-breaks-inside-tags-and-existing-links-no-longer-refuse-a-write-plan.md`
+  summary: Reconcile spine AD-7's "inside a tag" whitespace rule with the build, which collapses whitespace only in start tags and outside quoted values, once the live capture shows where OneNote breaks lines.
+  evidence: Quick review of #293 (2026-12-07); plan decisions 2 and 3; the only captured sample (nested-Basic.xml) shows a break after the tag name only.
