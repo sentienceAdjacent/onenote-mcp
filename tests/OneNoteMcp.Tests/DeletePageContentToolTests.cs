@@ -186,9 +186,51 @@ public sealed class DeletePageContentToolTests : IDisposable
     }
 
     [Fact]
-    public async Task StaleDate_IsStaleWrite_WithNoComDelete()
+    public async Task MovedDate_MatchingPageHash_IsDeleted_WithStep3sDate_AndWarnsDateMoved()
     {
-        Error(await Tool().DeletePageContent(PageId, G(40), BasisArgument(date: "2026-11-11T23:00:00.000Z"), Ct), "StaleWrite");
+        // Spine AD-17 "A date that moved with nothing else": OneNote moved the date, the page's content didn't change.
+        Deletes(PageId);
+
+        var root = Ok(await Tool().DeletePageContent(PageId, G(40), BasisArgument(date: "2026-11-11T23:00:00.000Z"), Ct));
+
+        Assert.Equal(["dateMoved"], Codes(root));
+        Assert.Equal(PageBasis.From(Read).LastModifiedTime, Assert.Single(gateway.DeleteCalls).ExpectedLastModified);
+        Assert.Single(Directory.GetFiles(Folder));
+        var warning = root.GetProperty("warnings")[0];
+        var message = warning.GetProperty("message").GetString()!;
+        Assert.Contains(PageId, message, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026-11-1", message, StringComparison.Ordinal);
+        Assert.Equal(PageWrite.DateMovedUserAction, warning.GetProperty("userAction").GetString());
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
+    public async Task MovedDate_DifferentPageHash_IsStaleWrite_WithNoComDelete()
+    {
+        var basis = BasisArgument(date: "2026-11-11T23:00:00.000Z") with { PageHash = new string('1', 64) };
+
+        Error(await Tool().DeletePageContent(PageId, G(40), basis, Ct), "StaleWrite");
+
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task MovedDate_MatchingPageHash_AStaleOutline_IsStaleWrite_WithNoComDelete()
+    {
+        var basis = BasisArgument(date: "2026-11-11T23:00:00.000Z", hash: (G(40), new string('0', 64)));
+
+        var error = Error(await Tool().DeletePageContent(PageId, G(40), basis, Ct), "StaleWrite");
+
+        Assert.Contains(G(40), error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task MovedDate_NoPageHash_IsStaleWrite_WithNoComDelete()
+    {
+        var basis = BasisArgument(date: "2026-11-11T23:00:00.000Z") with { PageHash = null };
+
+        Error(await Tool().DeletePageContent(PageId, G(40), basis, Ct), "StaleWrite");
 
         await AssertRefusedAsync();
     }
