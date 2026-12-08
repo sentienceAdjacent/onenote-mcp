@@ -3,7 +3,8 @@ title: 'Use it page, with every example run'
 type: 'feature'
 ticket: '7'
 created: '2026-12-08'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_revision: 'cece0ecc49f079641d369c6ebf0682997bf71e99'
 route: 'full'
 route_source: 'auto'
 review: ''
@@ -25,7 +26,7 @@ context: ['{project-root}/docs/superpowers/specs/2026-12-04-docs-site-design.md'
 
 **Always:** Plain words; no tool names, IDs, XML, COM or MCP config on the page. Made-up names only (Recipes, Trip plans, Garden Plans, Packing list, Alex). Each example says what Claude does and what you'll see (a permission ask the first time it changes a notebook, where an export lands). Keep the three Home examples on the page, word for word. Link to Permissions, Undo and recovery, and Features and limits instead of repeating them. An example that didn't do what the page says is reworded or removed before merge, never left in.
 
-**Never:** Screenshots. Real notebook, employer or person names, real user paths, account IDs. Permanent deletes in the examples. Edits to README, the guide, the server, the sidebar, or other pages (Home included). Promising what the released version doesn't do. Merging before the release the run used is out.
+**Never:** Screenshots. Real notebook, employer or person names, real user paths, account IDs. Permanent deletes in the examples. Edits to README, the guide, the server, the sidebar, or other pages (Home included). Promising what the released version doesn't do. Merging before the release the run used.
 
 ## I/O & Edge-Case Matrix
 
@@ -35,16 +36,17 @@ context: ['{project-root}/docs/superpowers/specs/2026-12-04-docs-site-design.md'
 | Live run | Each example typed in a fresh chat on the released version, MCP Test notebook open | Does what the page says | Reword or drop the example; record why |
 | Search lag | "Find" example on a page made minutes ago | May miss it; Claude says results may be incomplete | Page says so; seed the page well before the run |
 
+## Decisions (Phill, 2026-12-08)
+
+- Version: the run uses 0.14.0-rc.1, released; all 18 examples; the PR merges with or after that release.
+- Apps: every example in the Claude desktop app; examples 4 and 14 again in Claude Code.
+- All 18 examples stay.
+- "Summary from another app" means this chat's summary and text pasted from another app only; no connector examples.
+- No password-protected section example; the page links to Permissions instead.
+- The plan keeps its length; the example table is the run sheet.
+- The live run and the page's "Tried in" line are filled later by the run; the build leaves a placeholder for them.
+
 </frozen-after-approval>
-
-## Open Questions
-
-1. **Version for the run.** (a) 0.14.0-rc.1 once it is released, all 18 examples; PR merges with or after that release. (b) 0.13.0-rc.3 now; examples 6 and 7 are reworded to not promise the few-line edit, and the page is redone for 0.14. Recommended: (a).
-2. **Which app runs the examples.** (a) All in the Claude desktop app, plus examples 4 and 14 again in Claude Code (their permission asks look different). (b) Desktop app only. (c) Every example in both apps (double the run). Recommended: (a).
-3. **How many examples.** (a) All 18. (b) Trim to about 12 (drop 3, 5, 10, 15, 17, 18). Recommended: (a); each is a short request and the window ones are what people ask most about.
-4. **"Save a summary from another app"** (design goal 2). (a) Use this chat's summary and text pasted from another app only. (b) Add an example that pulls from a connected app such as email; the run would need a connector with made-up data. Recommended: (a).
-5. **Password-protected section example.** (a) Leave it out; link to Permissions. (b) Include "Read my password-protected Passports section"; Phill makes a protected section in MCP Test first. Recommended: (a).
-6. **Plan length** (~2,000 tokens, over the 1,600 guide; the example table is most of it). (a) Keep as is: the table is the run sheet. (b) Move the table to a companion run-sheet file. Recommended: (a).
 
 ## Code Map
 
