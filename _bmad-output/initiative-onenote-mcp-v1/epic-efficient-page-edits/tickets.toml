@@ -1,0 +1,71 @@
+# tickets.toml — epic-efficient-page-edits. One table per entry; table order is the build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "A compact page read"
+description = "Adds compact: true to get_page_content (default false). Below the one:Page root, the EditedByAttributes group and lastModifiedTime are cut by text span, as the z cut is, never re-serialised. meta.basis comes from the full read; an oversized compact result is stored compact, and each part's elementHashes come from the full piBasic read, paired by objectID. Contract addition (0.14)."
+verify = "Unit tests on a captured large page: compact output is smaller, CDATA and whitespace are byte-identical outside the cut attributes, and every element's hash equals the full read's (compared per element); meta.basis size is recorded beside the body's. Live: minimal OEs written on a page with two authors keep each line's own author attributes, compared attribute by attribute."
+covers = ["P1"]
+after = []
+hitl = true
+risk = "medium"
+unknown = "Whether OneNote keeps or inherits author attributes left out of a write (the live check decides; if it inherits, the guide must say so)."
+
+[[entry]]
+id = 2
+type = "story"
+title = "Line breaks inside tags and existing links no longer refuse a write"
+description = "First captures a real page with line breaks inside <a> and <span> tags and an onenote:#…&base-path= link as a fixture, and words the rule from it. Then a one:T counts as unchanged when equal after whitespace runs inside tags (as Tokenize finds them) count as one space; a text the two tag scans disagree on counts as changed. An onenote: link whose href equals a real link's in the same OE on the read passes the link-form check; every other part of the HTML check, the AD-7 character refusals included, still applies."
+verify = "The captured page resent on one line passes the HTML check; the same link moved to another OE, a new disallowed link, and an existing link holding a control character still fail; the fixture's line-break form is recorded in the plan."
+covers = ["P2"]
+after = []
+hitl = true
+risk = "medium"
+unknown = "Where OneNote puts the line break inside a tag (between attributes or inside a quoted value); the fixture decides the exact rule."
+
+[[entry]]
+id = 3
+type = "story"
+title = "A page date that moved on its own doesn't refuse the write"
+description = "For update_page_content and delete_page_content: when the basis date differs from step 3's but the basis pageHash equals step 3's, the write goes on with step 3's date sent to COM and the warning dateMoved; otherwise StaleWrite as before. A page delete and protected sections without a read grant keep their rules. Adds dateMoved to the envelope (0.14)."
+verify = "Unit tests for match, mismatch and missing pageHash on both tools. Live: create_page with parentPageId, then an edit of a sibling page with the earlier basis goes through with dateMoved; the plan records whether the page was displayed."
+covers = ["P3"]
+after = []
+hitl = true
+risk = "low"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Edit single lines and table rows by ID"
+description = "Adds update_page_elements(pageId, edits[], basis?): replace, insertBefore, insertAfter, append and remove of OEs and table rows, applied in order to step 3's read under the lock; the touched Outlines are rebuilt from that read and sent in one UpdatePageContent through the whole PageWrite pipeline. Basis: the targets' hashes only (a missing one is InvalidArgument); a moved date warns dateMoved. Result: changed hashes, meta.newObjectIds and meta.replacedObjectIds. Includes the refusals of AD-7 Element edits (empty containers, wrong kind, sent objectIDs) and the redraw bounce."
+verify = "Unit tests per edit kind and refusal. Live on a large table page: a row appended, a cell edited, a row removed; an OE added in the same Outline between the read and the write survives; restore_from_journal restores the old content as a new page; row edits in a merged table, a nested table and a cloud notebook are tried and any failing case is refused with NotSupported; the token cost of the reported 16-row, 9-cell update is measured."
+covers = ["P4"]
+after = [3]
+hitl = true
+risk = "high"
+unknown = "Row inserts and removes in merged, nested and cloud tables (spine Deferred)."
+
+[[entry]]
+id = 5
+type = "story"
+title = "A Markdown page read"
+description = "Adds format: \"markdown\" to get_page_content (default xml): the title, lines in order with list marks and indents, tables, links, and placeholders for objects; each line ends with one objectID marker, and page text is escaped so it can't fake one; meta.basis has elementHashes only with includeHashes: true; every AD-21 removal applies first. The body travels in the new markdown field; oversized results are parted at line boundaries. Read-only."
+verify = "On captured fixtures (headings, nested lists, a table, a link, an image, an equation, a line whose text looks like a marker): every line's text and order kept, each marker names the line's objectID, marker-like text comes out escaped, nothing withheld without a read grant appears; an oversized result's parts carry the right hashes when asked."
+covers = ["P5"]
+after = [4]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Guide, docs, permission-form wording and the 0.14 contract"
+description = "Updates the guide (plugin and guide-plugin copies), the README and the site pages features-and-limits, for-agents and permissions for the new tool and reads (change §4.9). Rewords the permission-form text so it says the form should appear in the chat and, if the user doesn't see it, to give the grant command: PermissionTools.cs:35 (request_permission's description), the copies in FormRouteWords.cs (lines 20, 24, 33, 38, 47, 56, 60, 64, 67, 74 as of 2026-12-07) and SKILL.md:34. Notes the wrong desktop update step (README l.277, l.423; site install/desktop-app.mdx and others) and fixes it once the real place is known. Checks the contract snapshot is 0.14."
+verify = "The named permission-form strings no longer state the form as shown and name the grant command; claude plugin validate --strict passes on the staged plugin; the guide, README and site name only shipped tools and options; the desktop update step is correct or still marked open."
+covers = ["P6"]
+after = [5]
+hitl = false
+risk = "low"
+unknown = "The desktop app's real update step for the guide plugin (O4, tested separately)."
