@@ -3,7 +3,8 @@ title: 'Report form with Turnstile'
 type: 'feature'
 ticket: '5'
 created: '2026-12-08'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_revision: '103be17ddb5365a0dd2c0bd8280ca8deda9bcf51'
 route: 'full'
 route_source: 'auto'
 review: ''
@@ -47,6 +48,13 @@ context:
 | Pre-filled link | `#kind=…&title=…&body=…&steps=…&version=…&name=…` | fields filled; over-cap values cut with a visible note; unknown `kind` ignored; nothing sent until Send | none |
 | Double click | Send pressed twice | button disabled while sending | none |
 
+## Decisions (Phill, 2026-12-08, relayed by the build lead)
+
+- Off switch: a Worker secret `REPORTS_PAUSED` set in the dashboard; any non-empty value pauses, deleting it reopens.
+- The production test report is deleted by Phill after the check.
+- If the first deploy rejects the rate-limiting binding, drop the binding and ship with Turnstile plus the duplicate rule.
+- The builder's caps and the site key as a dashboard secret stand. Phill has created the widget and set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` as Worker secrets.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -89,17 +97,11 @@ context:
 ## Design Notes
 
 - **Why `/api/form`:** one site build serves production and previews, so the site key and the paused state come from the Worker, not the page. The form page works with the Worker down by showing the GitHub link.
-- **Off switch:** a Worker secret, not a Text variable: `site.yml` deploys replace Text variables, secrets survive (`docs/site-setup.md` step 8). Any value pauses; deleting it reopens. Pending Phill's choice (Open Questions 1).
+- **Off switch:** a Worker secret, not a Text variable: `site.yml` deploys replace Text variables, secrets survive (`docs/site-setup.md` step 8). Any value pauses; deleting it reopens.
 - **Site key as a secret too**, so no account-specific value is committed; it is public once on the page.
 - **Duplicate rule on the Cache API:** no daily write limit (KV has 1,000 writes a day, shared with the lists' stored copies). It works per data centre and only on the custom domain, which fits "best effort"; the disabled Send button covers the common case.
 - **Production checks** `action === "report"` and `hostname` equal to the request's; dry run skips both, since the test keys return neither.
 - **Issue shape (example, made-up):** title "Search misses a page called Trip plan"; body starts "_Sent from the site's report form. Sender not verified by GitHub._", then `### What happened` and `> …` lines; name shown as "Credit: Robin Example".
-
-## Open Questions
-
-1. **The off switch.** (a) A Worker secret `REPORTS_PAUSED` set in the dashboard: instant, survives deploys, no PR. (b) A variable in `wrangler.jsonc`: changed by PR and deploy, so minutes, and visible in history. (c) A KV key edited in the dashboard: instant within about a minute, but the form then depends on KV. Recommended: (a).
-2. **The production test report.** After it arrives labelled `from-site` and shows on its report page: (a) Phill deletes it; (b) Phill closes it as a test and leaves it. Recommended: (a), so the lists never show a test.
-3. **Rate limit when the binding isn't on the free plan.** The design says "otherwise none" but also says to bring any free-tier fact that doesn't hold to Phill first. (a) If the first deploy rejects `ratelimits`, drop the binding and ship with Turnstile plus the duplicate rule; (b) stop and ask then. Recommended: (a), since the design already decided it.
 
 ## Verification
 
@@ -114,4 +116,4 @@ context:
 - Preview: the form shows the test check; a send returns the dry-run result with labels `from-site` and `bug` (or `request`); nothing appears on GitHub.
 - Production after merge: one real test report arrives labelled `from-site` plus its kind, from the App's bot, and opens on its `/report/<n>` page; a second identical send within a minute is refused.
 - A pre-filled link (made-up values) opens the form filled, with a note on any cut field, and sends nothing until Send.
-- The first deploy shows whether the rate-limiting binding is accepted (Open Questions 3).
+- The first deploy shows whether the rate-limiting binding is accepted; if not, drop it (Decisions).
