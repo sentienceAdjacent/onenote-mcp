@@ -3,3 +3,5 @@
 *.xsd -text
 # Captured OneNote output, served byte for byte by FakeGateway.
 tests/OneNoteMcp.Tests/Fixtures/** -text
+# The permission form's CSP hashes are taken over its text; keep it LF in every checkout (#285).
+src/OneNoteMcp.Server/Grants/permission-form.html text eol=lf

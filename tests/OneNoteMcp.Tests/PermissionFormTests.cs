@@ -29,6 +29,21 @@ public sealed class PermissionFormTests
     }
 
     [Fact]
+    public void AWindowsLineEndingCheckout_ServesTheSameForm_AsAUnixOne()
+    {
+        // #285 (2026-12-08): the release build checks the form out with CRLF line endings. The browser reads CRLF as LF before
+        // it checks a script's CSP hash, so a hash taken over CRLF text never matches and the form's script is blocked: the
+        // desktop app read the form and nothing called back. The served form is built from LF text whatever the checkout did.
+        var lf = PermissionForm.Template.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var crlf = lf.Replace("\n", "\r\n", StringComparison.Ordinal);
+
+        Assert.Equal(PermissionForm.Serve(lf), PermissionForm.Serve(crlf));
+        Assert.DoesNotContain('\r', PermissionForm.Serve(crlf));
+        Assert.DoesNotContain('\r', PermissionForm.Html);
+        Assert.Equal(PermissionForm.Serve(lf), PermissionForm.Html);
+    }
+
+    [Fact]
     public void TheUri_FollowsTheServedHtml_SoAChangedFormIsNeverServedFromAHostsCache()
     {
         // Hosts cache ui:// resources by URI: the Claude desktop app rendered entry 12's form for entry 13's build under the
