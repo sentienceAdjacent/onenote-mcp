@@ -53,7 +53,7 @@ public sealed class PageContentToolTests
     [Fact]
     public async Task LocalImagePage_Binary_ReturnsBinaryDataXmlUnchanged_BasisFromBasic_NoBinaryUnavailable()
     {
-        var root = Ok(await PageTool(new FakeGateway()).GetPageContent(ImagePageId, includeBinary: true, Ct));
+        var root = Ok(await PageTool(new FakeGateway()).GetPageContent(ImagePageId, includeBinary: true, cancellationToken: Ct));
 
         Assert.Equal(FakeGateway.ReadFixture("mcp-test/page/image-BinaryData.xml"), root.GetProperty("xml").GetString());
         AssertBasis(PageBasis.From(FakeGateway.ReadFixture("mcp-test/page/image-Basic.xml")), root);
@@ -64,7 +64,7 @@ public sealed class PageContentToolTests
     [Fact]
     public async Task CloudPage_Binary_ReturnsBinaryDataXmlUnchanged_ReportsTheTwoMissingImages()
     {
-        var root = Ok(await PageTool(new FakeGateway()).GetPageContent(CloudPageId, includeBinary: true, Ct));
+        var root = Ok(await PageTool(new FakeGateway()).GetPageContent(CloudPageId, includeBinary: true, cancellationToken: Ct));
 
         Assert.Equal(FakeGateway.ReadFixture("cloud/page-BinaryData.xml"), root.GetProperty("xml").GetString());
         AssertBasis(PageBasis.From(FakeGateway.ReadFixture("cloud/page-Basic.xml")), root);
@@ -100,8 +100,8 @@ public sealed class PageContentToolTests
     {
         var tool = PageTool(new FakeGateway());
 
-        var without = Ok(await tool.GetPageContent(pageId, includeBinary: false, Ct));
-        var with = Ok(await tool.GetPageContent(pageId, includeBinary: true, Ct));
+        var without = Ok(await tool.GetPageContent(pageId, includeBinary: false, cancellationToken: Ct));
+        var with = Ok(await tool.GetPageContent(pageId, includeBinary: true, cancellationToken: Ct));
 
         Assert.Equal(Basis(without).GetRawText(), Basis(with).GetRawText());
     }
@@ -113,7 +113,7 @@ public sealed class PageContentToolTests
     {
         var gateway = new RecordingGateway(new FakeGateway());
 
-        Ok(await PageTool(gateway).GetPageContent(ImagePageId, includeBinary, Ct));
+        Ok(await PageTool(gateway).GetPageContent(ImagePageId, includeBinary, cancellationToken: Ct));
 
         Assert.Equal(expected.Select(p => (ImagePageId, p)), gateway.PageReads);
     }
@@ -162,7 +162,7 @@ public sealed class PageContentToolTests
         const string secret = "SECRET-CONTENT";
         var gateway = new ScriptedGateway($"<one:Page xmlns:one=\"{Ns}\"><one:T>{secret}");
 
-        var error = Error(await PageTool(gateway).GetPageContent("{p}", includeBinary, Ct));
+        var error = Error(await PageTool(gateway).GetPageContent("{p}", includeBinary, cancellationToken: Ct));
 
         Assert.Equal("InvalidXml", error.GetProperty("code").GetString());
         Assert.False(error.GetProperty("retryable").GetBoolean());
@@ -176,7 +176,7 @@ public sealed class PageContentToolTests
         var basic = $"<one:Page xmlns:one=\"{Ns}\" ID=\"{{p}}\" />";
         var gateway = new ScriptedGateway(basic, binaryData: $"<one:Page xmlns:one=\"{Ns}\"><one:T>{secret}");
 
-        var error = Error(await PageTool(gateway).GetPageContent("{p}", includeBinary: true, Ct));
+        var error = Error(await PageTool(gateway).GetPageContent("{p}", includeBinary: true, cancellationToken: Ct));
 
         Assert.Equal("InvalidXml", error.GetProperty("code").GetString());
         Assert.DoesNotContain(secret, error.GetProperty("message").GetString()!, StringComparison.Ordinal);
@@ -188,7 +188,7 @@ public sealed class PageContentToolTests
         const string odd = "  {weird}{1}{E1} ";
         var gateway = new RecordingGateway(new ScriptedGateway($"<one:Page xmlns:one=\"{Ns}\" />"));
 
-        await PageTool(gateway).GetPageContent(odd, includeBinary: true, Ct);
+        await PageTool(gateway).GetPageContent(odd, includeBinary: true, cancellationToken: Ct);
 
         Assert.All(gateway.PageReads, r => Assert.Equal(odd, r.PageId));
     }
@@ -274,7 +274,7 @@ public sealed class PageContentToolTests
     {
         var gateway = new FakeGateway();
 
-        var root = Ok(await PageTool(gateway).GetPageContent(CloudPageId, includeBinary: true, Ct));
+        var root = Ok(await PageTool(gateway).GetPageContent(CloudPageId, includeBinary: true, cancellationToken: Ct));
 
         var userAction = Assert.Single(root.GetProperty("warnings").EnumerateArray()).GetProperty("userAction").GetString()!;
         Assert.Contains("File > Options > Sync > \"Download all files and images\"", userAction, StringComparison.Ordinal);

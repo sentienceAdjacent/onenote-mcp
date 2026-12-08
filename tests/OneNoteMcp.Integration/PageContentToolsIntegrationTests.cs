@@ -63,7 +63,7 @@ public sealed class PageContentToolsIntegrationTests : IDisposable
             foreach (var includeBinary in new[] { false, true })
             {
                 var call = $"get_page_content(includeBinary: {includeBinary})";
-                var root = Ok(await tool.GetPageContent(pageId, includeBinary, Ct), call);
+                var root = Ok(await tool.GetPageContent(pageId, includeBinary, cancellationToken: Ct), call);
                 Assert.Contains(sentinel, await large.XmlAsync(root, Ct), StringComparison.Ordinal);
                 Assert.False(string.IsNullOrEmpty(root.GetProperty("meta").GetProperty("basis").GetProperty("pageHash").GetString()), call);
                 Assert.False(root.GetProperty("meta").TryGetProperty("binaryUnavailable", out _), call); // MCP Test is local

@@ -275,6 +275,16 @@
     {
       "method": "GetPageContent",
       "args": [
+        "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000292}",
+        "Basic"
+      ],
+      "file": "synthetic/two-authors-page-Basic.xml",
+      "source": "synthetic",
+      "note": "lines by two authors (MCP Test and Synthetic Author B), attributes split by CRLF and tabs, single quotes and spaces around '=', and CDATA holding attribute-like text, hand-written for the compact read (#292)"
+    },
+    {
+      "method": "GetPageContent",
+      "args": [
         "{A20A4FC1-E5F2-4154-ADC8-8A513656DFEE}{1}{E19478355080928453447520102198986629748415351}",
         "Basic"
       ],

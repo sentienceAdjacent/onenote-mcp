@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote" ID="{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000292}" name="Two authors" dateTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T10:00:00.000Z" pageLevel="1" lang="en-US">
+  <one:QuickStyleDef index="0" name="PageTitle" fontColor="automatic" highlightColor="automatic" font="Calibri Light" fontSize="20.0" spaceBefore="0.0" spaceAfter="0.0" />
+  <one:QuickStyleDef index="1" name="p" fontColor="automatic" highlightColor="automatic" font="Calibri" fontSize="11.0" spaceBefore="0.0" spaceAfter="0.0" />
+  <one:Title lang="en-US">
+    <one:OE author="MCP Test" authorInitials="MT" lastModifiedBy="MCP Test" lastModifiedByInitials="MT" creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000292}{10}{B0}" alignment="left" quickStyleIndex="0">
+      <one:T><![CDATA[Two authors &amp; a title]]></one:T>
+    </one:OE>
+  </one:Title>
+  <one:Outline author="MCP Test" authorInitials="MT" authorResolutionID="synthetic-a-resolution" lastModifiedBy="Synthetic Author B" lastModifiedByInitials="SB" lastModifiedByResolutionID="synthetic-b-resolution" lastModifiedTime="2026-12-07T10:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000292}{20}{B0}">
+    <one:Position x="36.0" y="86.4" z="0" />
+    <one:Size width="400.0" height="120.0" />
+    <one:OEChildren>
+      <one:OE author="MCP Test" authorInitials="MT" creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000292}{21}{B0}" alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A line by the first author. It quotes markup: <one:OE author="x" lastModifiedTime="2026-01-01T00:00:00.000Z" creationTime='y'>]]></one:T>
+      </one:OE>
+      <one:OE
+        author = 'Synthetic Author B'
+	authorInitials='SB'
+        authorResolutionID="synthetic-b-resolution"	lastModifiedBy="Synthetic Author B" lastModifiedByInitials="SB"
+        creationTime="2026-12-07T09:00:00.000Z"
+        lastModifiedTime  =  "2026-12-07T10:00:00.000Z"
+        objectID="{5E900000-0000-4000-8000-000000000292}{22}{B0}" alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A line by the second author &lt;b&gt; with entities kept, author="Synthetic Author B" in text]]></one:T>
+      </one:OE>
+      <one:OE creationTime="2026-12-07T00:00:00.000Z" lastModifiedTime="2026-12-07T00:00:00.000Z" objectID="{5E900000-0000-4000-8000-000000000292}{23}{B0}" alignment="left" quickStyleIndex="1">
+        <one:Table bordersVisible="true" lastModifiedTime="2026-12-07T10:00:00.000Z" author="MCP Test" authorInitials="MT" lastModifiedBy="Synthetic Author B" lastModifiedByInitials="SB" creationTime="2026-12-07T00:00:00.000Z">
+          <one:Columns>
+            <one:Column index="0" width="120.0" />
+          </one:Columns>
+          <one:Row lastModifiedTime="2026-12-07T10:00:00.000Z" author="Synthetic Author B" authorInitials="SB">
+            <one:Cell lastModifiedTime="2026-12-07T10:00:00.000Z" lastModifiedByInitials="SB">
+              <one:OEChildren>
+                <one:OE author="Synthetic Author B" authorInitials="SB" lastModifiedBy="MCP Test" lastModifiedByInitials="MT" creationTime="2026-12-07T09:30:00.000Z" lastModifiedTime="2026-12-07T09:45:00.000Z" objectID="{5E900000-0000-4000-8000-000000000292}{24}{B0}" alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[cell &amp; text]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE objectID="{5E900000-0000-4000-8000-000000000292}{25}{B0}" alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A line with no author attributes]]></one:T>
+      </one:OE>
+    </one:OEChildren>
+  </one:Outline>
+</one:Page>

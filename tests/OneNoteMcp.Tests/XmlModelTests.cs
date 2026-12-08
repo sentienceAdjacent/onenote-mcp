@@ -446,9 +446,23 @@ public sealed partial class XmlModelTests
             Assert.Equal("mcp-test", match.Groups["user"].Value);
         }
 
+        // The compact read's hand-written two-author page (#292) names a second, made-up author, and its CDATA quotes
+        // attribute-like text; every other fixture names only the test account.
+        var twoAuthors = file == "synthetic/two-authors-page-Basic.xml";
         foreach (Match match in AuthorAttribute().Matches(text))
         {
-            Assert.Equal(match.Groups["name"].Value.EndsWith("Initials", StringComparison.Ordinal) ? "MT" : "MCP Test", match.Groups["value"].Value);
+            var name = match.Groups["name"].Value;
+            var value = match.Groups["value"].Value;
+            if (twoAuthors)
+            {
+                string[] allowed = name.EndsWith("Initials", StringComparison.Ordinal) ? ["MT", "SB"]
+                    : name.EndsWith("ResolutionID", StringComparison.Ordinal) ? ["synthetic-a-resolution", "synthetic-b-resolution"]
+                    : ["MCP Test", "Synthetic Author B", "x"];
+                Assert.Contains(value, allowed);
+                continue;
+            }
+
+            Assert.Equal(name.EndsWith("Initials", StringComparison.Ordinal) ? "MT" : "MCP Test", value);
         }
     }
 
