@@ -246,6 +246,13 @@ public static class PageWriteScan
     /// <summary>
     /// The one scan behind <see cref="HtmlProblems"/> and <see cref="RefusedHtmlCauses"/>, so they can't drift: the count of
     /// new or changed HTMLBlocks, and the cause for each new or changed refused text, in document order.
+    /// <para>
+    /// Efficient page edits (spine AD-7, Q7 and Q8): a text on an OE with the same <c>objectID</c> as on the read is
+    /// unchanged when its HTML equals the read's exactly, or when both equal in <see cref="HtmlStopgap.ComparableText"/>'s
+    /// form (whitespace inside start tags, where both tag scans agree). A changed text is scanned with its OE's existing
+    /// <c>onenote:</c> links on the read (<see cref="HtmlStopgap.ReadHrefs"/>), which pass the link-form check only.
+    /// Without a read there is nothing unchanged and nothing existing.
+    /// </para>
     /// </summary>
     private static (int Blocks, List<HtmlRefusalCause> Refused) HtmlScan(string sentXml, string? readXml)
     {
@@ -255,11 +262,45 @@ public static class PageWriteScan
         var readBlocks = read?.Descendants(HtmlBlock).Select(BlockKey).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
         var blocks = sent.Descendants(HtmlBlock).Count(b => BlockKey(b) is not { } key || !readBlocks.Contains(key));
 
-        var readTexts = read?.Descendants(T).Select(TextKey).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
+        var readTexts = new HashSet<string>(StringComparer.Ordinal);
+        var readComparable = new HashSet<string>(StringComparer.Ordinal);
+        var readHrefs = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var t in read?.Descendants(T) ?? [])
+        {
+            if (OeId(t) is not { } id)
+            {
+                continue;
+            }
+
+            readTexts.Add(id + "\n" + t.Value);
+            if (HtmlStopgap.ComparableText(t.Value) is { } comparable)
+            {
+                readComparable.Add(id + "\n" + comparable);
+            }
+
+            if (HtmlStopgap.ReadHrefs(t.Value) is { Count: > 0 } hrefs)
+            {
+                if (!readHrefs.TryGetValue(id, out var set))
+                {
+                    readHrefs[id] = set = new HashSet<string>(StringComparer.Ordinal);
+                }
+
+                set.UnionWith(hrefs);
+            }
+        }
+
         var refused = new List<HtmlRefusalCause>();
         foreach (var t in sent.Descendants(T))
         {
-            if (HtmlStopgap.Refusal(t.Value) is { } cause && (TextKey(t) is not { } key || !readTexts.Contains(key)))
+            var id = OeId(t);
+            if (id is not null && (readTexts.Contains(id + "\n" + t.Value)
+                || (HtmlStopgap.ComparableText(t.Value) is { } comparable && readComparable.Contains(id + "\n" + comparable))))
+            {
+                continue; // unchanged on the same existing element
+            }
+
+            IReadOnlyCollection<string> existing = id is not null && readHrefs.TryGetValue(id, out var hrefs) ? hrefs : [];
+            if (HtmlStopgap.Refusal(t.Value, existing) is { } cause)
             {
                 refused.Add(cause);
             }
@@ -331,9 +372,9 @@ public static class PageWriteScan
     private static string? BlockKey(XElement block) =>
         NearestObjectId(block) is { } owner ? owner + "\n" + block.ToString(SaveOptions.DisableFormatting) : null;
 
-    /// <summary>A text's identity for the exemption: its OE's <c>objectID</c> and its text; null when the OE has none.</summary>
-    private static string? TextKey(XElement text) =>
-        text.Parent is { } oe && oe.Name == OE && (string?)oe.Attribute("objectID") is { Length: > 0 } id ? id + "\n" + text.Value : null;
+    /// <summary>The <c>objectID</c> of the OE a text sits in, its identity for the exemption; null when the OE has none.</summary>
+    private static string? OeId(XElement text) =>
+        text.Parent is { } oe && oe.Name == OE && (string?)oe.Attribute("objectID") is { Length: > 0 } id ? id : null;
 
     private static string? NearestObjectId(XElement element) =>
         element.Ancestors().Select(a => (string?)a.Attribute("objectID")).FirstOrDefault(id => !string.IsNullOrEmpty(id));

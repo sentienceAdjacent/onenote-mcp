@@ -163,12 +163,23 @@ internal static class HtmlStopgap
     /// Why the scan refuses <paramref name="text"/>: the first cause it hits, in the order the checks run, or null when it
     /// passes (GitHub #265). <see cref="IsRefused(string)"/> is exactly this being non-null.
     /// </summary>
-    public static HtmlRefusalCause? Refusal(string text)
+    public static HtmlRefusalCause? Refusal(string text) => Refusal(text, []);
+
+    /// <summary>
+    /// <see cref="Refusal(string)"/>, with the existing links of the text's OE (efficient page edits Q8, spine AD-7): the
+    /// raw <c>onenote:</c> href values <see cref="ReadHrefs"/> found in the same OE on the page as read. At text decoding
+    /// stage k, an href equal to one of them decoded k times (clamped to its last stage) skips the link-form part of the
+    /// allowlist, but is still refused for a hidden character (<see cref="HasHidden"/>) at any stage, as sent after
+    /// <see cref="TrimmedUrl"/> or fully percent-decoded, or for a value that doesn't stop percent-decoding. Every other
+    /// check applies as before. An empty collection is exactly <see cref="Refusal(string)"/>.
+    /// </summary>
+    public static HtmlRefusalCause? Refusal(string text, IReadOnlyCollection<string> existingHrefs)
     {
         ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(existingHrefs);
         try
         {
-            return RefusalOfText(text);
+            return RefusalOfText(text, existingHrefs);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -176,7 +187,119 @@ internal static class HtmlStopgap
         }
     }
 
-    private static HtmlRefusalCause? RefusalOfText(string text)
+    /// <summary>
+    /// <paramref name="text"/> (a <c>one:T</c>'s HTML) in the form the unchanged-text rule compares (efficient page edits
+    /// Q7, spine AD-7): inside each start tag, every run of whitespace (space, tab, CR, LF, form feed) outside a quoted
+    /// attribute value becomes one space. Text outside start tags, end tags and quoted values stay exactly as they are.
+    /// Null when the HTML5-style tokenizer and the plain tag scan don't find the same start tags at the same places (so a
+    /// quoted <c>&amp;gt;</c>, a comment or an equation makes the text compare only exactly), or when a scan times out.
+    /// For comparison only: the bytes sent are never changed.
+    /// </summary>
+    public static string? ComparableText(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        try
+        {
+            var tags = new List<(int Start, int End)>();
+            var quoted = new List<(int Start, int End)>();
+            Tokenize(text, startTags: tags, quotedValues: quoted);
+            var naive = NaiveTag.Matches(text).Select(m => (m.Index, m.Index + m.Length));
+            if (!tags.SequenceEqual(naive))
+            {
+                return null;
+            }
+
+            var collapsible = new bool[text.Length];
+            foreach (var (start, end) in tags)
+            {
+                Array.Fill(collapsible, true, start, end - start);
+            }
+
+            foreach (var (start, end) in quoted)
+            {
+                Array.Fill(collapsible, false, start, end - start);
+            }
+
+            var result = new System.Text.StringBuilder(text.Length);
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (!collapsible[i] || !IsSpace(text[i]))
+                {
+                    result.Append(text[i]);
+                    continue;
+                }
+
+                result.Append(' ');
+                while (i + 1 < text.Length && collapsible[i + 1] && IsSpace(text[i + 1]))
+                {
+                    i++;
+                }
+            }
+
+            return result.ToString();
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null; // no normalised match: the text compares only exactly
+        }
+    }
+
+    /// <summary>
+    /// The raw <c>href</c> values of the real <c>onenote:</c> links in <paramref name="text"/> as OneNote returned it
+    /// (efficient page edits Q8): each value of an <c>a</c> tag's href that, read as <see cref="TrimmedUrl"/> reads it,
+    /// starts with <c>onenote:</c>, found by one parse with no extra round of decoding of the text, and only when both
+    /// scans see it (as <see cref="ReadLinkTargets"/> does). Empty on a scan timeout: counting less only refuses more.
+    /// </summary>
+    public static IReadOnlyList<string> ReadHrefs(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        try
+        {
+            var tokenized = OneNoteHrefs(Tokenize(text));
+            var naive = OneNoteHrefs(NaiveTags(text));
+            return [.. tokenized.Where(naive.Contains).Distinct(StringComparer.Ordinal)];
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return [];
+        }
+
+        static List<string> OneNoteHrefs(IEnumerable<Tag> tags) =>
+            [.. tags.Where(t => t.Name.Equals("a", StringComparison.OrdinalIgnoreCase))
+                .SelectMany(t => t.Attributes)
+                .Where(a => a.Name.Equals("href", StringComparison.OrdinalIgnoreCase) && a.Value is not null && IsOneNoteHref(a.Value))
+                .Select(a => a.Value!)];
+    }
+
+    private static bool IsOneNoteHref(string value) => TrimmedUrl(value).StartsWith("onenote:", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly IReadOnlySet<string> NoHrefs = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The existing hrefs as they read at text decoding stage <paramref name="stage"/>: each raw value decoded that many
+    /// times, clamped to its last stage, kept only while it is still an <c>onenote:</c> link. A value that never stops
+    /// changing counts as nothing.
+    /// </summary>
+    private static IReadOnlySet<string> ExistingAt(IReadOnlyCollection<string> hrefs, int stage)
+    {
+        if (hrefs.Count == 0)
+        {
+            return NoHrefs;
+        }
+
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var href in hrefs)
+        {
+            if (Stages(href) is { } stages && stages[Math.Min(stage, stages.Count - 1)] is var value && IsOneNoteHref(value))
+            {
+                set.Add(value);
+            }
+        }
+
+        return set;
+    }
+
+    private static HtmlRefusalCause? RefusalOfText(string text, IReadOnlyCollection<string> existingHrefs)
     {
         // An entity left after the last stage is one .NET can't decode but an HTML5 parser may, into anything. Inside an
         // equation, MathML's invisible operators by name are read as their code points first (backlog 48).
@@ -187,14 +310,16 @@ internal static class HtmlStopgap
 
         // Backlog 48: OneNote's equations, checked against the MathML allowlist, are then scanned with their text in their
         // place and again with nothing there, so no tag, declaration or file: can straddle one.
-        foreach (var decoded in stages)
+        for (var k = 0; k < stages.Count; k++)
         {
+            var decoded = stages[k];
             if (WithoutEquations(decoded, keepText: true) is not { } withText)
             {
                 return HtmlRefusalCause.Equation;
             }
 
-            if ((RefusalOfStage(withText) ?? RefusalOfStage(WithoutEquations(decoded, keepText: false)!)) is { } cause)
+            var existing = ExistingAt(existingHrefs, k);
+            if ((RefusalOfStage(withText, existing) ?? RefusalOfStage(WithoutEquations(decoded, keepText: false)!, existing)) is { } cause)
             {
                 return cause;
             }
@@ -204,7 +329,7 @@ internal static class HtmlStopgap
     }
 
     /// <summary>The scan of one decoding stage, with its equations already checked and taken out.</summary>
-    private static HtmlRefusalCause? RefusalOfStage(string stage)
+    private static HtmlRefusalCause? RefusalOfStage(string stage, IReadOnlySet<string> existingHrefs)
     {
         if (MarkupDeclaration.IsMatch(stage))
         {
@@ -225,7 +350,7 @@ internal static class HtmlStopgap
         var naive = NaiveTags(stage).ToList();
         foreach (var tag in tokenized.Concat(naive))
         {
-            if (Refusal(tag) is { } cause)
+            if (Refusal(tag, existingHrefs) is { } cause)
             {
                 return cause;
             }
@@ -441,7 +566,7 @@ internal static class HtmlStopgap
             .Where(a => a.Name.Equals("href", StringComparison.OrdinalIgnoreCase) && a.Value is not null)
             .Sum(a => FileUrl.Count(a.Value!));
 
-    private static HtmlRefusalCause? Refusal(Tag tag)
+    private static HtmlRefusalCause? Refusal(Tag tag, IReadOnlySet<string> existingHrefs)
     {
         if (!AllowedTags.Contains(tag.Name))
         {
@@ -474,7 +599,15 @@ internal static class HtmlStopgap
                 return HtmlRefusalCause.Entity;
             }
 
-            if (isHref && stages.FirstOrDefault(v => !IsAllowedUrl(v)) is { } refusedUrl)
+            if (isHref && value is not null && existingHrefs.Contains(value))
+            {
+                // Efficient page edits Q8: an existing link passes the link-form part, never the hidden-character rule.
+                if (stages.Any(HasHiddenInLink))
+                {
+                    return HtmlRefusalCause.OneNoteLinkForm;
+                }
+            }
+            else if (isHref && stages.FirstOrDefault(v => !IsAllowedUrl(v)) is { } refusedUrl)
             {
                 return HrefRefusal(refusedUrl);
             }
@@ -504,6 +637,16 @@ internal static class HtmlStopgap
         }
 
         return url.StartsWith("onenote:", StringComparison.OrdinalIgnoreCase) ? HtmlRefusalCause.OneNoteLinkForm : HtmlRefusalCause.Link;
+    }
+
+    /// <summary>
+    /// True for an existing link's value (one stage) with a hidden character (<see cref="HasHidden"/>) after
+    /// <see cref="TrimmedUrl"/> or once fully percent-decoded, or that doesn't stop percent-decoding.
+    /// </summary>
+    private static bool HasHiddenInLink(string value)
+    {
+        var url = TrimmedUrl(value);
+        return HasHidden(url) || FullyDecoded(url) is not { } decoded || HasHidden(decoded);
     }
 
     /// <summary>An href as a browser reads it: tabs and newlines anywhere, and controls and spaces at either end, removed.</summary>
@@ -927,9 +1070,13 @@ internal static class HtmlStopgap
     /// Start tags as an HTML5 tokenizer sees them: comments (<c>&lt;!--</c> to <c>--&gt;</c> or <c>--!&gt;</c>) and
     /// bogus comments (<c>&lt;!</c>, <c>&lt;?</c>, <c>&lt;/</c> not followed by a letter) are skipped, attribute values
     /// may be quoted, and <c>/</c> separates attributes. A tag cut off at the end of the text still counts. The comments
-    /// skipped, as start and end indexes, go to <paramref name="comments"/> when it is given (backlog 48).
+    /// skipped, as start and end indexes, go to <paramref name="comments"/> when it is given (backlog 48). Each start tag's
+    /// span (from its <c>&amp;lt;</c> to after its <c>&amp;gt;</c>, or the end of the text) goes to <paramref name="startTags"/>,
+    /// and each quoted attribute value's span (inside its quotes) to <paramref name="quotedValues"/>, when given
+    /// (efficient page edits Q7).
     /// </summary>
-    private static List<Tag> Tokenize(string s, List<(int Start, int End)>? comments = null)
+    private static List<Tag> Tokenize(
+        string s, List<(int Start, int End)>? comments = null, List<(int Start, int End)>? startTags = null, List<(int Start, int End)>? quotedValues = null)
     {
         var tags = new List<Tag>();
         var n = s.Length;
@@ -959,6 +1106,7 @@ internal static class HtmlStopgap
             }
 
             var endTag = c == '/';
+            var tagStart = i;
             var j = endTag ? i + 2 : i + 1;
             if (!char.IsAsciiLetter(s[j]))
             {
@@ -1013,6 +1161,7 @@ internal static class HtmlStopgap
                         var quote = s[j];
                         var close = s.IndexOf(quote, j + 1);
                         value = close < 0 ? s[(j + 1)..] : s[(j + 1)..close];
+                        quotedValues?.Add((j + 1, close < 0 ? n : close));
                         j = close < 0 ? n : close + 1;
                     }
                     else
@@ -1034,6 +1183,7 @@ internal static class HtmlStopgap
             if (!endTag)
             {
                 tags.Add(new Tag(name, attributes));
+                startTags?.Add((tagStart, i));
             }
         }
 

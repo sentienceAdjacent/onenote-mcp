@@ -275,6 +275,16 @@
     {
       "method": "GetPageContent",
       "args": [
+        "{5E900000-0000-4000-8000-000000000001}{1}{E1900000000000000000000000000000000000000293}",
+        "Basic"
+      ],
+      "file": "synthetic/line-breaks-in-tags-Basic.xml",
+      "source": "synthetic",
+      "note": "an Outline whose span and a tags have a line break after the tag name (the form captured in nested-Basic.xml), one line holding the OneNote cloud link form with base-path, hand-written for the line-breaks-inside-tags story"
+    },
+    {
+      "method": "GetPageContent",
+      "args": [
         "{A20A4FC1-E5F2-4154-ADC8-8A513656DFEE}{1}{E19478355080928453447520102198986629748415351}",
         "Basic"
       ],
