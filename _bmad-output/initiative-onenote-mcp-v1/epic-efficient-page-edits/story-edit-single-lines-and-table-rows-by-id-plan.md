@@ -3,7 +3,7 @@ title: 'Edit single lines and table rows by ID (#295)'
 type: 'feature'
 ticket: '4'
 created: '2026-12-08'
-status: 'in-review'
+status: 'built'
 route: 'full'
 route_source: 'auto'
 baseline_revision: 'b447bdf1c64f82f44fd2031ac42027af82c07e1a'
@@ -57,6 +57,7 @@ context:
 - **D3 `replacedObjectIds`:** every element with an `objectID` at the same position whose ID changed in a rewritten Outline (OEs, tables, rows, cells), not table OEs only (spine AD-7, AD-9, AD-17 amended in this branch).
 - **D4 no basis:** an insert-only call with no basis gives no warning; with a `replace` or `remove`, the missing target hash is InvalidArgument.
 - **D5 smallest unit:** the Outline is the smallest unit sent; the tool description says lines in a touched Outline are marked as changed by the writing account. No stub-OE work here (see Notes).
+- **D6 minimal docs entries:** Phill kept the minimal README and guide entries the packaging tests require (one README row, one guide row, the write-tool count, the repacked guide-plugin copy), an exception to the Never line below; story 6 still writes the real guide text (Phill, 2026-12-08, via the team lead).
 
 </frozen-after-approval>
 
@@ -110,7 +111,7 @@ Pass 1 (quick lens, 2026-12-08): high 0, medium 1, low 3, false 1, maybe-false 0
 - medium / patch -- a fragment that passes the shape checks but fails the XSD gate gave positions in XML the caller never saw, with no userAction. `UpdatePageElementsWrite.Validate` now adds `SchemaUserAction` (the server built the XML from the edits; what to check in each xml); test `AFragmentTheSchemaRefusesWhereItGoes_IsInvalidXml_PointingAtTheEdits`.
 - low / patch -- the tool description named only table OEs in `meta.replacedObjectIds`; now every element whose ID changed (OEs, tables, rows, cells), as D3.
 - low / patch -- spine AD-7 "Which XML each check reads" said step 1 scans the sent fragments; the approved plan's Design Notes scan the page rebuilt from step 1's read (same outcome, no second scanner). The spine sentence now says what the code does.
-- intent_gap (open, for Phill) -- the frozen Never line "no guide, README or site edits (story 6)" conflicts with the packaging tests (`PluginPackagingTests.GuideSkill_MentionsEveryContractTool`, `Readme_NamesEveryContractTool`, `GuidePluginTests`), which fail for any contract tool the README and guide don't name. The build added the minimal entries (one README row, one guide row, the write-tool count, the packed guide-plugin copy). Not reverted: the only alternative is a failing suite. Needs Phill's call: keep the minimal entries, or another route.
+- intent_gap (resolved: Phill kept the entries, 2026-12-08, D6) -- the frozen Never line "no guide, README or site edits (story 6)" conflicts with the packaging tests (`PluginPackagingTests.GuideSkill_MentionsEveryContractTool`, `Readme_NamesEveryContractTool`, `GuidePluginTests`), which fail for any contract tool the README and guide don't name. The build added the minimal entries (one README row, one guide row, the write-tool count, the packed guide-plugin copy). Not reverted: the only alternative is a failing suite. Needs Phill's call: keep the minimal entries, or another route.
 
 ## Design Notes
 
