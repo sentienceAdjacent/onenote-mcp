@@ -1,0 +1,459 @@
+---
+// The report form (story 5). The page is static; the browser asks the Worker whether the form is open and which
+// Turnstile site key to use, so one build serves production and previews.
+// - Pre-filled values come from after the # in the address: they stay in the browser until Send.
+// - Nothing is sent until the person presses Send.
+// - User text and server answers are written with textContent only, never innerHTML.
+// Caps match worker/src/submit.ts CAPS.
+interface Props {
+  /** GitHub's issue forms, for when the form is paused or the Worker can't be reached. */
+  githubUrl: string;
+}
+const { githubUrl } = Astro.props;
+---
+
+<div class="report-form" data-github-url={githubUrl}>
+  <p class="report-form-state" role="status">Loading the form…</p>
+  <ul class="report-form-notes" hidden></ul>
+
+  <form class="report-form-fields" novalidate>
+    <fieldset class="report-form-kind">
+      <legend>What are you sending?</legend>
+      <label><input type="radio" name="kind" value="bug" checked /> A bug: something isn't working as it should</label>
+      <label><input type="radio" name="kind" value="request" /> A request: something new, or something to work differently</label>
+    </fieldset>
+
+    <div class="report-form-field">
+      <label for="report-title">Title</label>
+      <p class="report-form-hint">One line that sums it up.</p>
+      <input id="report-title" name="title" type="text" maxlength="120" data-cap="120" required autocomplete="off" />
+      <p class="report-form-count" aria-live="polite"></p>
+    </div>
+
+    <div class="report-form-field">
+      <label for="report-body" class="report-form-body-label">What happened?</label>
+      <p class="report-form-hint report-form-body-hint">What did you ask Claude to do, what did you expect, and what happened instead? Include any error message, with private details removed.</p>
+      <textarea id="report-body" name="body" rows="8" maxlength="5000" data-cap="5000" required></textarea>
+      <p class="report-form-count" aria-live="polite"></p>
+    </div>
+
+    <div class="report-form-field report-form-steps">
+      <label for="report-steps">Steps to make it happen again (optional)</label>
+      <p class="report-form-hint">If you know them, the steps that lead to the problem.</p>
+      <textarea id="report-steps" name="steps" rows="5" maxlength="3000" data-cap="3000"></textarea>
+      <p class="report-form-count" aria-live="polite"></p>
+    </div>
+
+    <div class="report-form-field">
+      <label for="report-version">Version (optional)</label>
+      <p class="report-form-hint">The version of the OneNote tool you're using, if you know it, for example 0.12.0-rc.1.</p>
+      <input id="report-version" name="version" type="text" maxlength="40" data-cap="40" autocomplete="off" />
+      <p class="report-form-count" aria-live="polite"></p>
+    </div>
+
+    <div class="report-form-field">
+      <label for="report-name">Name or handle for credit (optional)</label>
+      <p class="report-form-hint">Shown publicly with your report. Leave it blank if you don't want a name shown.</p>
+      <input id="report-name" name="name" type="text" maxlength="60" data-cap="60" autocomplete="off" />
+      <p class="report-form-count" aria-live="polite"></p>
+    </div>
+
+    <div class="report-form-check"></div>
+    <p class="report-form-message" role="alert" hidden></p>
+    <p><button type="submit" class="report-form-send" disabled>Send</button></p>
+  </form>
+
+  <section class="report-form-result" hidden tabindex="-1">
+    <h2 class="report-form-result-heading"></h2>
+    <p class="report-form-result-text"></p>
+    <ul class="report-form-result-links"></ul>
+    <div class="report-form-preview" hidden>
+      <p class="report-form-preview-title"></p>
+      <p class="report-form-preview-labels"></p>
+      <pre class="report-form-preview-body"></pre>
+    </div>
+  </section>
+</div>
+
+<script>
+  type Kind = 'bug' | 'request';
+  type FormState = { open?: boolean; siteKey?: string; dryRun?: boolean };
+  type Turnstile = {
+    render: (container: HTMLElement, options: Record<string, unknown>) => string;
+    reset: (widgetId?: string) => void;
+  };
+
+  const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+  const FIELDS = ['title', 'body', 'steps', 'version', 'name'] as const;
+  type Field = (typeof FIELDS)[number];
+  const FIELD_NAMES: Record<Field, string> = {
+    title: 'title',
+    body: 'description',
+    steps: 'steps',
+    version: 'version',
+    name: 'name',
+  };
+
+  function link(href: string, text: string): HTMLAnchorElement {
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = text;
+    return a;
+  }
+
+  function loadTurnstile(): Promise<Turnstile> {
+    const existing = (window as unknown as { turnstile?: Turnstile }).turnstile;
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = TURNSTILE_SRC;
+      script.async = true;
+      script.addEventListener('load', () => {
+        const loaded = (window as unknown as { turnstile?: Turnstile }).turnstile;
+        if (loaded) resolve(loaded);
+        else reject(new Error('turnstile missing'));
+      });
+      script.addEventListener('error', () => reject(new Error('turnstile failed to load')));
+      document.head.append(script);
+    });
+  }
+
+  function setup(root: HTMLElement) {
+    const githubUrl = root.dataset.githubUrl ?? '';
+    const state = root.querySelector<HTMLElement>('.report-form-state')!;
+    const notes = root.querySelector<HTMLUListElement>('.report-form-notes')!;
+    const form = root.querySelector<HTMLFormElement>('.report-form-fields')!;
+    const check = root.querySelector<HTMLElement>('.report-form-check')!;
+    const message = root.querySelector<HTMLElement>('.report-form-message')!;
+    const send = root.querySelector<HTMLButtonElement>('.report-form-send')!;
+    const stepsBlock = root.querySelector<HTMLElement>('.report-form-steps')!;
+    const bodyLabel = root.querySelector<HTMLElement>('.report-form-body-label')!;
+    const bodyHint = root.querySelector<HTMLElement>('.report-form-body-hint')!;
+    const result = root.querySelector<HTMLElement>('.report-form-result')!;
+    const inputs = Object.fromEntries(
+      FIELDS.map((f) => [f, form.elements.namedItem(f) as HTMLInputElement | HTMLTextAreaElement]),
+    ) as Record<Field, HTMLInputElement | HTMLTextAreaElement>;
+
+    let open = false;
+    let token = '';
+    let sending = false;
+    let turnstile: Turnstile | null = null;
+    let widgetId: string | undefined;
+
+    const kind = (): Kind => ((form.elements.namedItem('kind') as RadioNodeList).value === 'request' ? 'request' : 'bug');
+
+    function cap(input: HTMLInputElement | HTMLTextAreaElement): number {
+      return Number(input.dataset.cap ?? '0');
+    }
+
+    function count(input: HTMLInputElement | HTMLTextAreaElement) {
+      const counter = input.parentElement?.querySelector<HTMLElement>('.report-form-count');
+      if (counter) counter.textContent = input.value.length + ' / ' + cap(input);
+    }
+
+    function ready(): boolean {
+      return inputs.title.value.trim() !== '' && inputs.body.value.trim() !== '';
+    }
+
+    function update() {
+      const isBug = kind() === 'bug';
+      stepsBlock.hidden = !isBug;
+      bodyLabel.textContent = isBug ? 'What happened?' : 'What would you like?';
+      bodyHint.textContent = isBug
+        ? 'What did you ask Claude to do, what did you expect, and what happened instead? Include any error message, with private details removed.'
+        : 'What would you like Claude to be able to do with OneNote, and why would it help you?';
+      send.disabled = !open || sending || token === '' || !ready();
+      send.textContent = sending ? 'Sending…' : 'Send';
+    }
+
+    function say(text: string, extra?: Node) {
+      message.textContent = text;
+      if (extra) message.append(' ', extra);
+      message.hidden = false;
+    }
+
+    function note(text: string) {
+      const li = document.createElement('li');
+      li.textContent = text;
+      notes.append(li);
+      notes.hidden = false;
+    }
+
+    /** Values from after the # (never sent to a server). Over-cap values are cut, with a note. */
+    function prefill() {
+      const hash = window.location.hash.replace(/^#/, '');
+      if (hash === '') return;
+      let params: URLSearchParams;
+      try {
+        params = new URLSearchParams(hash);
+      } catch {
+        return;
+      }
+      const k = params.get('kind');
+      if (k === 'bug' || k === 'request') {
+        (form.querySelector<HTMLInputElement>('input[name="kind"][value="' + k + '"]')!).checked = true;
+      }
+      let filled = false;
+      for (const field of FIELDS) {
+        const value = params.get(field);
+        if (value === null) continue;
+        const input = inputs[field];
+        const limit = cap(input);
+        input.value = value.length > limit ? value.slice(0, limit) : value;
+        if (value.length > limit) {
+          note('The ' + FIELD_NAMES[field] + ' in the link was longer than ' + limit + ' characters, so it was cut. Check its end before you send.');
+        }
+        filled = true;
+      }
+      if (filled || k === 'bug' || k === 'request') {
+        note('This form was filled in from a link. Read every field before you send: nothing is sent until you press Send.');
+      }
+      if (kind() === 'request' && inputs.steps.value !== '') {
+        note('Steps are only for bugs, so they won\'t be sent with a request.');
+      }
+    }
+
+    function paused(text: string) {
+      open = false;
+      state.textContent = text + ' ';
+      state.append(link(githubUrl, 'Use GitHub\'s issue forms instead'), ' (needs a GitHub account).');
+      update();
+    }
+
+    function newCheck() {
+      token = '';
+      if (turnstile && widgetId !== undefined) {
+        try {
+          turnstile.reset(widgetId);
+        } catch {
+          // The check shows again when the page is reloaded.
+        }
+      }
+      update();
+    }
+
+    async function start() {
+      let formState: FormState;
+      try {
+        const response = await fetch('/api/form');
+        if (!response.ok) throw new Error('status ' + response.status);
+        formState = (await response.json()) as FormState;
+      } catch {
+        paused("The form can't be reached right now.");
+        return;
+      }
+      if (formState.open !== true || typeof formState.siteKey !== 'string' || formState.siteKey === '') {
+        paused('Reports from this site are paused for now.');
+        return;
+      }
+      open = true;
+      state.textContent = formState.dryRun
+        ? 'Test mode: this is a preview of the site. Sending shows the report it would file, and nothing goes to GitHub.'
+        : 'Fill in the form, pass the check, and press Send.';
+      try {
+        turnstile = await loadTurnstile();
+        widgetId = turnstile.render(check, {
+          sitekey: formState.siteKey,
+          action: 'report',
+          callback: (t: string) => {
+            token = t;
+            update();
+          },
+          'expired-callback': () => {
+            token = '';
+            update();
+          },
+          'error-callback': () => {
+            token = '';
+            update();
+          },
+        });
+      } catch {
+        paused("The check that keeps out spam can't load right now.");
+        return;
+      }
+      update();
+    }
+
+    function payload(): Record<string, string> {
+      const k = kind();
+      const data: Record<string, string> = { kind: k, token };
+      for (const field of FIELDS) {
+        if (field === 'steps' && k !== 'bug') continue;
+        data[field] = inputs[field].value;
+      }
+      return data;
+    }
+
+    function showResult(heading: string, text: string, links: [string, string][]) {
+      result.querySelector('.report-form-result-heading')!.textContent = heading;
+      result.querySelector('.report-form-result-text')!.textContent = text;
+      const list = result.querySelector<HTMLUListElement>('.report-form-result-links')!;
+      list.replaceChildren();
+      for (const [href, label] of links) {
+        const li = document.createElement('li');
+        li.append(link(href, label));
+        list.append(li);
+      }
+      result.hidden = false;
+    }
+
+    async function submit(event: Event) {
+      event.preventDefault();
+      if (send.disabled || sending) return;
+      sending = true;
+      message.hidden = true;
+      result.hidden = true;
+      result.querySelector<HTMLElement>('.report-form-preview')!.hidden = true;
+      update();
+      let response: Response;
+      let data: Record<string, unknown> = {};
+      try {
+        response = await fetch('/api/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload()),
+        });
+        try {
+          data = (await response.json()) as Record<string, unknown>;
+        } catch {
+          data = {};
+        }
+      } catch {
+        sending = false;
+        say("We couldn't reach the site, so your report wasn't sent. Your text is still here: pass the check again and press Send.");
+        newCheck();
+        return;
+      }
+      sending = false;
+
+      if (response.status === 201 && typeof data.number === 'number') {
+        const number = data.number;
+        // A reload must not refill the form from the pre-filled link.
+        history.replaceState(history.state, '', window.location.pathname + window.location.search);
+        form.hidden = true;
+        notes.hidden = true;
+        state.hidden = true;
+        const links: [string, string][] = [['/report/' + number + '/', 'Your report\'s page on this site (bookmark it to check back)']];
+        if (typeof data.issueUrl === 'string' && data.issueUrl.startsWith('https://github.com/')) {
+          links.push([data.issueUrl, 'Your report on GitHub']);
+        }
+        showResult('Thanks, your report was sent', 'It is report #' + number + '. Replies from the maintainer show on its page.', links);
+        result.focus();
+        return;
+      }
+
+      if (response.status === 200 && data.dryRun === true) {
+        const preview = result.querySelector<HTMLElement>('.report-form-preview')!;
+        preview.querySelector('.report-form-preview-title')!.textContent = 'Title: ' + String(data.title ?? '');
+        preview.querySelector('.report-form-preview-labels')!.textContent =
+          'Labels: ' + (Array.isArray(data.labels) ? data.labels.map(String).join(', ') : '');
+        preview.querySelector('.report-form-preview-body')!.textContent = String(data.body ?? '');
+        preview.hidden = false;
+        showResult('Test mode: nothing was sent', 'This is the report the live site would file on GitHub.', []);
+        newCheck();
+        return;
+      }
+
+      const error = typeof data.error === 'string' ? data.error : '';
+      if (error === 'invalid' && typeof data.field === 'string') {
+        const field = data.field as Field | 'kind' | 'token';
+        if (field === 'token') say('The check needs doing again. Pass it and press Send.');
+        else if (field === 'kind') say('Choose whether this is a bug or a request.');
+        else say('Check the ' + (FIELD_NAMES[field as Field] ?? field) + ' field: it is empty or too long.');
+        inputs[field as Field]?.focus();
+      } else if (response.status === 413 || error === 'invalid') {
+        say('The report is too long or could not be read. Shorten it and try again.');
+      } else if (error === 'check-failed') {
+        say("The check didn't pass, so your report wasn't sent. Your text is still here: pass the new check and press Send.");
+      } else if (error === 'check-unavailable') {
+        say("The check couldn't be completed right now, so your report wasn't sent. Your text is still here: pass the new check and press Send.");
+      } else if (error === 'not-sent') {
+        say("Your report wasn't sent: GitHub didn't take it. Your text is still here: pass the new check and press Send, or try again later.");
+      } else if (error === 'duplicate') {
+        say('This report was just sent. Wait a minute before sending the same report again.');
+      } else if (error === 'too-many') {
+        say('Too many reports from here just now. Wait a minute and try again.');
+      } else if (error === 'paused') {
+        say('Reports from this site have just been paused. Your text is still here, so you can copy it to', link(githubUrl, "GitHub's issue forms"));
+        open = false;
+      } else if (error === 'forbidden') {
+        say('This form only sends from its own page. Reload the page and try again.');
+      } else {
+        say("Your report wasn't sent. Your text is still here: try again in a moment, or use", link(githubUrl, "GitHub's issue forms"));
+      }
+      newCheck();
+    }
+
+    for (const field of FIELDS) {
+      const input = inputs[field];
+      input.addEventListener('input', () => {
+        count(input);
+        update();
+      });
+    }
+    form.addEventListener('change', update);
+    form.addEventListener('submit', (event) => void submit(event));
+
+    prefill();
+    for (const field of FIELDS) count(inputs[field]);
+    update();
+    void start();
+  }
+
+  document.querySelectorAll<HTMLElement>('.report-form').forEach(setup);
+</script>
+
+<style>
+  .report-form-fields fieldset {
+    border: 0;
+    padding: 0;
+  }
+  .report-form-kind label {
+    display: block;
+  }
+  .report-form-field label {
+    display: block;
+    font-weight: 600;
+  }
+  .report-form-field input,
+  .report-form-field textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 0.4rem 0.5rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.25rem;
+    background: var(--sl-color-black);
+    color: var(--sl-color-white);
+  }
+  .report-form-hint,
+  .report-form-count {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    margin: 0.25rem 0;
+  }
+  .report-form-count {
+    text-align: right;
+  }
+  .report-form-send {
+    font: inherit;
+    padding: 0.5rem 1.5rem;
+    border-radius: 0.25rem;
+    border: 0;
+    background: var(--sl-color-accent);
+    color: var(--sl-color-black);
+    cursor: pointer;
+  }
+  .report-form-send:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .report-form-message {
+    font-weight: 600;
+  }
+  .report-form-preview-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+</style>

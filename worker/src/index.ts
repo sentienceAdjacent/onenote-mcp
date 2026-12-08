@@ -3,6 +3,7 @@ import { cached, defaultCache, isOutage, MissingCredentialsError, type CacheDeps
 import { GitHubError, getInstallationToken } from './github-app';
 import { backlogRows, bugsRows, getReport, listOpenIssues } from './issues';
 import { newestBundle } from './releases';
+import { formState, submit } from './submit';
 
 function json(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -124,6 +125,14 @@ export default {
     if (url.pathname.startsWith('/api/report/')) {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, { Allow: 'GET' });
       return report(url, env);
+    }
+    if (url.pathname === '/api/form') {
+      if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, { Allow: 'GET' });
+      return json(formState(env));
+    }
+    if (url.pathname === '/api/submit') {
+      // submit() answers 405 for anything but POST.
+      return submit(request, env, { token: () => token(env), cache: defaultCache() });
     }
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return json({ error: 'not found' }, 404);
     // /report/<anything> is one static page; its script reads the number from the address.

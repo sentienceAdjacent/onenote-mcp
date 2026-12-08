@@ -109,6 +109,25 @@ Give the person these steps, in this order. Purge comes before removal, because 
 There are two ways to report:
 
 - **If you have GitHub access**, file the issue yourself: with `gh issue create --repo sentienceAdjacent/onenote-mcp`, using the label `bug` or `request`, or through the repo's [issue forms](https://github.com/sentienceAdjacent/onenote-mcp/issues/new/choose). Say which app and which release of OneNote MCP you used.
-- **Otherwise**, draft the report, show it to the person, and give them the address of the site's [report form](/send-a-report/) (https://onenote-com-mcp.sentienceadjacent.com/send-a-report/). They read it, paste it in, pass the check and send it. Never send it for them.
+- **Otherwise**, draft the report, show it to the person, and give them a link to the site's [report form](/send-a-report/) that fills it in. They read it, pass the check and press Send. Never send it for them: the form never sends by itself.
+
+### The pre-filled link
+
+Start from `https://onenote-com-mcp.sentienceadjacent.com/send-a-report/#` and add the fields after the `#` as `name=value` pairs joined with `&`. URL-encode each value (as `encodeURIComponent` does: a space is `%20`, a line break `%0A`, `&` is `%26`).
+
+| Field | What it holds | Limit |
+|---|---|---|
+| `kind` | `bug` or `request`. Any other value is ignored. | |
+| `title` | One line that sums it up. | 120 characters |
+| `body` | For a bug, what happened; for a request, what they'd like and why. | 5,000 characters |
+| `steps` | Bugs only: the steps that make it happen again. | 3,000 characters |
+| `version` | The OneNote MCP version, if known. | 40 characters |
+| `name` | A name or handle for public credit, only if the person wants one. | 60 characters |
+
+Every field is optional in the link; the person fills in the rest. A value over its limit is cut, and the form says so. For example (made-up values):
+
+`https://onenote-com-mcp.sentienceadjacent.com/send-a-report/#kind=bug&title=Search%20misses%20a%20new%20page&body=I%20asked%20Claude%20to%20find%20a%20page%20I%20made%20today%20and%20it%20found%20nothing.&version=0.12.0`
+
+The values stay after the `#`, so the browser never sends them to a server until the person presses Send. Like any report, the link must hold **no note content**: the person reads every field, and the report goes public when they send it.
 
 See the [open bugs](/bugs/) first: it may already be reported.

@@ -1,6 +1,6 @@
 // The docs site Worker: serves ../site/dist and answers /api/*.
-// Secrets (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY) are set in Cloudflare,
-// never here. See the story plan's owner steps.
+// Secrets (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY, TURNSTILE_SITE_KEY,
+// TURNSTILE_SECRET, and REPORTS_PAUSED when the form is switched off) are set in Cloudflare, never here. See the story plan's owner steps.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "onenote-com-mcp",
@@ -19,8 +19,19 @@
   // Last good answers and report records. No id on purpose: `wrangler deploy` creates the namespace and later
   // deploys reuse it, so no namespace ID is ever committed. Not in "previews": previews run without KV.
   "kv_namespaces": [{ "binding": "SITE_KV" }],
+  // Best-effort per-address limit for the report form: 3 sends a minute. namespace_id is a number we choose,
+  // not an account value. If the first deploy rejects it, drop it: the form still has Turnstile and the
+  // duplicate rule.
+  "ratelimits": [{ "name": "SUBMIT_LIMITER", "namespace_id": "1001", "simple": { "limit": 3, "period": 60 } }],
   // Previews don't inherit vars or secrets. Preview secrets: wrangler preview base-config secret put NAME.
   "previews": {
-    "vars": { "GITHUB_REPO": "sentienceAdjacent/onenote-mcp" }
+    // Previews run the report form in dry run, with Turnstile's published always-pass test pair: the form
+    // checks everything and shows the issue it would file, and never calls GitHub. Never set these in "vars".
+    "vars": {
+      "GITHUB_REPO": "sentienceAdjacent/onenote-mcp",
+      "SUBMIT_DRY_RUN": "true",
+      "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+      "TURNSTILE_SECRET": "1x0000000000000000000000000000000AA"
+    }
   }
 }
