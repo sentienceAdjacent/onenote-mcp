@@ -140,3 +140,9 @@ Checks after the patches: `npx vitest run` 175/175, `npx tsc --noEmit` clean, `n
 - Production after merge: one real test report arrives labelled `from-site` plus its kind, from the App's bot, and opens on its `/report/<n>` page; a second identical send within a minute is refused.
 - A pre-filled link (made-up values) opens the form filled, with a note on any cut field, and sends nothing until Send.
 - The first deploy shows whether the rate-limiting binding is accepted; if not, drop it (Decisions).
+
+## Production check, 2026-12-08 (Phill)
+
+- A real test report sent from the live form was filed as a GitHub issue with the labels `from-site` and `bug`.
+- A second identical send right after was refused as a duplicate.
+- Phill: "worked, looks good". The test issue was then deleted.
