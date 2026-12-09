@@ -21,7 +21,7 @@ Claude lists the notebooks open in OneNote.
 
 Claude searches your notebooks, reads the page it finds and tells you the date. It also tells you that search results may be incomplete: a page written in the last little while may not show up yet (see [Good to know](#good-to-know)).
 
-> "Which page am I looking at? Give me the gist."
+> "Which OneNote page am I looking at? Give me the gist."
 
 Claude names the page OneNote is showing and sums it up. It only looks when you ask.
 
@@ -81,7 +81,7 @@ Claude saves the PDF in your **Documents\OneNote Exports** folder and tells you 
 
 > "Give me a link to my Packing list page."
 
-Claude gives you a link. Clicking it opens the page in OneNote.
+Claude gives you a link to the page and offers to show the page in OneNote for you.
 
 ## OneNote's window
 
@@ -102,8 +102,9 @@ Claude asks OneNote to sync the notebook and tells you it asked. OneNote doesn't
 ## Good to know
 
 - **Search can lag.** A page written in the last little while may not turn up in a search yet. Claude tells you its results may be incomplete, so a page it didn't find may still be there.
+- **The first search after you start Claude can take up to a minute** while it reads your notebooks in the background. After that, searches are quick.
 - **Most changes can be undone.** A copy is saved before every change and delete, and kept for 30 days. See [Undo and recovery](/undo-and-recovery/).
 - **Exports land in Documents\OneNote Exports** unless you've set up other folders.
 - **Some things it can't do**, like deleting a notebook or an image. See [Features and limits](/features-and-limits/).
 
-**Tried in:** _to be filled in from the live run (app and release) before this page is published._
+**Tried in:** the Claude desktop app with OneNote MCP 0.14.0-rc.4, December 2026.

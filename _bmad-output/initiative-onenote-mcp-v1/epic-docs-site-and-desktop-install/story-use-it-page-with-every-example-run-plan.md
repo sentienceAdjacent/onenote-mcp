@@ -60,7 +60,7 @@ context: ['{project-root}/docs/superpowers/specs/2026-12-04-docs-site-design.md'
 
 **Execution:**
 - [x] `site/src/content/docs/use-it.md` -- write the page: a short intro (ask in plain words; reading needs no permission; the first change to a notebook asks); groups below, each example as a quoted request plus one line on what happens; a "Good to know" list (search can lag, a change can be undone, exports land in Documents\OneNote Exports); a closing "Tried in" line with app and version from the run -- the page the ticket asks for.
-- [ ] This plan, Implementation Notes -- the live-run table: example, app, version, tools seen, result, change made -- the Verify evidence.
+- [x] This plan, Implementation Notes -- the live-run table: example, app, version, tools seen, result, change made -- the Verify evidence.
 
 Examples (request · tools it should use · what to check):
 
@@ -126,6 +126,21 @@ Live run, 2026-12-08 (Phill, Claude desktop app, 0.14.0-rc.1 .mcpb, seed in the 
 | 16 | Desktop | 0.14.0-rc.1 | navigate_to | as the page says |  |
 | 17 | Desktop | 0.14.0-rc.1 | quick_filing (11 s, user picked Home), create_page, update_page_content | as the page says |  |
 | 18 | Desktop | 0.14.0-rc.1 | sync_hierarchy | as the page says ("asked", not "done"); run said MCP Test Cloud for Family |  |
+
+Re-runs in fresh chats (Phill, Claude desktop app):
+
+| # | Version | Result | Change made |
+|---|---------|--------|-------------|
+| 2, 4, 11, 15 | 0.14.0-rc.2 | 4, 11 as the page says; 2 right but the first search slow; 15 link shown as a web link | #316 (search in one call, link wording), #317 (cache fill at startup) |
+| 2 | 0.14.0-rc.4 | right page and date; first search 44 s (cache fill still running); after a restart and the fill finishing, 0.45 s with every page from the cache | #333 (faster fill); page: "Good to know" says the first search can take up to a minute |
+| 3 | 0.14.0-rc.4 | Claude first reached for a browser tool; named the page and summed it up once asked about OneNote | request now says "Which OneNote page am I looking at?" |
+| 4 | 0.14.0-rc.4 | as the page says (fresh chat, summary page in Garden Plans) |  |
+| 6 | 0.14.0-rc.4 | as the page says; Claude asked which of two Packing lists |  |
+| 10 | 0.14.0-rc.4 | as the page says (already renamed in an earlier run) |  |
+| 11 | 0.14.0-rc.4 | as the page says; Claude asked before copying again |  |
+| 15 | 0.14.0-rc.4 | a clickable link plus the offer to show the page in OneNote | page wording updated to match |
+
+Claude Code runs of 4 and 14: not done yet; the "Tried in" line names only the desktop app.
 
 ## Plan Change Log
 
