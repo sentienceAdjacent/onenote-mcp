@@ -21,14 +21,12 @@ public sealed class ListJournalTool(ToolRunner runner, ListJournalUseCase useCas
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "Read-only. Lists recovery-journal entries (the snapshots taken before writes and deletes), newest first, in meta.journalEntries. Use it when a write's meta.journalEntryId is lost: pass the page's ID as objectId, or a time range. It returns no page content and changes nothing. "
-        + "Each entry: {entryId, operation (the tool that wrote), operationClass, snapshotKind, objectId, notebookName, parentNamePath, takenAtUtc, binaryComplete, recycleBinId?, and title or titleHidden}. Only an entry with snapshotKind page can be restored, with restore_from_journal(entryId). "
-        + "title (cut to 1,000 characters; empty for an untitled entry) is shown only when the entry's section is found unprotected in an open notebook now; otherwise titleHidden is protectedSection (password-protected at the snapshot or now) or notChecked (the notebook isn't open, the section wasn't found, or OneNote couldn't be read: warning titlesNotChecked). "
-        + "Entries of sections that are password-protected, at the snapshot or now, are never listed unless the user's read grant for that section is held, and nothing says when some aren't; nor are entry files that can't be read. It never opens a dialog. "
-        + "A list that was cut (limit, or size) has the warning moreEntries, and one that ran out of time has journalScanStopped, whose advice gives the endTime to call again with, when there is one. "
-        + "Entries are kept for 30 days by default. "
-        + "Success: {ok:true, meta:{correlationId, journalEntries}, warnings:[{code, message, userAction?}]}. "
-        + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
+        "Read-only. "
+        + "Lists recovery-journal entries (snapshots taken before writes and deletes), newest first, in meta.journalEntries; no page content. "
+        + "Use it when a write's meta.journalEntryId is lost: pass the page's ID as objectId, or a time range. "
+        + "Only an entry with snapshotKind page can be restored, with restore_from_journal(entryId). "
+        + "Entries of password-protected sections are listed only with the user's read grant, and a title that may not be shown is titleHidden. "
+        + "Warnings moreEntries and journalScanStopped mean the list was cut.")]
     public Task<CallToolResult> ListJournal(
         [Description("Only entries whose objectId, recycleBinId or parent section (or other parent) is exactly this OneNote ID. IDs change when a notebook is reopened, so an older entry may hold another one; then use a time range. Leave empty for any.")] string objectId = "",
         [Description("Only entries taken at or after this UTC ISO 8601 date and time, such as 2026-11-29T14:30:00Z. Leave empty for no start.")] string startTime = "",

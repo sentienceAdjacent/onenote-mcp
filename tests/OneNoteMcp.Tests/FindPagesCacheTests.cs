@@ -100,7 +100,7 @@ public sealed class FindPagesCacheTests
     public async Task KnownGap_TextChangedButLastModifiedTimeDidNot_MatchesTheCachedText()
     {
         // Spike 1: a page edited through COM while it isn't open in OneNote keeps its lastModifiedTime. The cache then
-        // answers with the old text (documented in the README and find_pages' description; cacheMaxMB 0 avoids it).
+        // answers with the old text (documented in the README; cacheMaxMB 0 avoids it).
         var gateway = Notebook(("a", T1, "old words"));
         var (useCase, _) = WithCache(gateway);
         await Search(useCase, "old");

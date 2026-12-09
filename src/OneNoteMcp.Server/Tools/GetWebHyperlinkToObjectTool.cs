@@ -22,11 +22,11 @@ public sealed class GetWebHyperlinkToObjectTool(ToolRunner runner, GetWebHyperli
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "Read-only. Returns, in meta.link, a web (https) link to a notebook, section group, section or page, or to one object on a page, for notebooks stored on OneDrive or SharePoint. Call it when the user asks for a web link or a link to share, and, in the Claude desktop app's chat (where a onenote: link can't be clicked), whenever the user asks for a link, offering there too to open the page in OneNote with navigate_to; elsewhere, for \"a link\" give get_hyperlink_to_object's. It does not open the link. "
-        + "For a notebook stored only on this computer, meta.link is the empty string and a warning with code webLinkUnavailable is added. "
-        + "A page (or an object on a page) in a password-protected section needs the user's read grant: the user may be shown a dialog to grant it, and without a grant the call fails with ReadNotGranted, whose userAction says how the user grants it (you can't grant it yourself). "
-        + "Success: {ok:true, meta:{correlationId, link}, warnings:[{code, message, userAction?}]}. "
-        + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
+        "Read-only. "
+        + "Returns in meta.link a web (https) link to an object in a OneDrive or SharePoint notebook; it doesn't open it. "
+        + "Call it when the user asks for a web link or a link to share, and, in the Claude desktop app's chat (where a onenote: link can't be clicked), whenever the user asks for a link, offering there too to open the page in OneNote with navigate_to; elsewhere, for \"a link\" give get_hyperlink_to_object's. "
+        + "A notebook on this PC gives an empty link and the warning webLinkUnavailable. "
+        + "A protected page needs the user's read grant.")]
     public Task<CallToolResult> GetWebHyperlinkToObject(
         [Description("OneNote ID of the notebook, section group, section or page.")] string hierarchyId,
         [Description("objectID of an element on that page, such as an outline or paragraph. Omit or leave empty to link to the hierarchy object itself.")]

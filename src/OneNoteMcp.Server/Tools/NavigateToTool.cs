@@ -21,13 +21,13 @@ public sealed class NavigateToTool(ToolRunner runner, NavigateToUseCase useCase)
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "User-visible: changes what OneNote shows, and may bring OneNote forward. Call only when the user explicitly asks. "
-        + "Shows a notebook, section group, section or page in OneNote and, with pageContentObjectId, selects that object on the page. It changes no content and returns none. "
-        + "Without window it uses OneNote's first open window. With window, a handle from get_windows, only that window moves; a handle no open window has fails with InvalidArgument and nothing is shown. "
-        + "Showing a page makes OneNote download the page's images that aren't on this PC, so after the user agrees, a get_binary_page_content that gave binaryUnavailable can be retried. "
-        + "It has a 120 s deadline. A timeout, a lost connection or a cancel while OneNote is handling the call returns outcomeUnknown: OneNote may or may not show the object, so ask the user what OneNote shows before calling it again. "
-        + "Success: {ok:true, meta:{correlationId}, warnings:[]}. "
-        + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
+        "User-visible: changes what OneNote shows, and may bring OneNote forward. "
+        + "Call only when the user explicitly asks. "
+        + "Shows a notebook, section group, section or page and, with pageContentObjectId, selects that object on the page; it changes no content. "
+        + "Without window it uses OneNote's first open window. "
+        + "With window, a handle from get_windows, only that window moves; a handle no open window has fails with InvalidArgument. "
+        + "Showing a page makes OneNote download its missing images. "
+        + "It has a 120 s deadline; on outcomeUnknown, ask the user what OneNote shows before calling again.")]
     public Task<CallToolResult> NavigateTo(
         [Description("OneNote ID of the notebook, section group, section or page to show.")] string hierarchyId,
         [Description("objectID of an element on that page to select, such as an outline, paragraph or image. Omit or leave empty to show the hierarchy object itself.")]

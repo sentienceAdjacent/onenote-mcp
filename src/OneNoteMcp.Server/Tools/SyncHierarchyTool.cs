@@ -21,13 +21,10 @@ public sealed class SyncHierarchyTool(ToolRunner runner, SyncHierarchyUseCase us
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "Asks OneNote to sync a notebook, section group, section or page with where it is stored. Call only when the user asks for a sync; never on your own, after a write or otherwise. "
-        + "It changes no content and returns none; it doesn't take focus or change what OneNote shows. "
-        + "ok means OneNote accepted the request, not that a sync ran or finished: OneNote returns before any sync is done and offers no way to see one complete, so every ok carries the warning syncRequested. Tell the user the sync was requested; they can check it in OneNote under File > Info > View Sync Status. "
-        + "An unknown ID, or a closed notebook's old ID, fails with ObjectNotFound: re-read the hierarchy and use a current ID. "
-        + "It has a 120 s deadline. A timeout, a lost connection or a cancel while OneNote is handling the call returns outcomeUnknown and is never retried; a modal dialog open in OneNote is ModalDialogOpen, retryable once the user closes it. "
-        + "Success: {ok:true, meta:{correlationId}, warnings:[{code:\"syncRequested\", message}]}. "
-        + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
+        "Asks OneNote to sync a notebook, section group, section or page with where it is stored. "
+        + "Call only when the user asks for a sync; never on your own, after a write or otherwise. "
+        + "It changes no content and nothing on screen. ok means OneNote accepted the request, not that a sync ran or finished: every ok carries the warning syncRequested; tell the user they can check it under File > Info > View Sync Status. "
+        + "It has a 120 s deadline; an outcomeUnknown is never retried.")]
     public Task<CallToolResult> SyncHierarchy(
         [Description("OneNote ID of the notebook, section group, section or page to sync.")] string hierarchyId,
         CancellationToken cancellationToken = default) =>

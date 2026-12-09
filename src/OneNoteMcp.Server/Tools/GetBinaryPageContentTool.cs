@@ -22,15 +22,11 @@ public sealed class GetBinaryPageContentTool(ToolRunner runner, GetBinaryPageCon
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "Read-only. Returns one binary object of a page, such as an image, base64-encoded in meta.binary exactly as OneNote returns it. "
-        + "Take the callbackID from the object's one:CallbackID element in get_page_content's default XML (includeBinary false); the includeBinary XML has the binary inline in one:Data and no one:CallbackID. "
-        + "When OneNote has no binary for it, the result is still ok, with no meta.binary and a warning with code binaryUnavailable: either the binary isn't stored on this PC (an image in a notebook stored online that hasn't been downloaded) or the callbackID is wrong, since OneNote reports both the same way. "
-        + "A File Printout's one:XPSFile callbackID also gives binaryUnavailable: the printout document can't be read through the OneNote API. "
-        + "This tool never fetches a missing image itself; navigate_to, called only when the user asks, shows the page so OneNote downloads it. "
-        + "A page in a password-protected section needs the user's read grant: the user may be shown a dialog to grant it, and without a grant the call fails with ReadNotGranted, whose userAction says how the user grants it (you can't grant it yourself). "
-        + ToolMetaKeys.LargeResultNote
-        + "Success: {ok:true, meta:{correlationId, binary?}, warnings:[{code, message, userAction?}]}. "
-        + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
+        "Read-only. "
+        + "Returns one binary object of a page, such as an image, base64 in meta.binary. "
+        + "Take callbackID from the object's one:CallbackID in get_page_content's default XML (includeBinary false). "
+        + "No binary on this PC (an online notebook's image not yet downloaded) or a wrong callbackID gives ok with the warning binaryUnavailable; it never fetches the image (navigate_to, if the user asks, makes OneNote download it). "
+        + "A page in a password-protected section needs the user's read grant (ReadNotGranted: relay userAction).")]
     public Task<CallToolResult> GetBinaryPageContent(
         [Description("OneNote ID of the page.")] string pageId,
         [Description("The callbackID of the binary object, from its one:CallbackID element in get_page_content's default XML (includeBinary false).")] string callbackId,
