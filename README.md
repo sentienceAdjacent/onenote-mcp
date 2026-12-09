@@ -25,7 +25,7 @@ OneNote MCP is free and open source, and it is built and tested in spare time. D
 | `get_binary_page_content` | one image or attachment, base64 |
 | `find_pages` | full-text search, including pages Windows Search hasn't indexed yet; recycle-bin pages are filtered out, and the result holds only the matching pages and the notebooks, section groups and sections they're in |
 | `find_meta` | find pages carrying a given `one:Meta` tag; the result holds only the matching pages and the notebooks, section groups and sections they're in |
-| `get_hyperlink_to_object` / `get_web_hyperlink_to_object` | `onenote:` and web links to a notebook, section, page or paragraph. Claude gives the `onenote:` link, which opens in the OneNote app, when you ask for a link, and the web link only when you ask for a web link or one to share |
+| `get_hyperlink_to_object` / `get_web_hyperlink_to_object` | `onenote:` and web links to a notebook, section, page or paragraph. Claude gives the `onenote:` link, which opens in the OneNote app, when you ask for a link, and the web link only when you ask for a web link or one to share. In the Claude desktop app's chat, though,, where a `onenote:` link can't be clicked, Claude gives the web link and offers to open the page in OneNote |
 | `get_special_location` | OneNote's backup, unfiled-notes and default notebook folders |
 | `read_result` | reads a result that was too large to return whole, part by part (see below). It never calls OneNote |
 | `list_grants` | lists your grants: the notebooks you've allowed Claude to write to, the notebooks where you've allowed permanent deletes without a dialog each time, and the password-protected sections you've allowed it to read, how and until when. It can't create or change a grant |

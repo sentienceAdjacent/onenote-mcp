@@ -22,7 +22,7 @@ public sealed class GetHyperlinkToObjectTool(ToolRunner runner, GetHyperlinkToOb
         OutputSchemaType = typeof(ToolEnvelope))]
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
-        "Read-only. Returns, in meta.link, a onenote: link to a notebook, section group, section or page, or to one object on a page. This is the link to give when the user asks for a link: it opens in the OneNote app. It does not open the link. "
+        "Read-only. Returns, in meta.link, a onenote: link to a notebook, section group, section or page, or to one object on a page. This is the link to give when the user asks for a link: it opens in the OneNote app. In the Claude desktop app's chat a onenote: link shows as plain text that can't be clicked, so there, when the user asks for a link, offer to open the page in OneNote with navigate_to (only if they say yes) and give the web link from get_web_hyperlink_to_object. It does not open the link. "
         + "A page (or an object on a page) in a password-protected section needs the user's read grant: the user may be shown a dialog to grant it, and without a grant the call fails with ReadNotGranted, whose userAction says how the user grants it (you can't grant it yourself). "
         + "Success: {ok:true, meta:{correlationId, link}, warnings:[]}. "
         + "Failure (isError): {ok:false, error:{code, hresult?, retryable, outcomeUnknown?, userAction, message}, meta:{correlationId}}.")]
