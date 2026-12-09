@@ -1,6 +1,6 @@
 # What OneNote shows and holds open: recipes
 
-Read this before an app-state call: `get_windows`, `navigate_to`, `navigate_to_url`, `quick_filing`, `sync_hierarchy`, `close_notebook` or `open_notebook`. The rules in `SKILL.md` (User-visible actions and limits) always apply. Each tool's description is the contract for its arguments, refusals and warnings; this file says when to call it, in what order, what to tell the user, and what can go wrong. Example names ("notebook A", "MCP Test", "page P") are placeholders.
+Read this before an app-state call: `get_windows`, `navigate_to`, `navigate_to_url`, `quick_filing`, `sync_hierarchy`, `close_notebook` or `open_notebook`. The rules in `SKILL.md` (User-visible actions and limits) always apply. Each tool's parameter descriptions are the contract for its arguments; this file says when to call it, in what order, what to tell the user, and what can go wrong. Example names ("notebook A", "MCP Test", "page P") are placeholders.
 
 ## Before any app-state call
 

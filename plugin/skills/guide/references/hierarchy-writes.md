@@ -1,6 +1,6 @@
 # Writing sections, section groups and notebooks: recipes
 
-Read this before any hierarchy write: creating a section, section group or notebook, renaming or reordering one, deleting a page, section or section group, moving one, merging sections, restoring from the recycle bin, or changing a page's level. The safety rules in `SKILL.md` (Writing) always apply. Each tool's description is the contract for its arguments and refusals; this file says which tool to use, in what order, what to tell the user, and how to undo it. Example names ("notebook A", "MCP Test", "Ideas") are placeholders.
+Read this before any hierarchy write: creating a section, section group or notebook, renaming or reordering one, deleting a page, section or section group, moving one, merging sections, restoring from the recycle bin, or changing a page's level. The safety rules in `SKILL.md` (Writing) always apply. Each tool's parameter descriptions are the contract for its arguments; this file says which tool to use, in what order, what to tell the user, and how to undo it. Example names ("notebook A", "MCP Test", "Ideas") are placeholders.
 
 ## Before any hierarchy write
 

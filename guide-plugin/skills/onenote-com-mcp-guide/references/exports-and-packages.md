@@ -1,6 +1,6 @@
 # Exporting and opening packages: recipes
 
-Read this before an export (`publish`) or before opening a OneNote package (`open_package`). The safety rules in `SKILL.md` (Writing) always apply. Each tool's description is the contract for its arguments and refusals; this file says which tool to use, in what order, what to tell the user, and how to undo it. Example names ("notebook A", "MCP Test", "Trip notes") are placeholders.
+Read this before an export (`publish`) or before opening a OneNote package (`open_package`). The safety rules in `SKILL.md` (Writing) always apply. Each tool's parameter descriptions are the contract for its arguments; this file says which tool to use, in what order, what to tell the user, and how to undo it. Example names ("notebook A", "MCP Test", "Trip notes") are placeholders.
 
 ## Before an export or an open
 

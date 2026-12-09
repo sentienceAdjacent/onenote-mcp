@@ -12,8 +12,9 @@ public static class ToolMetaKeys
     /// </summary>
     public const double MaxResultSizeCharsValue = 500_000d;
 
-    /// <summary>The sentence every tool that returns a body adds to its description (AD-9, AD-20).</summary>
-    public const string LargeResultNote =
-        "The text content is one line of the envelope's JSON without the body, then a newline, then the body (the XML, the Markdown, or the base64) unchanged. "
-        + "A result too large to return whole returns meta.result {resultId, totalChars, expiresAt, namespaces, pages} and an index instead of the body (meta.basis then has no elementHashes); read the body with read_result. ";
+    /// <summary>
+    /// The cap on a tool's description (GitHub #320): what the tool does, when to use it and its key inputs. The shared
+    /// envelope and large-result text is said once, in <see cref="ServerInstructions"/>.
+    /// </summary>
+    public const int DescriptionMaxLength = 600;
 }
