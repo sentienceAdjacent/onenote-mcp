@@ -1,5 +1,10 @@
 # OneNote MCP
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/pmcormier) [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/sentienceadjacent)
+
+> [!TIP]
+> **OneNote MCP is free, and built and tested in spare time.** If it saves you time, please [sponsor it on GitHub](https://github.com/sponsors/pmcormier) or [buy a coffee on Ko-fi](https://ko-fi.com/sentienceadjacent). It pays for fixes and for testing against each new OneNote and Claude release.
+
 A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the Claude desktop app and other MCP clients read and manage the notebooks in your **OneNote desktop app** on Windows. It talks to OneNote through its COM automation API on your own machine. No cloud account, Microsoft Graph or sign-in is involved.
 
 > **Status: early preview.** The read tools work, and preview builds are published as GitHub prereleases. The write tools are in preview, with write grants, stale-edit checks and the recovery journal that protect them: page writes, creating, renaming, reordering, moving, merging and deleting sections, section groups and pages, subpages, restoring from the recycle bin, exports and opening OneNote packages. The app-state tools, which act on what OneNote shows and holds open only when you ask, are in preview too: showing a page, following a `onenote:` link, picking a section in OneNote's own picker, listing OneNote's windows, syncing, and closing and opening notebooks (see [Opening, closing and syncing notebooks](#opening-closing-and-syncing-notebooks)).
