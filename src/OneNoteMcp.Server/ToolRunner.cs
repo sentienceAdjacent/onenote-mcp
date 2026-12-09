@@ -22,6 +22,7 @@ public sealed partial class ToolRunner
     private readonly ResultDelivery delivery;
     private readonly Core.Access.FormConnection? connection;
     private readonly Core.Updates.UpdateCheck? updates;
+    private readonly ToolActivity? activity;
 
     /// <param name="logger">The stderr log.</param>
     /// <param name="delivery">The result store and sizing (AD-20).</param>
@@ -33,7 +34,10 @@ public sealed partial class ToolRunner
     /// The update notice (#279, AD-22): a successful result takes its `updateAvailable` warning, if one is due. Memory only;
     /// a call never waits on the check. Null adds none.
     /// </param>
-    public ToolRunner(ILogger<ToolRunner> logger, ResultDelivery delivery, Core.Access.FormConnection? connection = null, Core.Updates.UpdateCheck? updates = null)
+    /// <param name="activity">
+    /// Marks each call as running while its use case runs, so the background search-cache fill yields to it (#317). Null marks none.
+    /// </param>
+    public ToolRunner(ILogger<ToolRunner> logger, ResultDelivery delivery, Core.Access.FormConnection? connection = null, Core.Updates.UpdateCheck? updates = null, ToolActivity? activity = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(delivery);
@@ -41,6 +45,7 @@ public sealed partial class ToolRunner
         this.delivery = delivery;
         this.connection = connection;
         this.updates = updates;
+        this.activity = activity;
     }
 
     private bool Asker => connection?.Role == Core.Access.ConnectionRole.Asker;
@@ -79,7 +84,12 @@ public sealed partial class ToolRunner
         PageTextCacheUse? searchCache = null;
         try
         {
-            var success = await run(context, cancellationToken).ConfigureAwait(false);
+            ToolSuccess success;
+            using (activity?.Enter())
+            {
+                success = await run(context, cancellationToken).ConfigureAwait(false);
+            }
+
             if (Asker && success.Warnings.Any(w => w.UserAction is not null))
             {
                 success = success with { Warnings = [.. success.Warnings.Select(w => w with { UserAction = Core.Access.FormRouteWords.ForAsker(w.UserAction) })] };

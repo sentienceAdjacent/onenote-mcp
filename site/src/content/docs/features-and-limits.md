@@ -36,7 +36,7 @@ Ask Claude in plain words; it picks the right steps. It can:
 ### Search
 
 - **Search can miss new pages** for a while, until Windows has indexed them, and a notebook that is still syncing can be incomplete. Claude says its results may be incomplete; a page it didn't find may still be there.
-- **Search can match a page's old text** if another program (another OneNote add-in, or a second Claude chat using this tool) changed the page while it wasn't open in OneNote. To keep repeat searches fast, OneNote MCP remembers each page's text in memory until the page changes; changes made in OneNote itself are always seen. Restarting Claude clears it, and you can turn it off in the [settings file](/undo-and-recovery/#how-long-copies-are-kept) with `"search": { "cacheMaxMB": 0 }`. It only speeds up searches over as many pages as that memory holds.
+- **Search can match a page's old text** if another program (another OneNote add-in, or a second Claude chat using this tool) changed the page while it wasn't open in OneNote. To keep repeat searches fast, OneNote MCP remembers each page's text in memory until the page changes; changes made in OneNote itself are always seen. Restarting Claude clears it, and you can turn it off in the [settings file](/undo-and-recovery/#how-long-copies-are-kept) with `"search": { "cacheMaxMB": 0 }`. OneNote MCP also fills that memory in the background when it starts, one page at a time, so your first search is quick too; it never reads password-protected sections for this, and `"search": { "fillCacheAtStart": false }` turns just that off. It only speeds up searches over as many pages as that memory holds.
 
 ### Images and files
 

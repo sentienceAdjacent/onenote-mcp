@@ -65,11 +65,15 @@ public sealed record ResultSettings(int InlineMaxChars, int TtlMinutes, int MaxS
 }
 
 /// <summary>
-/// The search page-text cache (AD-12). JSON shape: <c>"search": {"cacheMaxMB"}</c>, a whole number in the range AD-10 sets.
+/// The search page-text cache (AD-12). JSON shape: <c>"search": {"cacheMaxMB", "fillCacheAtStart"}</c>, a whole number in the range AD-10 sets and a true or false.
 /// A value out of range makes the file invalid, and reads then use this default.
 /// </summary>
 /// <param name="CacheMaxMB">The cache's cap, counted as UTF-16 bytes; past it the least recently used pages go first. 0 turns the cache off.</param>
-public sealed record SearchSettings(int CacheMaxMB)
+/// <param name="FillCacheAtStart">
+/// Whether the server fills the cache in the background when it starts (#317): <c>search.fillCacheAtStart</c>, true or
+/// false, default true. With <c>cacheMaxMB</c> 0 there is no fill either way.
+/// </param>
+public sealed record SearchSettings(int CacheMaxMB, bool FillCacheAtStart = true)
 {
     public const int CacheMaxMBMin = 0;
     public const int CacheMaxMBMax = 1_024;

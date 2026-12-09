@@ -85,6 +85,9 @@ builder.Services
 builder.Services.AddJournalPruning();
 builder.Services.AddOpenedCopiesSweep();
 
+// #317: the search-cache fill once, in the background, after the client connects. Only this host adds it.
+builder.Services.AddPageTextCacheFill();
+
 // #279 (AD-22): the update check at startup, in the background, then daily. Only this host adds it.
 builder.Services.AddUpdateCheck();
 
