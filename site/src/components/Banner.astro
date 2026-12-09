@@ -1,0 +1,77 @@
+---
+// Replaces Starlight's Banner (see "components" in astro.config.mjs). It always renders the default
+// banner, which shows only when a page sets `banner` in its frontmatter, and adds a dismissible
+// support line above it on every page except the support page.
+import Default from '@astrojs/starlight/components/Banner.astro';
+
+const showSupport = Astro.locals.starlightRoute.id !== 'support';
+---
+
+{
+  showSupport && (
+    <div class="support-banner" data-support-banner data-pagefind-ignore>
+      <p>
+        <span aria-hidden="true">♥</span> OneNote MCP is free. If it saves you time,{' '}
+        <a href="/support/">support the project</a>.
+      </p>
+      <button type="button" class="support-banner-close" aria-label="Dismiss this message">
+        <span aria-hidden="true">×</span>
+      </button>
+    </div>
+    <script is:inline>
+      (function () {
+        var banner = document.querySelector('[data-support-banner]');
+        if (!banner) return;
+        var KEY = 'support-banner-v1';
+        var dismissed = false;
+        try { dismissed = localStorage.getItem(KEY) === '1'; } catch (e) {}
+        if (dismissed) { banner.hidden = true; return; }
+        banner.querySelector('button').addEventListener('click', function () {
+          banner.hidden = true;
+          try { localStorage.setItem(KEY, '1'); } catch (e) {}
+        });
+      })();
+    </script>
+  )
+}
+<Default />
+
+<style>
+  .support-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0.5rem var(--sl-nav-pad-x);
+    background-color: var(--sl-color-bg-accent);
+    color: var(--sl-color-text-invert);
+    line-height: var(--sl-line-height-headings);
+    text-align: center;
+  }
+  .support-banner[hidden] {
+    display: none;
+  }
+  .support-banner p {
+    margin: 0;
+  }
+  .support-banner a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+  .support-banner-close {
+    flex: none;
+    padding: 0 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: inherit;
+    font-size: 1.25rem;
+    line-height: 1.5;
+    cursor: pointer;
+  }
+  .support-banner-close:hover,
+  .support-banner-close:focus-visible {
+    border-color: currentColor;
+  }
+</style>
