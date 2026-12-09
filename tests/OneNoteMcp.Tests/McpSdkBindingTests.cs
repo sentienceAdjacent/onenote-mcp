@@ -339,7 +339,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "find_pages doesn't declare the arguments \"alpha\", \"zeta\". Its arguments are: query, startNodeId, fromRoot.",
+            "find_pages doesn't declare the arguments \"alpha\", \"zeta\". Its arguments are: query, startNodeId, fromRoot, titleOnly.",
             error.GetProperty("message").GetString());
     }
 
@@ -478,9 +478,9 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     [Fact]
     public void SnapshotToolProperties_CoverEveryToolWithArguments()
     {
-        // Every tool but list_grants and get_windows, which take no arguments; 101 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292; its format and includeHashes, #296).
+        // Every tool but list_grants and get_windows, which take no arguments; 107 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292; its format and includeHashes, #296; find_pages' titleOnly, #321).
         Assert.Equal(39, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
-        Assert.Equal(106, SnapshotToolProperties().Count);
+        Assert.Equal(107, SnapshotToolProperties().Count);
     }
 
     [Fact]

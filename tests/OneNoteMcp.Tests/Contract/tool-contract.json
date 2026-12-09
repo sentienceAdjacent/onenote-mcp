@@ -1556,6 +1556,10 @@
           "fromRoot": {
             "type": "boolean",
             "default": false
+          },
+          "titleOnly": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [

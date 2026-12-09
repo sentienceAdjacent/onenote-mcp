@@ -23,7 +23,8 @@ public sealed class FindPagesTool(ToolRunner runner, FindPagesUseCase useCase)
     [Description(
         "Read-only. "
         + "Searches page text: a page matches when every term of query appears, ignoring case, in its title or text; unindexed pages included. "
-        + "Its hierarchy XML returns only the matching pages and the notebooks, section groups and sections they're in, under the start node; removed pages are listed in meta.filtered. "
+        + "Its XML returns only the matching pages and the notebooks, section groups and sections they're in; removed pages are in meta.filtered. "
+        + "titleOnly: true matches titles only instead, reading no page: fast. "
         + "Give exactly one of startNodeId or fromRoot: true. "
         + "Results may be incomplete (a syncing notebook can lack pages): say so. "
         + "Sections without the user's read grant aren't searched: their IDs are in meta.withheld, with a readNotGranted warning.")]
@@ -31,10 +32,11 @@ public sealed class FindPagesTool(ToolRunner runner, FindPagesUseCase useCase)
         [Description("The words to search for, separated by spaces. Every word must appear on a page for it to match.")] string query,
         [Description("OneNote ID of the notebook, section group or section to search under. Leave empty only with fromRoot: true.")] string startNodeId = "",
         [Description("True to search every open notebook. Only with an empty startNodeId. Defaults to false.")] bool fromRoot = false,
+        [Description("True to match page titles only, without reading any page: much faster. Use it first when the user names a page. Defaults to false.")] bool titleOnly = false,
         CancellationToken cancellationToken = default) =>
         runner.RunAsync(
             Name,
             useCase,
-            (context, ct) => useCase.ExecuteAsync(context, query ?? string.Empty, startNodeId ?? string.Empty, fromRoot, ct),
+            (context, ct) => useCase.ExecuteAsync(context, query ?? string.Empty, startNodeId ?? string.Empty, fromRoot, titleOnly, ct),
             cancellationToken);
 }

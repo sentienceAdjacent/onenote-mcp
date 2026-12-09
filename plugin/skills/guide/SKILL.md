@@ -50,7 +50,7 @@ In Claude Code each tool's full name is `mcp__`, then the server's name in the c
 | `mcp__plugin_onenote-com-mcp_desktop__get_hierarchy_parent` (`get_hierarchy_parent`) | Step one level up from an ID | `meta.parentId` |
 | `mcp__plugin_onenote-com-mcp_desktop__get_page_content` (`get_page_content`) | Read one page. `compact: true` leaves out the author and time attributes below `one:Page` (a much shorter read, same `meta.basis`; use it when editing). `format: "markdown"` returns the page as Markdown, one line per element, each ending with `<!--id:OBJECTID-->`, for reading and for finding `update_page_elements` targets, never for building a `replace`; its basis has `elementHashes` only with `includeHashes: true`. `format: "markdown"` doesn't combine with `includeBinary` or `compact` | `xml` (or `markdown`), `meta.basis` |
 | `mcp__plugin_onenote-com-mcp_desktop__get_binary_page_content` (`get_binary_page_content`) | Read one image (or other binary) from a page | `meta.binary` (base64) |
-| `mcp__plugin_onenote-com-mcp_desktop__find_pages` (`find_pages`) | Full-text search under a notebook, section group or section | `xml` (only the matching pages and the notebooks, section groups and sections they're in), `meta.filtered` |
+| `mcp__plugin_onenote-com-mcp_desktop__find_pages` (`find_pages`) | Full-text search under a notebook, section group or section; `titleOnly: true` matches titles only, fast | `xml` (only the matching pages and the notebooks, section groups and sections they're in), `meta.filtered` |
 | `mcp__plugin_onenote-com-mcp_desktop__find_meta` (`find_meta`) | Find pages tagged with a `one:Meta` name | `xml` (only the matching pages and the notebooks, section groups and sections they're in), `meta.filtered` |
 | `mcp__plugin_onenote-com-mcp_desktop__get_hyperlink_to_object` (`get_hyperlink_to_object`) | Get a `onenote:` link to a notebook, section, page or paragraph. The link to give when the user asks for a link: it opens in the OneNote app. Not in the Claude desktop app's chat, where it can't be clicked (see Get a link) | `meta.link` |
 | `mcp__plugin_onenote-com-mcp_desktop__get_web_hyperlink_to_object` (`get_web_hyperlink_to_object`) | Get an `https` link, for notebooks stored on OneDrive or SharePoint. When the user asks for a web link or a link to share, and for any link in the Claude desktop app's chat (see Get a link) | `meta.link` |
@@ -180,7 +180,7 @@ Call `mcp__plugin_onenote-com-mcp_desktop__get_hierarchy` with no arguments. Rep
 
 **Find a page by title.**
 1. If the user names the section or notebook, resolve its ID as above, then call `mcp__plugin_onenote-com-mcp_desktop__get_hierarchy` from it with `scope: pages` and match `one:Page@name` (ignoring case; prefer exact matches over partial ones).
-2. If the location is unknown, call `mcp__plugin_onenote-com-mcp_desktop__find_pages` with the title's words as `query` (it matches titles as well as text), from the most likely notebook, or with `fromRoot: true`. Then keep only the pages whose `name` matches.
+2. If the location is unknown, call `mcp__plugin_onenote-com-mcp_desktop__find_pages` with `titleOnly: true` and the title's words as `query`, from the most likely notebook, or with `fromRoot: true`: it matches titles only and reads no page, so it's fast. If it finds nothing, call it again without `titleOnly` (that matches text too, and is slower). Then keep only the pages whose `name` matches.
 3. Skip pages with `isInRecycleBin="true"`. If several pages match, list them with their section and ask.
 
 **Read a page as text.**

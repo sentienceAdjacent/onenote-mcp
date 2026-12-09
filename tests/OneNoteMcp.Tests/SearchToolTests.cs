@@ -239,6 +239,79 @@ public sealed class SearchToolTests
         }
     }
 
+    // --- Title only (#321) ------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task FindPages_TitleOnly_CapturedHierarchy_KeepsTitleMatchesIgnoringCase_NoSearchNoReads()
+    {
+        var gateway = new SearchGateway();
+        var hierarchy = FakeGateway.ReadFixture("mcp-test/hierarchy/notebook-Pages.xml");
+        var pages = SearchResultFilter.Pages(hierarchy);
+
+        var root = Ok(await FindPages(gateway).FindPages("fixture NESTED", NotebookId, titleOnly: true, cancellationToken: Ct));
+
+        var live = pages.Where(p => !p.InRecycleBin).ToList();
+        Assert.Equal([Nested], SearchResultFilter.Pages(root.GetProperty("xml").GetString()!).Select(p => p.Id));
+        Assert.Equal(
+            [.. pages.Where(p => p.Id != Nested).Select(p => (p.Id, p.InRecycleBin ? FilterReasons.RecycleBin : FilterReasons.NoMatch))],
+            Filtered(root).Select(f => (f.PageId, f.Reason)));
+        Assert.Contains(pages, p => p.InRecycleBin && p.Name == "Fixture Nested"); // a bin page with the same title is still removed
+        Assert.Equal(SearchResultFilterTests.PruneByRegex(hierarchy, [.. Filtered(root).Select(f => f.PageId)]), root.GetProperty("xml").GetString());
+        Assert.Empty(gateway.PageReads);
+        Assert.Empty(gateway.FindPagesCalls);
+        Assert.Contains((NotebookId, HierarchyScope.Pages), gateway.HierarchyCalls);
+        AssertMetaHasOnly(root, "correlationId", "filtered", "possiblyIncomplete");
+        Assert.True(live.Count > 1);
+    }
+
+    [Fact]
+    public async Task FindPages_TitleOnly_BodyTextNeverMatches_EveryTermMustBeInTheTitle()
+    {
+        var gateway = new SearchGateway();
+        gateway.Hierarchies[(NotebookId, HierarchyScope.Pages)] = Hierarchy(Page("a", "Untitled"), Page("b", "Trip PLAN 2027"), Page("c", "Trip notes"));
+        gateway.PageXml["a"] = PageXml("trip plan");
+
+        var root = Ok(await FindPages(gateway).FindPages("trip plan", NotebookId, titleOnly: true, cancellationToken: Ct));
+
+        Assert.Equal(["b"], SearchResultFilter.Pages(root.GetProperty("xml").GetString()!).Select(p => p.Id));
+        Assert.Equal([("a", FilterReasons.NoMatch), ("c", FilterReasons.NoMatch)], Filtered(root).Select(f => (f.PageId, f.Reason)));
+        Assert.Empty(gateway.PageReads);
+    }
+
+    [Fact]
+    public async Task FindPages_TitleOnly_FromRoot_ListsTheWholeHierarchy_AndKeepsTheStartRule()
+    {
+        var gateway = new SearchGateway();
+        gateway.Hierarchies[(string.Empty, HierarchyScope.Pages)] = Hierarchy(Page("a", "Trip plan"));
+
+        var error = Error(await FindPages(gateway).FindPages("trip", string.Empty, fromRoot: false, titleOnly: true, cancellationToken: Ct));
+        Assert.Empty(gateway.HierarchyCalls); // the start rule is checked before any COM call
+        var root = Ok(await FindPages(gateway).FindPages("trip", string.Empty, fromRoot: true, titleOnly: true, cancellationToken: Ct));
+
+        Assert.Equal(["a"], SearchResultFilter.Pages(root.GetProperty("xml").GetString()!).Select(p => p.Id));
+        Assert.Contains((string.Empty, HierarchyScope.Pages), gateway.HierarchyCalls);
+        Assert.Equal("InvalidQuery", error.GetProperty("code").GetString());
+        Assert.Empty(gateway.FindPagesCalls);
+    }
+
+    [Fact]
+    public async Task FindPages_TitleOnly_LeavesTheCacheAlone()
+    {
+        var gateway = new SearchGateway();
+        var cache = PageTextCache.WithDefaults();
+        var tool = new FindPagesTool(Runner, new FindPagesUseCase(gateway, cache));
+        Ok(await tool.FindPages("Fixture", NotebookId, cancellationToken: Ct)); // a full search caches the two Seed pages
+        var before = cache.Count;
+        Assert.True(before > 0);
+        gateway.PageReads.Clear();
+
+        Ok(await tool.FindPages("Fixture", NotebookId, titleOnly: true, cancellationToken: Ct));
+        Ok(await tool.FindPages("nothing matches this", NotebookId, titleOnly: true, cancellationToken: Ct));
+
+        Assert.Equal(before, cache.Count);
+        Assert.Empty(gateway.PageReads);
+    }
+
     // --- Only the matches and their parents (#310) -----------------------------------------------------------------
 
     [Theory]
@@ -413,7 +486,7 @@ public sealed class SearchToolTests
 
     private static Task<CallToolResult> Call(string tool, IOneNoteGateway gateway, string query, string startNodeId, bool fromRoot) => tool switch
     {
-        "find_pages" => FindPages(gateway).FindPages(query, startNodeId, fromRoot, Ct),
+        "find_pages" => FindPages(gateway).FindPages(query, startNodeId, fromRoot, cancellationToken: Ct),
         "find_meta" => FindMeta(gateway).FindMeta(query, startNodeId, fromRoot, Ct),
         _ => throw new ArgumentOutOfRangeException(nameof(tool)),
     };

@@ -516,6 +516,37 @@ public abstract class ProtectedSectionToolTestsBase
     }
 
     [Fact]
+    public async Task FindPages_TitleOnly_WithholdsVaultPages_AsTheFullSearchDoes_NoReads()
+    {
+        using var h = Harness();
+
+        // Every vault page's title holds "vault page": a leak would show as a match (#321).
+        var root = Grants.Ok(await h.FindPages("VAULT page", V.NotebookId, titleOnly: true));
+
+        Assert.Empty(XDocument.Parse(Grants.Xml(root)).Descendants(One + "Page"));
+        Assert.Equal([V.VaultId, V.GroupVaultId], Grants.Withheld(root));
+        Assert.Equal([ToolWarnings.ReadNotGranted], Grants.WarningCodes(root));
+        var filtered = root.GetProperty("meta").GetProperty("filtered").EnumerateArray().Select(f => f.GetProperty("pageId").GetString()).ToList();
+        Assert.Equal([V.OpenPageId, V.DeletedPageId], filtered);
+        Assert.Empty(h.Gateway.ContentCalls);
+        Assert.DoesNotContain(h.Gateway.Calls, c => c.StartsWith("FindPages:", StringComparison.Ordinal));
+        Assert.Contains($"GetHierarchy:{V.NotebookId}:{HierarchyScope.Pages}", h.Gateway.Calls);
+    }
+
+    [Fact]
+    public async Task FindPages_TitleOnly_WithAGrant_MatchesThatSectionsTitles()
+    {
+        using var h = Harness();
+        h.Grant(V.VaultPath, V.VaultId);
+
+        var root = Grants.Ok(await h.FindPages("vault page", string.Empty, titleOnly: true));
+
+        Assert.Equal([V.VaultPageId, V.VaultPage2Id], XDocument.Parse(Grants.Xml(root)).Descendants(One + "Page").Select(p => (string)p.Attribute("ID")!));
+        Assert.Equal([V.GroupVaultId], Grants.Withheld(root));
+        Assert.Empty(h.Gateway.ContentCalls);
+    }
+
+    [Fact]
     public async Task FindPages_ListsEveryProtectedSectionInScope_WhetherOrNotItHadAHit()
     {
         using var h = Harness();
