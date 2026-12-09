@@ -14,6 +14,11 @@ namespace OneNoteMcp.Core.UseCases;
 /// the call. Every notebook, section group and section then left holding no page is cut too, so the XML holds only the
 /// matches and their parents (#310). Every other byte is OneNote's (AD-4). Throws only <see cref="OneNoteException"/>.
 /// <para>
+/// With <c>titleOnly</c> (#321), the pages come from <c>GetHierarchy</c> of the start node at pages scope instead of
+/// <c>FindPages</c>, and a page is kept only when its <c>name</c> holds every term: no page is read and the cache is never
+/// looked up, trimmed, added to or dropped from. The protected-section, recycle-bin and pruning steps are the same.
+/// </para>
+/// <para>
 /// A candidate's text comes from <see cref="PageTextCache"/> when the page was cached at the <c>lastModifiedTime</c> the
 /// search XML gives it, and is read otherwise (AD-12); the result is the same either way. <c>search.cacheMaxMB</c> is
 /// read once per call, and 0 turns the cache off and empties it.
@@ -56,7 +61,10 @@ public sealed class FindPagesUseCase : IUseCase
 
     public OperationClass Class => OperationClass.Read;
 
-    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string query, string startNodeId, bool fromRoot, CancellationToken ct)
+    public Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string query, string startNodeId, bool fromRoot, CancellationToken ct) =>
+        ExecuteAsync(context, query, startNodeId, fromRoot, titleOnly: false, ct);
+
+    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string query, string startNodeId, bool fromRoot, bool titleOnly, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -65,22 +73,25 @@ public sealed class FindPagesUseCase : IUseCase
         // AD-21 first: the protected sections of the searched scope, before the search or any page read.
         var broad = await access.CheckSearchScopeAsync(start, ct).ConfigureAwait(false);
 
-        var xml = await gateway.FindPagesAsync(start, text, includeUnindexed: true, ct).ConfigureAwait(false);
+        var xml = titleOnly
+            ? await gateway.GetHierarchyAsync(start, HierarchyScope.Pages, ct).ConfigureAwait(false)
+            : await gateway.FindPagesAsync(start, text, includeUnindexed: true, ct).ConfigureAwait(false);
 
         var pages = SearchResults.Pages(xml, Method);
         var terms = PageText.Terms(text);
         var removals = new Dictionary<int, string>();
 
         // search{} is read once per call (AD-10). A lowered cap, or 0, applies before any lookup.
-        var maxBytes = cache.Settings.CacheMaxBytes;
+        // Title only (#321) never touches the cache: no trim, lookup, add or drop.
+        var maxBytes = titleOnly ? 0 : cache.Settings.CacheMaxBytes;
         var cacheOn = maxBytes > 0;
-        var evicted = cache.Trim(maxBytes);
+        var evicted = titleOnly ? 0 : cache.Trim(maxBytes);
         int hits = 0, misses = 0;
         foreach (var page in pages)
         {
             // A page in a protected section, withheld or granted, never stays cached (AD-12): text cached before its
             // section was protected is dropped here, before any other step can skip the page (bug 1.22).
-            if (broad.IsProtected(page.SectionId))
+            if (!titleOnly && broad.IsProtected(page.SectionId))
             {
                 cache.Remove(page.Id);
             }
@@ -100,6 +111,13 @@ public sealed class FindPagesUseCase : IUseCase
             // Every term already in the name: kept, with no read (Phill, 2026-11-05).
             if (PageText.ContainsAll(terms, page.Name, string.Empty))
             {
+                continue;
+            }
+
+            // Title only (#321): the name decides, with no read.
+            if (titleOnly)
+            {
+                removals[page.Index] = FilterReasons.NoMatch;
                 continue;
             }
 
@@ -145,7 +163,8 @@ public sealed class FindPagesUseCase : IUseCase
             }
         }
 
-        return SearchResults.Result(context, xml, pages, removals, broad, Method) with
+        var result = SearchResults.Result(context, xml, pages, removals, broad, Method);
+        return titleOnly ? result : result with
         {
             SearchCache = new PageTextCacheUse(hits, misses, evicted, cache.Count, cache.TotalBytes),
         };

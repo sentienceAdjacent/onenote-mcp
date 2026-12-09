@@ -458,10 +458,10 @@ internal sealed class VaultHarness : IDisposable
         return Runner.RunAsync("get_web_hyperlink_to_object", useCase, (c, ct) => useCase.ExecuteAsync(c, id, string.Empty, ct), Ct, prompt);
     }
 
-    public Task<CallToolResult> FindPages(string query, string start, PageTextCache? cache = null)
+    public Task<CallToolResult> FindPages(string query, string start, PageTextCache? cache = null, bool titleOnly = false)
     {
         var useCase = new FindPagesUseCase(Gateway, cache ?? PageTextCache.WithDefaults(), Access);
-        return Runner.RunAsync("find_pages", useCase, (c, ct) => useCase.ExecuteAsync(c, query, start, start.Length == 0, ct), Ct);
+        return Runner.RunAsync("find_pages", useCase, (c, ct) => useCase.ExecuteAsync(c, query, start, start.Length == 0, titleOnly, ct), Ct);
     }
 
     public Task<CallToolResult> FindMeta(string start)
