@@ -107,7 +107,7 @@ public sealed class GuideZipTests(PackedGuide packed) : IClassFixture<PackedGuid
         Assert.All(entries, n => Assert.DoesNotContain('\\', n));
         Assert.Equal(ExpectedFiles().Keys.Order(StringComparer.Ordinal), entries);
         Assert.Contains($"{SkillName()}/SKILL.md", entries);
-        Assert.Equal(5, entries.Count);
+        Assert.Equal(12, entries.Count); // SKILL.md and 11 references/*.md (#319)
     }
 
     [Fact]
