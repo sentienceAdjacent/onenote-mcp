@@ -23,6 +23,7 @@ using OneNoteMcp.Core.Writes;
 using OneNoteMcp.Server.Grants;
 using OneNoteMcp.Server.Journal;
 using OneNoteMcp.Server.Logging;
+using OneNoteMcp.Server.Search;
 using OneNoteMcp.Server.Tools;
 using OneNoteMcp.Server.Updates;
 
@@ -144,7 +145,9 @@ public static class ServerSetup
             var settings = sp.GetRequiredService<SettingsStore>();
             return new UpdateCheck(Version, plugin, () => settings.Read().UpdateCheck, sp.GetRequiredService<IReleaseSource>(), TimeProvider.System);
         });
-        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>(), sp.GetRequiredService<FormConnection>(), sp.GetRequiredService<UpdateCheck>()));
+        // #317: the tool calls running now, so the background search-cache fill yields to them.
+        services.AddSingleton<ToolActivity>();
+        services.AddSingleton(sp => new ToolRunner(sp.GetRequiredService<ILogger<ToolRunner>>(), sp.GetRequiredService<ResultDelivery>(), sp.GetRequiredService<FormConnection>(), sp.GetRequiredService<UpdateCheck>(), sp.GetRequiredService<ToolActivity>()));
         services.AddSingleton<GetHierarchyUseCase>();
         services.AddSingleton<ListProtectedPagesUseCase>();
         services.AddSingleton<GetHierarchyParentUseCase>();
@@ -161,6 +164,14 @@ public static class ServerSetup
             return new PageTextCache(() => settings.Read().Search);
         });
         services.AddSingleton(sp => new FindPagesUseCase(sp.GetRequiredService<IOneNoteGateway>(), sp.GetRequiredService<PageTextCache>(), sp.GetRequiredService<ReadAccess>()));
+        // #317: the one background fill of that cache. Building it calls nothing; only the hosted service AddPageTextCacheFill
+        // registers runs it, so test hosts never fill.
+        services.AddSingleton(sp => new PageTextCacheFill(
+            sp.GetRequiredService<IOneNoteGateway>(),
+            sp.GetRequiredService<PageTextCache>(),
+            sp.GetRequiredService<ReadAccess>(),
+            sp.GetRequiredService<ToolActivity>(),
+            TimeProvider.System));
         services.AddSingleton<FindMetaUseCase>();
         services.AddSingleton<ReadResultUseCase>();
         // AD-7's AppState pipeline (stories 4.3, 4.4): no grant, the 120 s deadline, outcomeUnknown on an ambiguous step 7,
@@ -487,6 +498,26 @@ public static class ServerSetup
             sp.GetRequiredService<UpdateCheck>(),
             TimeProvider.System,
             sp.GetRequiredService<ILogger<UpdateCheckService>>()));
+    }
+
+    /// <summary>
+    /// #317: the search-cache fill once at startup, in the background, after the client connects. <c>Program</c> adds it to
+    /// the server's host; test hosts leave it out, so they never read pages in the background.
+    /// </summary>
+    public static IServiceCollection AddPageTextCacheFill(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return services.AddHostedService(sp =>
+        {
+            var connection = sp.GetRequiredService<FormConnection>();
+            var probe = sp.GetRequiredService<IProcessProbe>();
+            return new PageTextCacheFillService(
+                sp.GetRequiredService<PageTextCacheFill>(),
+                () => connection.Decided ? connection.Role : null,
+                () => probe.IsOneNoteRunning() && probe.HasOneNoteWindow(),
+                TimeProvider.System,
+                sp.GetRequiredService<ILogger<PageTextCacheFillService>>());
+        });
     }
 
     /// <summary>

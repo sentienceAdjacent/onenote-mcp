@@ -70,6 +70,32 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Throws<OneNoteException>(s.EnsureWritable);
     }
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void Read_Search_FillCacheAtStart(string value, bool expected)
+    {
+        // #317: search.fillCacheAtStart, true or false, default true.
+        Assert.True(SearchSettings.Default.FillCacheAtStart);
+        var s = ReadWith("{\"schemaVersion\": 1, \"search\": {\"fillCacheAtStart\": " + value + "}}");
+
+        Assert.Equal(SettingsStatus.Ok, s.Status);
+        Assert.Equal(new SearchSettings(SearchSettings.Default.CacheMaxMB, expected), s.Search);
+    }
+
+    [Theory]
+    [InlineData("\"yes\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    public void Read_Search_FillCacheAtStartNotABoolean_IsInvalid_DefaultsUsed(string value)
+    {
+        var s = ReadWith("{\"schemaVersion\": 1, \"search\": {\"cacheMaxMB\": 8, \"fillCacheAtStart\": " + value + "}}");
+
+        Assert.Equal(SettingsStatus.Invalid, s.Status);
+        Assert.Equal("search.fillCacheAtStart: must be true or false", s.Reason);
+        AssertDefaults(s);
+    }
+
     [Fact]
     public void Read_Search_NotAnObject_IsInvalid()
     {

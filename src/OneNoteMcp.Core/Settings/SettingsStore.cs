@@ -383,6 +383,22 @@ public sealed class SettingsStore
             : throw new InvalidSettingException($"{field} entry prompt: must be form");
     }
 
+    /// <summary>A true-or-false member of <paramref name="parent"/>, or null when it is absent; any other value makes the file invalid.</summary>
+    private static bool? OptionalBool(JsonElement parent, string name, string field)
+    {
+        if (!parent.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidSettingException($"{field}: must be true or false"),
+        };
+    }
+
     private static bool RequiredBool(JsonElement parent, string name, string field) =>
         parent.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? value.GetBoolean()
@@ -517,7 +533,8 @@ public sealed class SettingsStore
 
         RequireObject(q, "search");
         return new SearchSettings(
-            RangedInt(q, "cacheMaxMB", "search.cacheMaxMB", SearchSettings.CacheMaxMBMin, SearchSettings.CacheMaxMBMax) ?? search.CacheMaxMB);
+            RangedInt(q, "cacheMaxMB", "search.cacheMaxMB", SearchSettings.CacheMaxMBMin, SearchSettings.CacheMaxMBMax) ?? search.CacheMaxMB,
+            OptionalBool(q, "fillCacheAtStart", "search.fillCacheAtStart") ?? search.FillCacheAtStart);
     }
 
     private static ReadGrantSettings ReadReadGrants(JsonElement root)

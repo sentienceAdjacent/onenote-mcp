@@ -96,6 +96,18 @@ public sealed class PageTextCache
     }
 
     /// <summary>
+    /// Whether <paramref name="pageId"/> is cached at <paramref name="lastModifiedTime"/>. Unlike <see cref="TryGet"/> it
+    /// neither marks the entry as used nor drops a stale one (the background fill's check, #317).
+    /// </summary>
+    public bool Contains(string pageId, DateTimeOffset lastModifiedTime)
+    {
+        lock (gate)
+        {
+            return entries.TryGetValue(pageId, out var node) && node.Value.LastModifiedTime == lastModifiedTime;
+        }
+    }
+
+    /// <summary>
     /// Caches <paramref name="text"/> for <paramref name="pageId"/> at <paramref name="lastModifiedTime"/>, replacing any
     /// older entry, then drops the least recently used entries until the total is at most <paramref name="maxBytes"/>.
     /// An entry whose <see cref="SizeOf"/> alone is over <paramref name="maxBytes"/> isn't cached. Returns how many entries were evicted.
@@ -120,6 +132,35 @@ public sealed class PageTextCache
             entries.Add(pageId, order.AddFirst(new Entry(pageId, lastModifiedTime, text, bytes)));
             totalBytes += bytes;
             return TrimLocked(maxBytes);
+        }
+    }
+
+    /// <summary>
+    /// Caches <paramref name="text"/> for <paramref name="pageId"/> at <paramref name="lastModifiedTime"/> only when the
+    /// total stays at most <paramref name="maxBytes"/> without evicting anything; any older entry of the page is replaced.
+    /// False, with nothing changed, when it wouldn't fit (the background fill's add, #317).
+    /// </summary>
+    public bool TryAddWithinCap(string pageId, DateTimeOffset lastModifiedTime, string text, long maxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(pageId);
+        ArgumentNullException.ThrowIfNull(text);
+        lock (gate)
+        {
+            var bytes = SizeOf(pageId, text);
+            var freed = entries.TryGetValue(pageId, out var existing) ? existing.Value.Bytes : 0;
+            if (totalBytes - freed + bytes > maxBytes)
+            {
+                return false;
+            }
+
+            if (existing is not null)
+            {
+                Drop(existing);
+            }
+
+            entries.Add(pageId, order.AddFirst(new Entry(pageId, lastModifiedTime, text, bytes)));
+            totalBytes += bytes;
+            return true;
         }
     }
 
