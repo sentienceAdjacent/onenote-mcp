@@ -26,9 +26,16 @@ public sealed class GuideSkillServingTests : IAsyncDisposable
     [
         "SKILL.md",
         "references/app-state.md",
+        "references/errors.md",
         "references/exports-and-packages.md",
         "references/hierarchy-writes.md",
+        "references/large-results.md",
+        "references/links.md",
         "references/page-writes.md",
+        "references/protected-sections.md",
+        "references/reading-recipes.md",
+        "references/reading-xml.md",
+        "references/tools.md",
     ];
 
     private readonly TempDirectory temp = new();

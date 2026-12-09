@@ -318,6 +318,39 @@ public sealed class PluginPackagingTests
     }
 
     [Fact]
+    public void GuideSkill_StaysWithinFifteenThousandCharacters()
+    {
+        // #319: every client loads SKILL.md whole whenever the guide is used, so it keeps only the rules that always apply,
+        // search and the basics; the rest is in references/*.md, read when a task needs it. Counted with LF line endings,
+        // so the checkout's line endings don't change the count.
+        var length = ReadText(GuideSkill).ReplaceLineEndings("\n").Length;
+        Assert.True(length <= 15_000, $"{GuideSkill} is {length:N0} characters; the limit is 15,000. Move text into a references/*.md file.");
+    }
+
+    [Fact]
+    public void GuideSkill_ReadThisFileTable_LinksEveryReferenceFile()
+    {
+        // #319: a topic file the table doesn't name is never read, so every references/*.md has a row, and every row's
+        // link names a file that exists.
+        var lines = ReadText(GuideSkill).ReplaceLineEndings("\n").Split('\n');
+        var heading = Array.FindIndex(lines, l => l.StartsWith("## Read this file when", StringComparison.Ordinal));
+        Assert.True(heading >= 0, $"{GuideSkill} must have a '## Read this file when…' section.");
+        var table = lines.Skip(heading + 1).SkipWhile(l => !l.StartsWith('|')).TakeWhile(l => l.StartsWith('|')).ToList();
+        var linked = table
+            .SelectMany(l => Regex.Matches(l, @"\]\(references/(?<file>[^)]+)\)"))
+            .Select(m => m.Groups["file"].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var references = RepoPaths.Combine("plugin", "skills", "guide", "references");
+        var files = Directory.EnumerateFiles(references, "*.md", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(references, f).Replace('\\', '/'))
+            .ToList();
+        Assert.NotEmpty(files);
+        Assert.All(files, f => Assert.True(linked.Contains(f), $"{GuideSkill}'s 'Read this file when…' table must link references/{f}."));
+        Assert.All(linked, f => Assert.True(File.Exists(Path.Combine(references, f)), $"{GuideSkill}'s table links references/{f}, which doesn't exist."));
+    }
+
+    [Fact]
     public void GuideSkill_SaysNoDialogAsksForATypedName()
     {
         // #254 and #255 made the write and permanent-delete confirmations one click, in the dialogs and the form (entry 14).

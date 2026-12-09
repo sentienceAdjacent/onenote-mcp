@@ -1,6 +1,20 @@
 # What OneNote shows and holds open: recipes
 
-Read this before an app-state call: `mcp__plugin_onenote-com-mcp_desktop__get_windows`, `mcp__plugin_onenote-com-mcp_desktop__navigate_to`, `mcp__plugin_onenote-com-mcp_desktop__navigate_to_url`, `mcp__plugin_onenote-com-mcp_desktop__quick_filing`, `mcp__plugin_onenote-com-mcp_desktop__sync_hierarchy`, `mcp__plugin_onenote-com-mcp_desktop__close_notebook` or `mcp__plugin_onenote-com-mcp_desktop__open_notebook`. The rules in `SKILL.md` (User-visible actions and limits) always apply. Each tool's parameter descriptions are the contract for its arguments; this file says when to call it, in what order, what to tell the user, and what can go wrong. Example names ("notebook A", "MCP Test", "page P") are placeholders.
+Read this before an app-state call: `mcp__plugin_onenote-com-mcp_desktop__get_windows`, `mcp__plugin_onenote-com-mcp_desktop__navigate_to`, `mcp__plugin_onenote-com-mcp_desktop__navigate_to_url`, `mcp__plugin_onenote-com-mcp_desktop__quick_filing`, `mcp__plugin_onenote-com-mcp_desktop__sync_hierarchy`, `mcp__plugin_onenote-com-mcp_desktop__close_notebook` or `mcp__plugin_onenote-com-mcp_desktop__open_notebook`. The rules under User-visible actions and limits, below, and the safety rules in `SKILL.md` (Writing) always apply. Each tool's parameter descriptions are the contract for its arguments; this file says when to call it, in what order, what to tell the user, and what can go wrong. Example names ("notebook A", "MCP Test", "page P") are placeholders.
+
+## User-visible actions and limits
+
+- Text the user pastes without saying what to do with it is not a request to write. Never put it on a page, least of all the page last read or shown; summarise or answer about it, and ask where it should go if they want it saved.
+- Never bring OneNote forward or move the user's OneNote view unasked. The read tools never do: `mcp__plugin_onenote-com-mcp_desktop__find_pages` never shows its results in OneNote, and the link tools don't open links.
+- `mcp__plugin_onenote-com-mcp_desktop__navigate_to` is user-visible: it changes the page OneNote shows and may bring OneNote forward. Call it only when the user explicitly asks to see something in OneNote, or agrees to it in **Missing images** (`references/reading-recipes.md`). Never call it to help yourself read something.
+- `mcp__plugin_onenote-com-mcp_desktop__navigate_to_url` is user-visible too: it changes the page OneNote shows and may bring it forward. Follow a link (one the user pasted, or one you got from `get_hyperlink_to_object`) only when the user asks to follow or open it, never to read something yourself. It follows links into open notebooks stored online only: for a notebook on this PC, find the object's ID (`get_hierarchy`, `find_pages`) and call `navigate_to` instead, again only when the user asks. Never turn a web link into a `onenote:` link to get past the refusal.
+- `mcp__plugin_onenote-com-mcp_desktop__quick_filing` is user-visible too: it shows OneNote's section picker on the user's screen and may bring OneNote forward, and it waits up to 300 s for them. Call it only when the user asks to choose a place themselves ("let me pick the section"), never to find a section yourself, and never again after `pickerCancelled` unless they ask.
+- `mcp__plugin_onenote-com-mcp_desktop__close_notebook` is user-visible too: the notebook leaves OneNote's list, the view may go blank, and a notebook stored online may show a "syncing changes" box. Call it only when the user asks to close that notebook; never to tidy up after your own work, and never on a notebook the user didn't name.
+- `mcp__plugin_onenote-com-mcp_desktop__open_notebook` is user-visible too: the notebook joins OneNote's list. Call it only when the user asks to open a notebook, with the folder they named or one `close_notebook` reported; never to reach content on your own.
+- `mcp__plugin_onenote-com-mcp_desktop__sync_hierarchy` changes nothing on screen, but call it only when the user asks for a sync: never on your own, after a write or to check one.
+- `mcp__plugin_onenote-com-mcp_desktop__get_windows` changes nothing on screen either, but it reads what the user has open: call it only when the user asks, or refers to what they're looking at ("this page", "the page I'm on").
+- Never close or restart OneNote itself, and never start it on the user's behalf. Closing or opening one notebook on the user's request is `close_notebook`'s or `open_notebook`'s job.
+- Don't quote whole pages back unless asked; summarise or show the part the user wants.
 
 ## Before any app-state call
 
@@ -20,12 +34,12 @@ Read this before an app-state call: `mcp__plugin_onenote-com-mcp_desktop__get_wi
 **What can go wrong.**
 
 - An empty `meta.windows`: no OneNote window is open. Say so; never open one.
-- No `pageId` with the warning `readNotGranted`: the page is in a password-protected section the user hasn't granted reads of. Name the section only, and say they can grant a read (see Password-protected sections in `SKILL.md`).
+- No `pageId` with the warning `readNotGranted`: the page is in a password-protected section the user hasn't granted reads of. Name the section only, and say they can grant a read (see `references/protected-sections.md`).
 - No `pageId` without that warning: the section is locked, or the window shows no page. Name what the window does show.
 
 ## 2. Show it in OneNote
 
-**When.** The user asks to see a page, section or notebook in OneNote ("show page P in OneNote"), or agrees to it in **Missing images** (`SKILL.md`).
+**When.** The user asks to see a page, section or notebook in OneNote ("show page P in OneNote"), or agrees to it in **Missing images** (`references/reading-recipes.md`).
 
 **The call.** `mcp__plugin_onenote-com-mcp_desktop__navigate_to` with the object's ID as `hierarchyId` (and an OE's `objectID` as `pageContentObjectId` to select it). Without `window` it uses OneNote's first window, which isn't always the one the user is in. When the user names a window ("in the other window", "in my quick note"), call `mcp__plugin_onenote-com-mcp_desktop__get_windows` first and pass that window's `handle` as `window`.
 

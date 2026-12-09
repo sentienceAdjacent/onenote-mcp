@@ -168,7 +168,7 @@ When the user asks to delete a page, section or section group and doesn't say "p
 ## When a hierarchy write fails
 
 - **`outcomeUnknown: true`:** the write may or may not have happened. Before anything else, re-read with `mcp__plugin_onenote-com-mcp_desktop__get_hierarchy`: the parent's children (`scope: children`) after a section or section group create, a reorder or a delete; the notebooks (no `startNodeId`, `scope: notebooks`) after `create_notebook`; the node (`scope: self`) after a rename; both parents after a move; the destination (`scope: pages`) after a merge; the target and the recycle bin after a restore; the section (`scope: children`) after a level change. Tell the user what you found, and redo the change only if it's absent and they still want it. Never retry a write blindly.
-- **Without `outcomeUnknown`:** nothing was written. Follow the error rows in `SKILL.md`.
+- **Without `outcomeUnknown`:** nothing was written. Follow the error rows in `references/errors.md`.
 - **`ComBusy`:** another write held the lock, or OneNote was busy; nothing was written. Retry once. If it's busy again, tell the user and wait for them. If the message says another session's write may still be running in OneNote, don't retry at once: wait as `userAction` says, and re-read what that session was changing before redoing it.
 
 ## What this release can't do
