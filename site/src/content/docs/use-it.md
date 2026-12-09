@@ -108,3 +108,5 @@ Claude asks OneNote to sync the notebook and tells you it asked. OneNote doesn't
 - **Some things it can't do**, like deleting a notebook or an image. See [Features and limits](/features-and-limits/).
 
 **Tried in:** the Claude desktop app with OneNote MCP 0.14.0-rc.4, December 2026.
+
+OneNote MCP is free. If it saves you time, [support the project](/support/).
