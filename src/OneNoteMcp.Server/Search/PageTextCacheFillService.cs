@@ -7,7 +7,7 @@ namespace OneNoteMcp.Server.Search;
 
 /// <summary>
 /// Runs the search-cache fill (#317, <see cref="PageTextCacheFill"/>) once per server process, in the background, and
-/// logs one line when it ends. It first waits for the client to connect: the connection's role is decided when the
+/// logs one line when it ends, with its start and finish times (#333). It first waits for the client to connect: the connection's role is decided when the
 /// client first lists or calls tools (<see cref="FormConnection"/>). It skips the fill when no client has connected
 /// within <see cref="ClientWait"/>, in the permission form's own process (<see cref="ConnectionRole.Answerer"/>), and when
 /// OneNote isn't running with a window, so it never starts OneNote (AD-3). Never throws. Only <c>Program</c> adds it
@@ -71,7 +71,7 @@ public sealed partial class PageTextCacheFillService : BackgroundService
             }
 
             var result = await fill.RunAsync(stoppingToken).ConfigureAwait(false);
-            Finished(logger, result.Outcome.ToString(), result.Pages, result.Read, result.Cached, result.ElapsedMs, result.Entries, result.Bytes, result.Error?.ToString() ?? "-");
+            Finished(logger, result.Outcome.ToString(), result.Pages, result.Read, result.Cached, result.ElapsedMs, Utc(result.StartedAt), Utc(result.FinishedAt), result.Entries, result.Bytes, result.Error?.ToString() ?? "-");
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -111,8 +111,12 @@ public sealed partial class PageTextCacheFillService : BackgroundService
     [LoggerMessage(Level = LogLevel.Information, Message = "search cache fill skipped reason={Reason}")]
     private static partial void Skipped(ILogger logger, string reason);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "search cache fill finished outcome={Outcome} pages={Pages} read={Read} cached={Cached} ms={ElapsedMs} entries={Entries} cacheBytes={CacheBytes} error={Error}")]
-    private static partial void Finished(ILogger logger, string outcome, int pages, int read, int cached, long elapsedMs, int entries, long cacheBytes, string error);
+    [LoggerMessage(Level = LogLevel.Information, Message = "search cache fill finished outcome={Outcome} pages={Pages} read={Read} cached={Cached} ms={ElapsedMs} started={Started} finished={FinishedAt} entries={Entries} cacheBytes={CacheBytes} error={Error}")]
+    private static partial void Finished(ILogger logger, string outcome, int pages, int read, int cached, long elapsedMs, string started, string finishedAt, int entries, long cacheBytes, string error);
+
+    /// <summary>A UTC time to the millisecond, for the log line (#333).</summary>
+    internal static string Utc(DateTimeOffset time) =>
+        time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "search cache fill failed reason={Reason}")]
     private static partial void Failed(ILogger logger, string reason);

@@ -23,6 +23,38 @@ public interface IOneNoteGateway
     /// <summary>Returns page XML with the detail <paramref name="pageInfo"/> asks for.</summary>
     Task<string> GetPageContentAsync(string pageId, PageInfo pageInfo, CancellationToken ct);
 
+    /// <summary>
+    /// Reads pages in order in one gateway turn (#333): a real gateway runs them as one STA work item under one call deadline,
+    /// so no other call runs between them. It stops after the read that takes the turn to <paramref name="budget"/> or more,
+    /// so it returns a prefix of <paramref name="pageIds"/>, in order, with at least one entry when any ID was given. A
+    /// page that no longer exists is an entry with <see cref="PageContentRead.Xml"/> null; any other failure throws, and the
+    /// turn's reads are lost. The default reads one page per call, for gateways that have no batch.
+    /// </summary>
+    async Task<IReadOnlyList<PageContentRead>> GetPageContentsAsync(IReadOnlyList<string> pageIds, PageInfo pageInfo, TimeSpan budget, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pageIds);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var reads = new List<PageContentRead>(pageIds.Count);
+        foreach (var pageId in pageIds)
+        {
+            try
+            {
+                reads.Add(new PageContentRead(pageId, await GetPageContentAsync(pageId, pageInfo, ct).ConfigureAwait(false)));
+            }
+            catch (OneNoteException ex) when (ex.Code == ErrorCode.ObjectNotFound)
+            {
+                reads.Add(new PageContentRead(pageId, null));
+            }
+
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= budget)
+            {
+                break;
+            }
+        }
+
+        return reads;
+    }
+
     /// <summary>Returns one binary object of a page, base64-encoded, by its <c>callbackID</c>.</summary>
     Task<string> GetBinaryPageContentAsync(string pageId, string callbackId, CancellationToken ct);
 

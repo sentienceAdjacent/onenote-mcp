@@ -38,7 +38,10 @@ public sealed class PageTextCacheFillTests
         Assert.Equal(["a", "b", "c"], gateway.Reads);
         Assert.Equal((3, 3, 3, 3), (result.Pages, result.Read, result.Cached, result.Entries));
         Assert.Equal(cache.TotalBytes, result.Bytes);
-        Assert.Equal(PageTextCacheFill.ListingQuery, Assert.Single(gateway.Queries));
+
+        // #333: listed from the hierarchy at pages scope, never with FindPages.
+        Assert.Contains("GetHierarchy:Pages", gateway.Calls);
+        Assert.DoesNotContain("FindPages", gateway.Calls);
 
         gateway.Reads.Clear();
         var search = await new FindPagesUseCase(gateway, cache).ExecuteAsync(new ToolCallContext("c"), "beta", string.Empty, fromRoot: true, Ct);
@@ -49,34 +52,85 @@ public sealed class PageTextCacheFillTests
     }
 
     [Fact]
-    public async Task ToolCallDuringFill_IsServedFirst_FillWaitsForItToEnd()
+    public async Task ToolCallDuringATurn_WaitsForThatTurnOnly_ThenGoesFirst()
     {
-        var gateway = Notebook(("a", "alpha"), ("b", "beta"), ("c", "gamma"));
+        var gateway = Notebook(("a", "alpha"), ("b", "beta"), ("c", "gamma"), ("d", "delta"), ("e", "epsilon"), ("f", "phi"), ("g", "rho"));
         var held = gateway.Hold("a");
         var activity = new ToolActivity();
         var cache = new PageTextCache(() => SearchSettings.Default);
         var fill = Task.Run(() => Fill(gateway, cache, activity).RunAsync(Ct), Ct);
 
-        // The fill's read of "a" is in OneNote when a tool call starts.
+        // The fill's first turn is in OneNote when a tool call starts.
         await Until(() => gateway.Reads.Count == 1);
         var call = activity.Enter();
         held.SetResult();
+        await Until(() => gateway.Reads.Count == 5);
         await Task.Delay(200, Ct);
-        Assert.Equal(["a"], gateway.Reads); // nothing more while the call runs
+        Assert.Single(gateway.Turns); // the turn already sent ends; no other starts while the call runs
+        Assert.Equal(["a", "b", "c", "d", "e"], gateway.Reads);
 
         // The call's own reads go first.
-        await gateway.GetPageContentAsync("b", PageInfo.Basic, Ct);
-        await gateway.GetPageContentAsync("c", PageInfo.Basic, Ct);
+        await gateway.GetPageContentAsync("f", PageInfo.Basic, Ct);
         call.Dispose();
 
         var result = await fill.WaitAsync(Patience, Ct);
-        Assert.Equal(["a", "b", "c", "b", "c"], gateway.Reads);
+        Assert.Equal(["a", "b", "c", "d", "e", "f", "f", "g"], gateway.Reads);
+        Assert.Equal(2, gateway.Turns.Count);
         Assert.Equal(PageTextCacheFillOutcome.Done, result.Outcome);
 
-        // The call may have written "a" while the fill read it, so the text read then isn't cached (AD-7, spike 1).
+        // The call may have written a page of the first turn while the fill read it, so none of that turn's text is
+        // cached (AD-7, spike 1); the next turn's is.
         Assert.Equal(2, cache.Count);
         Assert.False(cache.Contains("a", Time(T1)));
-        Assert.True(cache.Contains("b", Time(T1)));
+        Assert.False(cache.Contains("e", Time(T1)));
+        Assert.True(cache.Contains("f", Time(T1)));
+        Assert.True(cache.Contains("g", Time(T1)));
+    }
+
+    [Fact]
+    public async Task Order_MostRecentlyModifiedFirst()
+    {
+        var gateway = Notebook(("old", "o"), ("new", "n"), ("mid", "m"), ("mid2", "m2"));
+        gateway.SearchXml = Hierarchy(
+            Page("old", "2026-01-01T00:00:00.000Z"),
+            Page("new", "2026-12-01T00:00:00.000Z"),
+            Page("mid", "2026-06-01T00:00:00.000Z"),
+            Page("mid2", "2026-06-01T00:00:00.000Z"));
+
+        await Fill(gateway, new PageTextCache(() => SearchSettings.Default)).RunAsync(Ct);
+
+        // Equal times keep the listing's order.
+        Assert.Equal(["new", "mid", "mid2", "old"], gateway.Reads);
+    }
+
+    [Fact]
+    public async Task Turns_ReadUpToFivePagesEach_WithTheBudget()
+    {
+        var gateway = Notebook([.. Enumerable.Range(1, 12).Select(i => ($"p{i:00}", $"text {i}"))]);
+        var cache = new PageTextCache(() => SearchSettings.Default);
+
+        var result = await Fill(gateway, cache).RunAsync(Ct);
+
+        Assert.Equal(PageTextCacheFillOutcome.Done, result.Outcome);
+        Assert.Equal(new[] { 5, 5, 2 }, gateway.Turns.Select(t => t.Count));
+        Assert.All(gateway.Budgets, b => Assert.Equal(TimeSpan.FromMilliseconds(200), b));
+        Assert.Equal(12, result.Cached);
+        Assert.Equal(12, gateway.Reads.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task TurnStoppedByItsBudget_TheRestGoFirstInTheNextTurn()
+    {
+        var gateway = Notebook(("a", "alpha"), ("b", "beta"), ("c", "gamma"), ("d", "delta"), ("e", "epsilon"));
+        gateway.ReadsPerTurn = 2;
+        var cache = new PageTextCache(() => SearchSettings.Default);
+
+        var result = await Fill(gateway, cache).RunAsync(Ct);
+
+        Assert.Equal(PageTextCacheFillOutcome.Done, result.Outcome);
+        Assert.Equal(new List<List<string>> { new() { "a", "b", "c", "d", "e" }, new() { "c", "d", "e" }, new() { "e" } }, gateway.Turns);
+        Assert.Equal(["a", "b", "c", "d", "e"], gateway.Reads);
+        Assert.Equal(5, cache.Count);
     }
 
     [Fact]
@@ -120,6 +174,20 @@ public sealed class PageTextCacheFillTests
         Assert.True(cache.Contains(V.OpenPageId, Time("2026-11-07T00:00:00.000Z")));
     }
 
+    [Fact]
+    public async Task DefaultBatch_OneReadPerPage_KeepsADeletedPage_StopsAtTheBudget()
+    {
+        using var h = new VaultHarness();
+        IOneNoteGateway gateway = h.Gateway;
+
+        var reads = await gateway.GetPageContentsAsync([V.OpenPageId, "{missing}", V.OpenPageId], PageInfo.Basic, TimeSpan.FromMinutes(1), Ct);
+        Assert.Equal([V.OpenPageId, "{missing}", V.OpenPageId], reads.Select(r => r.PageId));
+        Assert.Equal([true, false, true], reads.Select(r => r.Xml is not null));
+
+        var one = await gateway.GetPageContentsAsync([V.OpenPageId, V.OpenPageId], PageInfo.Basic, TimeSpan.Zero, Ct);
+        Assert.Single(one);
+    }
+
     // --- Cap and off --------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -133,7 +201,7 @@ public sealed class PageTextCacheFillTests
         var result = await Fill(gateway, cache).RunAsync(Ct);
 
         Assert.Equal(PageTextCacheFillOutcome.Full, result.Outcome);
-        Assert.Equal(["a", "b", "c"], gateway.Reads);
+        Assert.Equal(["a", "b", "c", "d"], gateway.Reads); // one turn
         Assert.Equal(2, cache.Count);
         Assert.Equal(2, result.Cached);
         Assert.True(cache.TotalBytes <= 1024L * 1024);
@@ -154,15 +222,18 @@ public sealed class PageTextCacheFillTests
     }
 
     [Fact]
-    public async Task CacheTurnedOffDuringTheFill_StopsBeforeTheNextRead()
+    public async Task CacheTurnedOffDuringATurn_CachesNothingFromIt_NoOtherTurn()
     {
-        var gateway = Notebook(("a", "alpha"), ("b", "beta"));
+        var gateway = Notebook([.. Enumerable.Range(1, 7).Select(i => ($"p{i}", $"text {i}"))]);
         var maxMB = 64;
         gateway.OnRead = _ => maxMB = 0;
-        var result = await Fill(gateway, new PageTextCache(() => new SearchSettings(maxMB))).RunAsync(Ct);
+        var cache = new PageTextCache(() => new SearchSettings(maxMB));
+        var result = await Fill(gateway, cache).RunAsync(Ct);
 
         Assert.Equal(PageTextCacheFillOutcome.Off, result.Outcome);
-        Assert.Equal(["a"], gateway.Reads);
+        Assert.Single(gateway.Turns);
+        Assert.Equal(5, gateway.Reads.Count);
+        Assert.Equal(0, cache.Count);
     }
 
     [Fact]
@@ -232,7 +303,7 @@ public sealed class PageTextCacheFillTests
         Assert.Equal(PageTextCacheFillOutcome.Failed, result.Outcome);
         Assert.Equal(code, result.Error);
         Assert.Equal(["a", "b"], gateway.Reads);
-        Assert.Equal(1, cache.Count);
+        Assert.Equal(0, cache.Count); // the failed turn's reads are lost
     }
 
     [Fact]
@@ -285,12 +356,35 @@ public sealed class PageTextCacheFillTests
 
         var line = Assert.Single(logger.Lines);
         Assert.StartsWith("search cache fill finished outcome=Done pages=2 read=2 cached=2 ms=", line, StringComparison.Ordinal);
+        Assert.Matches(@" started=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z finished=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z entries=", line);
         Assert.EndsWith("error=-", line, StringComparison.Ordinal);
         Assert.DoesNotContain("alpha", line, StringComparison.Ordinal);
 
         var skipped = new CapturingLogger();
         await Service(Notebook(), () => ConnectionRole.Answerer, () => true, TimeProvider.System, skipped).RunOnceAsync(Ct);
         Assert.Equal(["search cache fill skipped reason=permissionForm"], skipped.Lines);
+    }
+
+    [Fact]
+    public async Task Result_CarriesStartAndFinishTimes_LogLineShowsThemInUtc()
+    {
+        var clock = new SteppingClock(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.FromHours(-5)));
+        var gateway = Notebook(("a", "alpha"));
+        var fill = new PageTextCacheFill(gateway, new PageTextCache(() => SearchSettings.Default), ReadAccess.WithoutStoredGrants(gateway), new ToolActivity(), clock);
+
+        var result = await fill.RunAsync(Ct);
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 9, 15, 0, 0, TimeSpan.Zero), result.StartedAt);
+        Assert.True(result.FinishedAt > result.StartedAt);
+
+        var logger = new CapturingLogger();
+        await new PageTextCacheFillService(
+            new PageTextCacheFill(gateway, new PageTextCache(() => SearchSettings.Default), ReadAccess.WithoutStoredGrants(gateway), new ToolActivity(), new SteppingClock(new DateTimeOffset(2026, 12, 9, 15, 0, 0, TimeSpan.Zero))),
+            () => ConnectionRole.None,
+            () => true,
+            TimeProvider.System,
+            logger).RunOnceAsync(Ct);
+        Assert.Contains(" started=2026-12-09T15:00:00.000Z finished=2026-12-09T15:00:00.250Z ", Assert.Single(logger.Lines), StringComparison.Ordinal);
     }
 
     // --- Helpers ------------------------------------------------------------------------------------------------------
@@ -335,6 +429,14 @@ public sealed class PageTextCacheFillTests
         "<?xml version=\"1.0\"?>\n<one:Page " + Ns + " ID=\"{p}\" name=\"Untitled\"><one:Title><one:OE><one:T><![CDATA[]]></one:T></one:OE></one:Title>"
         + "<one:Outline><one:OEChildren><one:OE><one:T><![CDATA[" + body + "]]></one:T></one:OE></one:OEChildren></one:Outline></one:Page>";
 
+    /// <summary>A clock that starts at a fixed time; each read of the time after the first is 250 ms later.</summary>
+    private sealed class SteppingClock(DateTimeOffset start) : TimeProvider
+    {
+        private int reads;
+
+        public override DateTimeOffset GetUtcNow() => start.ToUniversalTime().AddMilliseconds(250 * Math.Min(reads++, 1));
+    }
+
     /// <summary>A clock whose every timestamp is 30 s after the last, so the client wait gives up after two looks.</summary>
     private sealed class JumpingClock : TimeProvider
     {
@@ -378,7 +480,13 @@ public sealed class PageTextCacheFillTests
 
         public List<string> Calls { get; } = [];
 
-        public List<string> Queries { get; } = [];
+        /// <summary>The page IDs of each batch read (#333), in order.</summary>
+        public List<List<string>> Turns { get; } = [];
+
+        public List<TimeSpan> Budgets { get; } = [];
+
+        /// <summary>When set, a batch read returns after this many pages, as a real one does once its budget is spent.</summary>
+        public int? ReadsPerTurn { get; set; }
 
         /// <summary>Runs after each read is recorded, before it returns.</summary>
         public Action<string>? OnRead { get; set; }
@@ -397,10 +505,33 @@ public sealed class PageTextCacheFillTests
             lock (gate)
             {
                 Calls.Add("FindPages");
-                Queries.Add(query);
             }
 
-            return ListingFailure is { } failure ? Task.FromException<string>(failure) : Task.FromResult(SearchXml);
+            return Task.FromResult(SearchXml);
+        }
+
+        public async Task<IReadOnlyList<PageContentRead>> GetPageContentsAsync(IReadOnlyList<string> pageIds, PageInfo pageInfo, TimeSpan budget, CancellationToken ct)
+        {
+            lock (gate)
+            {
+                Turns.Add([.. pageIds]);
+                Budgets.Add(budget);
+            }
+
+            var reads = new List<PageContentRead>();
+            foreach (var pageId in pageIds.Take(ReadsPerTurn ?? int.MaxValue))
+            {
+                try
+                {
+                    reads.Add(new PageContentRead(pageId, await GetPageContentAsync(pageId, pageInfo, ct).ConfigureAwait(false)));
+                }
+                catch (OneNoteException ex) when (ex.Code == ErrorCode.ObjectNotFound)
+                {
+                    reads.Add(new PageContentRead(pageId, null));
+                }
+            }
+
+            return reads;
         }
 
         public async Task<string> GetPageContentAsync(string pageId, PageInfo pageInfo, CancellationToken ct)
@@ -433,12 +564,18 @@ public sealed class PageTextCacheFillTests
 
         public Task<string> FindMetaAsync(string startNodeId, string name, bool includeUnindexed, CancellationToken ct) => throw new NotSupportedException();
 
-        /// <summary>The scope's sections (AD-21): none protected.</summary>
+        /// <summary>At pages scope the listing (#333), <see cref="SearchXml"/>; otherwise the scope's sections (AD-21): none protected.</summary>
         public Task<string> GetHierarchyAsync(string startNodeId, HierarchyScope scope, CancellationToken ct)
         {
             lock (gate)
             {
-                Calls.Add("GetHierarchy");
+                Calls.Add($"GetHierarchy:{scope}");
+            }
+
+            if (scope == HierarchyScope.Pages)
+            {
+                Assert.Equal(string.Empty, startNodeId);
+                return ListingFailure is { } failure ? Task.FromException<string>(failure) : Task.FromResult(SearchXml);
             }
 
             return Task.FromResult("<one:Notebooks xmlns:one=\"http://schemas.microsoft.com/office/onenote/2013/onenote\" />");
