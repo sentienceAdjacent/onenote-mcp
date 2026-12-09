@@ -183,4 +183,55 @@ public sealed class ComGatewayTests
 
         public IntegrityReport CheckIntegrity() => new(0x2000, [new OneNoteIntegrity(1, 0x2000)]);
     }
+
+    // --- #333: batch page reads ---------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0x80042014u)] // hrObjectDoesNotExist
+    [InlineData(0x80042005u)] // hrPageDoesNotExist
+    [InlineData(0x80042004u)] // hrSectionDoesNotExist
+    public async Task GetPageContents_ReadsInOrderOnTheSta_KeepsADeletedPage(uint notFound)
+    {
+        var app = new FakeApplication
+        {
+            OnCall = c => (string)c.Args[0]! == "{gone}" ? throw new COMException("gone", unchecked((int)notFound)) : $"<xml {(string)c.Args[0]!}/>",
+        };
+        using var gateway = new ComGateway(new FixedProbe(true), () => app);
+
+        var reads = await gateway.GetPageContentsAsync(["{a}", "{gone}", "{b}"], PageInfo.Basic, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.Equal([new PageContentRead("{a}", "<xml {a}/>"), new PageContentRead("{gone}", null), new PageContentRead("{b}", "<xml {b}/>")], reads);
+        var calls = app.Calls.Where(c => c.Method == "GetPageContent").ToList();
+        Assert.Equal(["{a}", "{gone}", "{b}"], calls.Select(c => (string)c.Args[0]!));
+        Assert.Single(calls.Select(c => c.ThreadId).Distinct());
+        Assert.NotEqual(Environment.CurrentManagedThreadId, calls[0].ThreadId);
+    }
+
+    [Fact]
+    public async Task GetPageContents_StopsOnceTheBudgetIsSpent_AfterOneRead()
+    {
+        var app = new FakeApplication { OnCall = c => "<xml/>" };
+        using var gateway = new ComGateway(new FixedProbe(true), () => app);
+
+        var reads = await gateway.GetPageContentsAsync(["{a}", "{b}", "{c}"], PageInfo.Basic, TimeSpan.Zero, TestContext.Current.CancellationToken);
+
+        Assert.Equal("{a}", Assert.Single(reads).PageId);
+        Assert.Single(app.Calls, c => c.Method == "GetPageContent");
+    }
+
+    [Fact]
+    public async Task GetPageContents_AnyOtherError_FailsTheTurn_Mapped()
+    {
+        var app = new FakeApplication
+        {
+            OnCall = c => (string)c.Args[0]! == "{b}" ? throw new COMException("locked", unchecked((int)0x8004201B)) : "<xml/>",
+        };
+        using var gateway = new ComGateway(new FixedProbe(true), () => app);
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(
+            () => gateway.GetPageContentsAsync(["{a}", "{b}", "{c}"], PageInfo.Basic, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+        Assert.Equal(ErrorCode.SectionLocked, ex.Code);
+        Assert.Equal(["{a}", "{b}"], app.Calls.Where(c => c.Method == "GetPageContent").Select(c => (string)c.Args[0]!));
+    }
 }

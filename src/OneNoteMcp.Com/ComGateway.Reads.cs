@@ -56,6 +56,46 @@ public sealed partial class ComGateway
             ct);
     }
 
+    /// <summary>
+    /// #333: every read in one STA work item under one call deadline, so no other call runs between them. A page that no longer
+    /// exists (any HRESULT <see cref="HResultMap"/> maps to ObjectNotFound) is kept per page; any other exception leaves the work item and goes through the usual busy, reconnect and error mapping
+    /// (a busy or reconnect retry re-reads the whole turn).
+    /// </summary>
+    public Task<IReadOnlyList<PageContentRead>> GetPageContentsAsync(IReadOnlyList<string> pageIds, CorePageInfo pageInfo, TimeSpan budget, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pageIds);
+        var interopInfo = MapPageInfo(pageInfo);
+        var ids = pageIds.ToArray();
+        return RunAsync<IReadOnlyList<PageContentRead>>(
+            nameof(IApplication.GetPageContent),
+            app =>
+            {
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var reads = new List<PageContentRead>(ids.Length);
+                foreach (var pageId in ids)
+                {
+                    try
+                    {
+                        app.GetPageContent(pageId ?? string.Empty, out var xml, interopInfo, XMLSchema.xs2013);
+                        reads.Add(new PageContentRead(pageId ?? string.Empty, xml));
+                    }
+                    catch (COMException ex) when (HResultMap.ToErrorCode(ex.HResult) == ErrorCode.ObjectNotFound)
+                    {
+                        reads.Add(new PageContentRead(pageId ?? string.Empty, null));
+                    }
+
+                    if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= budget)
+                    {
+                        break;
+                    }
+                }
+
+                return reads;
+            },
+            CallKind.Read,
+            ct);
+    }
+
     public Task<string> GetBinaryPageContentAsync(string pageId, string callbackId, CancellationToken ct) =>
         RunAsync(
             nameof(IApplication.GetBinaryPageContent),

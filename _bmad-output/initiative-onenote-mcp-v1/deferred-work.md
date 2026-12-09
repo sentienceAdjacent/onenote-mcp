@@ -720,3 +720,6 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-guide-docs-permission-form-wording-and-the-0-14-contract-plan.md`
   summary: CLAUDE.md's "Pack the plugin" line names `claude plugin validate --strict dist/stage/onenote`, but pack-plugin.ps1 stages `dist/stage/onenote-com-mcp`.
   evidence: 2026-12-08, `ls dist/stage` after `pwsh -File scripts/pack-plugin.ps1` lists only `onenote-com-mcp`; validating `dist/stage/onenote` fails with "File not found".
+- source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-333-faster-startup-cache-fill-plan.md`
+  summary: Measure whether a page's lastModifiedTime from GetHierarchy at pages scope equals the one a root FindPages with unindexed pages gives (unverified; would be medium if they differ, since the #333 fill would then cache nothing a search can hit).
+  evidence: The #333 fill keys the cache on hierarchy times while find_pages looks up FindPages times; unit tests use one XML for both. Settled by #333's live check (a search 30 s after a restart under 5 s) or a one-off probe comparing both listings.
