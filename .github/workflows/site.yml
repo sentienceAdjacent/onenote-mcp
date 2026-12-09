@@ -56,7 +56,7 @@ jobs:
         working-directory: site
         run: |
           npm run check:install
-          node --test scripts/check-install-commands.test.mjs
+          node --test scripts/check-install-commands.test.mjs scripts/cut.test.mjs
 
       - name: Worker typecheck and tests
         working-directory: worker

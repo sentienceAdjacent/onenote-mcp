@@ -692,6 +692,7 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-move-shared-files-to-a-folder-both-apps-can-see-plan.md`
   summary: scripts/clean-install-check.ps1 still snapshots only %APPDATA%\OneNoteMcp and %LOCALAPPDATA%\OneNoteMcp; it should also check %USERPROFILE%\.onenote-mcp and its purge targets.
   evidence: story #260 moved every shared file to %USERPROFILE%\.onenote-mcp; the script's $ownRoots and $purgeTargets (lines 51-60) name only the old folders, so a clean-machine check after this change would miss the new folder.
+  resolved: 2026-12-09 (#247): the script now snapshots %USERPROFILE%\.onenote-mcp too (new -UserProfileRoot rehearsal parameter, the profile's top level added to the parents check), with purge targets taken from UninstallCommand (settings and approvals with their temporary files, journal entries, backups and copies, logs, pending-write records, the page-background marker, marked opened copies) and the old folders' targets kept. Rehearsed on a temp tree with the files removed by hand: PASS, and FAIL when a foreign file and another top-level folder went and logs were left.
 
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/bug-a-timer-test-of-left-over-write-records-fails-now-and-then-in-ci-plan.md`
   summary: Other PendingWritesTests assertions that a Begin()-made record blocks (lines 147, 160 and 409) can still fail if an outside process holds the record at that instant.
@@ -700,13 +701,16 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-give-desktop-users-the-guide-plan.md`
   summary: Check that the sentienceAdjacent/plugins sync workflow picks the release's plugin zip by its exact name, now that each release also carries onenote-com-mcp-guide.zip and its .sha256 (#251).
   evidence: maybe-false, high if true (unverified): the sync workflow lives outside this repo and wasn't read; if it selects a release asset by "*.zip" or by position, it could pin or hash-check the guide zip. Settle it by reading the sync workflow's asset selection before the first release-candidate run with the guide.
+  resolved: 2026-12-09 (#247): the plugins repo's sync run for v0.14.0-rc.5 pinned `onenote-com-mcp-0.14.0-rc.5-win-x64.zip` by its full name (marketplace.json `url`) and the guide by its tag (`ref`), with the guide zip in the same release; the guide zip was not picked.
 
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-the-server-says-when-a-newer-version-is-out-plan.md`
   summary: The README, the guide skill and the keep-colours option description still say `/plugin configure onenote` after the plugin was renamed to `onenote-com-mcp` (#275).
   evidence: Pre-existing, seen while building #279: README's colours paragraph and SKILL.md's update_page_content row name `/plugin configure onenote`; the plugin's name is `onenote-com-mcp` (plugin.json). The #279 paragraph uses the new name.
+  resolved: 2026-12-09 (#247): README, the guide's tools.md and page-writes.md (and guide-plugin, regenerated) now say `/plugin configure onenote-com-mcp`; the option descriptions in plugin.json and the .mcpb manifest never named the plugin.
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-desktop-users-get-the-guide-as-a-plugin-that-stays-current-plan.md`
   summary: Add to CLAUDE.md's Build section that a version bump also runs `pwsh -File scripts/pack-guide.ps1 -Plugin`, so guide-plugin's manifest carries the new version (#278).
   evidence: GuidePluginTests.Manifest_NamesTheSkill_AndCarriesTheReleaseVersion fails a bump PR that skips it; the README release steps say so, but CLAUDE.md is an agent-context file this build doesn't edit (quick review 2026-12-07, finding 3).
+  resolved: 2026-12-09 (#247): CLAUDE.md's Build section gets a version-bump line naming `pwsh -File scripts/pack-guide.ps1 -Plugin`, edited by the main session in this same PR.
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-docs-site-and-desktop-install/story-permissions-undo-limits-and-troubleshooting-pages-plan.md`
   summary: Check which button labels Claude Code shows on the read-grant dialog (it has a lifetime list), and correct the Permissions page picture if they aren't Accept and Decline.
   evidence: Unverified, medium if wrong. Accept/Decline was seen only for field-less asks (spike-in-chat-form-safety-findings.md check 7); entry 12's live check 3 calls the read dialog "Allow/Deny plus the lifetime list". One look at the read dialog in Claude Code settles it.
@@ -720,6 +724,8 @@ Closes the "epic 2 first refactor" group above (D1–D5, P2, P3, S2, S3, A3). R4
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/epic-efficient-page-edits/story-guide-docs-permission-form-wording-and-the-0-14-contract-plan.md`
   summary: CLAUDE.md's "Pack the plugin" line names `claude plugin validate --strict dist/stage/onenote`, but pack-plugin.ps1 stages `dist/stage/onenote-com-mcp`.
   evidence: 2026-12-08, `ls dist/stage` after `pwsh -File scripts/pack-plugin.ps1` lists only `onenote-com-mcp`; validating `dist/stage/onenote` fails with "File not found".
+  resolved: 2026-12-09 (#247): already fixed; CLAUDE.md:17 names `dist/stage/onenote-com-mcp`.
 - source_plan: `_bmad-output/initiative-onenote-mcp-v1/backlog/story-333-faster-startup-cache-fill-plan.md`
   summary: Measure whether a page's lastModifiedTime from GetHierarchy at pages scope equals the one a root FindPages with unindexed pages gives (unverified; would be medium if they differ, since the #333 fill would then cache nothing a search can hit).
   evidence: The #333 fill keys the cache on hierarchy times while find_pages looks up FindPages times; unit tests use one XML for both. Settled by #333's live check (a search 30 s after a restart under 5 s) or a one-off probe comparing both listings.
+  resolved: 2026-12-09 (#247): settled by the rc.5 live check 2026-12-09: 848 of the fill's 849 cached pages were search hits; the times match.

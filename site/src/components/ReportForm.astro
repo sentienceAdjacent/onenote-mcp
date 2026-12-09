@@ -76,6 +76,8 @@ const { githubUrl } = Astro.props;
 </div>
 
 <script>
+  import { cutToLimit } from '../cut';
+
   type Kind = 'bug' | 'request';
   type FormState = { open?: boolean; siteKey?: string; dryRun?: boolean };
   type Turnstile = {
@@ -199,7 +201,7 @@ const { githubUrl } = Astro.props;
         if (value === null) continue;
         const input = inputs[field];
         const limit = cap(input);
-        input.value = value.length > limit ? value.slice(0, limit) : value;
+        input.value = cutToLimit(value, limit);
         if (value.length > limit) {
           note('The ' + FIELD_NAMES[field] + ' in the link was longer than ' + limit + ' characters, so it was cut. Check its end before you send.');
         }
