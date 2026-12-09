@@ -24,7 +24,8 @@ public sealed record DeliveryOutcome(ToolSuccess Success, StoredEvent? Stored, I
 /// <summary>
 /// AD-20's over-threshold decision, made once for every tool in the runner: a success whose text block (AD-9) is
 /// over <c>results.inlineMaxChars</c> is stored, and the tool returns <c>meta.result</c> and the first index page
-/// instead of the body. Every other success passes through unchanged.
+/// instead of the body, unless moving its <c>meta.filtered</c> and <c>meta.withheld</c> lists out makes it fit (#316).
+/// Every other success passes through unchanged.
 /// </summary>
 public sealed class ResultDelivery
 {
@@ -75,6 +76,14 @@ public sealed class ResultDelivery
             return new DeliveryOutcome(success, null);
         }
 
+        // #316: a small body pushed over the threshold only by its lists stays inline. meta.filtered (then meta.withheld)
+        // moves to its stored list first, and only when the body then fits; otherwise nothing is stored here and the
+        // body is stored below as before, its header moves judged on the first index.
+        if (InlineAfterMovingLists(success, inlineMax, settings) is { } inline)
+        {
+            return inline;
+        }
+
         var (tree, warning) = Spans(source, body);
         var original = warning is null ? success : success with { Warnings = [.. success.Warnings, warning] };
         var resultId = Guid.NewGuid().ToString("N");
@@ -110,16 +119,62 @@ public sealed class ResultDelivery
         return new DeliveryOutcome(responses.FirstIndex(entry, expiresAt, inlineMax), new StoredEvent(entry.ResultId, body.Length, change), moved);
     }
 
+    /// <summary>
+    /// #316: the success with `meta.filtered`, then `meta.withheld` while still too long, moved to stored lists, when that
+    /// makes it fit the threshold; null (and nothing stored) when no list moves or the body is still too long. The lists'
+    /// IDs are chosen before measuring, so the measured header is the one sent.
+    /// </summary>
+    private DeliveryOutcome? InlineAfterMovingLists(ToolSuccess success, int inlineMax, ResultSettings settings)
+    {
+        var original = success.Meta;
+        var meta = original;
+        string? filteredId = null;
+        string? withheldId = null;
+        if (original.Filtered is { Count: > 0 } filtered)
+        {
+            filteredId = NewResultId();
+            meta = meta with { Filtered = null, FilteredCount = filtered.Count, FilteredResultId = filteredId };
+        }
+
+        if (original.Withheld is { Count: > 0 } withheld && measure.TextBlock(success with { Meta = meta }) > inlineMax)
+        {
+            withheldId = NewResultId();
+            meta = meta with { Withheld = null, WithheldCount = withheld.Count, WithheldResultId = withheldId };
+        }
+
+        var shortened = success with { Meta = meta };
+        if ((filteredId is null && withheldId is null) || measure.TextBlock(shortened) > inlineMax)
+        {
+            return null;
+        }
+
+        var grants = success.Grants ?? ResultGrants.None;
+        var moved = new List<StoredEvent>();
+        if (filteredId is not null)
+        {
+            moved.Add(StoreList(original.CorrelationId, original.Filtered!, grants, settings, filteredId));
+        }
+
+        if (withheldId is not null)
+        {
+            moved.Add(StoreList(original.CorrelationId, original.Withheld!, grants, settings, withheldId));
+        }
+
+        return new DeliveryOutcome(shortened, null, moved);
+    }
+
+    private static string NewResultId() => Guid.NewGuid().ToString("N");
+
     /// <summary>The camelCase of the envelope, so a stored list reads as <c>meta.filtered</c> or <c>meta.withheld</c> would have.</summary>
     private static readonly System.Text.Json.JsonSerializerOptions ListJson = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
 
     /// <summary>Stores <paramref name="items"/> as JSON text, under the parent's grants, and returns its store event (D188).</summary>
-    private StoredEvent StoreList<T>(string correlationId, IReadOnlyList<T> items, ResultGrants grants, ResultSettings settings)
+    private StoredEvent StoreList<T>(string correlationId, IReadOnlyList<T> items, ResultGrants grants, ResultSettings settings, string? resultId = null)
     {
         var json = System.Text.Json.JsonSerializer.Serialize(items, ListJson);
         var tree = ElementSpans.Text(json);
         var list = new StoredResult(
-            Guid.NewGuid().ToString("N"),
+            resultId ?? NewResultId(),
             ResultKind.Text,
             tree,
             null,

@@ -52,8 +52,8 @@ In Claude Code each tool's full name is `mcp__`, then the server's name in the c
 | `get_binary_page_content` (`get_binary_page_content`) | Read one image (or other binary) from a page | `meta.binary` (base64) |
 | `find_pages` (`find_pages`) | Full-text search under a notebook, section group or section | `xml` (only the matching pages and the notebooks, section groups and sections they're in), `meta.filtered` |
 | `find_meta` (`find_meta`) | Find pages tagged with a `one:Meta` name | `xml` (only the matching pages and the notebooks, section groups and sections they're in), `meta.filtered` |
-| `get_hyperlink_to_object` (`get_hyperlink_to_object`) | Get a `onenote:` link to a notebook, section, page or paragraph. The link to give when the user asks for a link: it opens in the OneNote app | `meta.link` |
-| `get_web_hyperlink_to_object` (`get_web_hyperlink_to_object`) | Get an `https` link, for notebooks stored on OneDrive or SharePoint. Only when the user asks for a web link or a link to share | `meta.link` |
+| `get_hyperlink_to_object` (`get_hyperlink_to_object`) | Get a `onenote:` link to a notebook, section, page or paragraph. The link to give when the user asks for a link: it opens in the OneNote app. Not in the Claude desktop app's chat, where it can't be clicked (see Get a link) | `meta.link` |
+| `get_web_hyperlink_to_object` (`get_web_hyperlink_to_object`) | Get an `https` link, for notebooks stored on OneDrive or SharePoint. When the user asks for a web link or a link to share, and for any link in the Claude desktop app's chat (see Get a link) | `meta.link` |
 | `get_special_location` (`get_special_location`) | Get the path of the backup folder, the Quick Notes section or the default notebook folder | `meta.path` |
 | `read_result` (`read_result`) | Read a result that was too large to return whole, part by part (see Large results) | `xml` (a part) or `index` |
 | `list_grants` (`list_grants`) | Show which password-protected sections the user has allowed you to read, and until when (see Password-protected sections), and which notebooks they have allowed you to write to (kind `writeNotebook`) and to delete in permanently without asking each time (kind `permanentDeleteNotebook`) | `meta.grants` |
@@ -210,8 +210,9 @@ Images in notebooks stored online often aren't on this PC until OneNote download
 To find pages by an add-in tag, use `find_meta` with the `one:Meta` name. The name is matched exactly, including case.
 
 **Get a link.**
-- `get_hyperlink_to_object` with the notebook, section or page ID as `hierarchyId`. To link to one paragraph, also pass that OE's `objectID` as `pageContentObjectId`. `meta.link` is a `onenote:` link that opens in the desktop app. When the user asks for "a link" to a page or section, this is the one to give.
-- Only when the user asks for a web link, a link that works in a browser or a link to share, use `get_web_hyperlink_to_object` the same way. If it returns an empty `meta.link` with a `webLinkUnavailable` warning, the notebook is stored only on this PC: offer the `onenote:` link instead.
+- `get_hyperlink_to_object` with the notebook, section or page ID as `hierarchyId`. To link to one paragraph, also pass that OE's `objectID` as `pageContentObjectId`. `meta.link` is a `onenote:` link that opens in the desktop app. When the user asks for "a link" to a page or section, this is the one to give, except in the Claude desktop app's chat (below).
+- Outside the desktop app's chat, only when the user asks for a web link, a link that works in a browser or a link to share, use `get_web_hyperlink_to_object` the same way. If it returns an empty `meta.link` with a `webLinkUnavailable` warning, the notebook is stored only on this PC: offer the `onenote:` link instead.
+- **In the Claude desktop app's chat**, a `onenote:` link shows as plain text that can't be clicked. When the user asks for a link there, offer to open the page in OneNote with `navigate_to` (call it only if they say yes), and give the web link from `get_web_hyperlink_to_object`. If that returns `webLinkUnavailable` (a notebook stored only on this PC), give the `onenote:` link for them to copy, with the offer to open it. In Claude Code the `onenote:` link stays the default.
 - Give the link to the user. Don't open it yourself; that would move the user's OneNote view.
 
 **Walk up from a page ID.**

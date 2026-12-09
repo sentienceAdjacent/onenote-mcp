@@ -32,10 +32,25 @@ public sealed class LiveRunWordingTests
     }
 
     [Fact]
-    public void LinkTools_ALinkIsTheOneNoteLink_TheWebLinkOnlyWhenAsked()
+    public void LinkTools_ALinkIsTheOneNoteLink_TheWebLinkWhenAsked()
     {
         Assert.Contains("the link to give when the user asks for a link", Description(GetHyperlinkToObjectTool.Name), StringComparison.Ordinal);
-        Assert.Contains("only when the user asks for a web link or a link to share", Description(GetWebHyperlinkToObjectTool.Name), StringComparison.Ordinal);
+        Assert.Contains("when the user asks for a web link or a link to share", Description(GetWebHyperlinkToObjectTool.Name), StringComparison.Ordinal);
+        Assert.Contains("for \"a link\" give get_hyperlink_to_object's", Description(GetWebHyperlinkToObjectTool.Name), StringComparison.Ordinal);
+    }
+
+    // #316 (rc.2 re-run, example 15): the desktop app's chat shows a onenote: link as text that can't be clicked.
+    [Fact]
+    public void LinkTools_InTheDesktopAppsChat_OfferToOpenThePage_AndGiveTheWebLink()
+    {
+        var oneNote = Description(GetHyperlinkToObjectTool.Name);
+        var web = Description(GetWebHyperlinkToObjectTool.Name);
+
+        Assert.Contains("In the Claude desktop app's chat a onenote: link shows as plain text that can't be clicked", oneNote, StringComparison.Ordinal);
+        Assert.Contains("offer to open the page in OneNote with navigate_to (only if they say yes) and give the web link from get_web_hyperlink_to_object", oneNote, StringComparison.Ordinal);
+        Assert.Contains("in the Claude desktop app's chat (where a onenote: link can't be clicked), whenever the user asks for a link", web, StringComparison.Ordinal);
+        Assert.Contains("open the page in OneNote with navigate_to", web, StringComparison.Ordinal);
+        Assert.DoesNotContain("only when the user asks for a web link", web, StringComparison.Ordinal);
     }
 
     private static string Description(string name)

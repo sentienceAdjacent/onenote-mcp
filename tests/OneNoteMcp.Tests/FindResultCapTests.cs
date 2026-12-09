@@ -135,15 +135,63 @@ public sealed class FindResultCapTests : IDisposable
         Assert.True(EnvelopeMeasure.Instance.TextBlock(root) <= InlineMax);
     }
 
+    // #316 (rc.2 re-run, example 2): a small body made too long only by its filtered list comes back inline, in one call,
+    // with the list moved to its stored result. Before the fix the whole body was stored and an index returned.
     [Fact]
-    public void ASmallBody_WithAFilteredListOverTheCap_IsStored_AndTheListMoves()
+    public async Task ASmallBody_WithAFilteredListOverTheCap_StaysInline_AndTheListMoves()
     {
-        // The plan's matrix row "Small body, long header": the header alone makes the result too long, so it is stored.
-        var first = delivery.Deliver(Search(9, 2_000, bodySections: 2, bodyPages: 2)).Success;
+        var search = Search(9, 2_000, bodySections: 2, bodyPages: 2);
+        var outcome = delivery.Deliver(search);
+        var first = outcome.Success;
 
-        Assert.NotNull(first.Meta.Result);
+        Assert.Null(first.Meta.Result);
+        Assert.Null(outcome.Stored);
+        Assert.Equal(search.Body, first.Body);
+        Assert.Null(first.Meta.Filtered);
         Assert.Equal(2_000, first.Meta.FilteredCount);
+        var listId = Assert.IsType<string>(first.Meta.FilteredResultId);
+        Assert.Equal(listId, Assert.Single(outcome.MovedLists).ResultId);
+        Assert.Equal(9, first.Meta.Withheld!.Count);
+        Assert.Null(first.Meta.WithheldResultId);
         Assert.True(EnvelopeMeasure.Instance.TextBlock(first) <= InlineMax);
+        Assert.Equal(Filtered(2_000), JsonSerializer.Deserialize<List<FilteredPage>>(await ReadWhole(listId), Camel));
+    }
+
+    [Fact]
+    public async Task ASmallBody_WithBothListsOverTheCap_StaysInline_AndBothMove_FilteredFirst()
+    {
+        var search = Search(5_000, 5_000, bodySections: 2, bodyPages: 2);
+        var outcome = delivery.Deliver(search);
+        var first = outcome.Success;
+
+        Assert.Null(first.Meta.Result);
+        Assert.Equal(search.Body, first.Body);
+        Assert.Equal([first.Meta.FilteredResultId!, first.Meta.WithheldResultId!], outcome.MovedLists.Select(l => l.ResultId));
+        Assert.Equal(5_000, first.Meta.WithheldCount);
+        Assert.True(EnvelopeMeasure.Instance.TextBlock(first) <= InlineMax);
+        Assert.Equal(Enumerable.Range(0, 5_000).Select(SectionId), JsonSerializer.Deserialize<List<string>>(await ReadWhole(first.Meta.WithheldResultId!), Camel));
+    }
+
+    [Fact]
+    public void ASmallBody_WithOnlyAWithheldListOverTheCap_StaysInline()
+    {
+        var outcome = delivery.Deliver(Search(5_000, 0, bodySections: 2, bodyPages: 2));
+
+        Assert.Null(outcome.Success.Meta.Result);
+        Assert.Null(outcome.Success.Meta.FilteredResultId);
+        Assert.Equal(5_000, outcome.Success.Meta.WithheldCount);
+        Assert.Equal(outcome.Success.Meta.WithheldResultId, Assert.Single(outcome.MovedLists).ResultId);
+    }
+
+    [Fact]
+    public void ABodyTooLongOnItsOwn_StoresNoExtraList_WhenItsHeaderFitsTheIndex()
+    {
+        // Moving the lists can't make this body fit, so nothing is stored for the inline try: the list stays in the header.
+        var outcome = delivery.Deliver(Search(29, 200, bodySections: 300, bodyPages: 40));
+
+        Assert.NotNull(outcome.Success.Meta.Result);
+        Assert.Empty(outcome.MovedLists);
+        Assert.Equal(200, outcome.Success.Meta.Filtered!.Count);
     }
 
     // D188: a moved filtered list is a stored result too, so its store event and evictions are logged like the main one's.
