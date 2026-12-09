@@ -11,8 +11,9 @@
     pwsh -File scripts/clean-install-check.ps1 -Phase After
 
   Each phase snapshots:
-    - every file and folder under %APPDATA%\OneNoteMcp and %LOCALAPPDATA%\OneNoteMcp (recursively);
-    - the top-level listing of %APPDATA% and %LOCALAPPDATA% (their parents);
+    - every file and folder under the shared folder %USERPROFILE%\.onenote-mcp (story #260, AD-10) and the old
+      folders %APPDATA%\OneNoteMcp and %LOCALAPPDATA%\OneNoteMcp, which purge still clears (recursively);
+    - the top-level listing of %USERPROFILE%, %APPDATA% and %LOCALAPPDATA% (their parents);
     - every file under the plugin's install folder, %USERPROFILE%\.claude\plugins\cache\sentienceadjacent\onenote-com-mcp,
       which purge must leave alone.
 
@@ -21,8 +22,9 @@
   for a local look; never commit them.
 
   PASS means: something was removed from the OneNoteMcp folders, nothing is left in them except files purge
-  doesn't own (counted as foreign), nothing else at the top of %APPDATA% or %LOCALAPPDATA% disappeared, and the
-  plugin's install folder is unchanged.
+  doesn't own (counted as foreign) and opened copies purge skipped (it keeps any copy it can't tell is closed in
+  OneNote, which is every copy when OneNote isn't running), nothing else at the top of %USERPROFILE%, %APPDATA% or
+  %LOCALAPPDATA% disappeared, and the plugin's install folder is unchanged.
 
   Exit code: 0 PASS, 1 FAIL, 2 bad usage (After without Before).
 #>
@@ -34,10 +36,13 @@ param(
 
     [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'onenote-mcp-clean-check'),
 
-    # Rehearsal only: stand-ins for %APPDATA%, %LOCALAPPDATA% and the plugin's install folder, so the script can be
-    # tried on a temp tree with ONENOTE_MCP_SETTINGS_PATH, ONENOTE_MCP_LOG_DIR and ONENOTE_MCP_JOURNAL_DIR pointing into
-    # it. Without ONENOTE_MCP_JOURNAL_DIR, the journal follows the settings override into a 'journal' folder beside it.
-    # The pending-write records do the same without ONENOTE_MCP_PENDING_WRITES_DIR (a 'pending-writes' folder).
+    # Rehearsal only: stand-ins for %USERPROFILE%, %APPDATA%, %LOCALAPPDATA% and the plugin's install folder, so the
+    # script can be tried on a temp tree with the files laid out (and removed) by hand. With ONENOTE_MCP_SETTINGS_PATH
+    # pointing into the %APPDATA% stand-in, the journal, the pending-write records and the opened copies follow it into
+    # 'journal', 'pending-writes' and 'opened' folders beside it, unless their own overrides are set. Don't rehearse
+    # with the exe: purge always clears this user's real %USERPROFILE%\.onenote-mcp and old folders too, whatever the
+    # overrides say (UninstallCommand's PurgeFolders).
+    [string]$UserProfileRoot = [Environment]::GetFolderPath('UserProfile'),
     [string]$AppDataRoot = [Environment]::GetFolderPath('ApplicationData'),
     [string]$LocalAppDataRoot = [Environment]::GetFolderPath('LocalApplicationData'),
     [string]$PluginRoot = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude\plugins\cache\sentienceadjacent\onenote-com-mcp')
@@ -46,28 +51,75 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+$userProfile = $UserProfileRoot
 $appData = $AppDataRoot
 $localAppData = $LocalAppDataRoot
-$ownRoots = @((Join-Path $appData 'OneNoteMcp'), (Join-Path $localAppData 'OneNoteMcp'))
-$parents = @($appData, $localAppData)
+$sharedRoot = Join-Path $userProfile '.onenote-mcp'
+$roamingRoot = Join-Path $appData 'OneNoteMcp'
+$localRoot = Join-Path $localAppData 'OneNoteMcp'
+$ownRoots = @($sharedRoot, $roamingRoot, $localRoot)
+$parents = @($userProfile, $appData, $localAppData)
 
-# The exact places purge targets (UninstallCommand's patterns, default locations, top level only). A file anywhere
-# else under the OneNoteMcp folders is foreign, even when its name looks like one of ours.
+# The exact places purge targets (src/OneNoteMcp.Server/Cli/UninstallCommand.cs and the name patterns it uses from
+# JournalFiles, PendingWrites, ApprovalsStore, DarkModeMarkerFile and FileLog; default locations, top level only). A
+# file anywhere else under the OneNoteMcp folders is foreign, even when its name looks like one of ours. Opened copies
+# are handled apart (Test-OpenedCopyFile).
+$guid = '(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'
+$entry = "\d{8}T\d{9}-\d+-$guid"
+$settingsPattern = '^(settings\.json|\.settings\..+\.tmp|approvals\.json|\.approvals\..+\.tmp)$'
+$journalPattern = "^(${entry}\.json\.gz|\.${entry}\.json\.gz\.tmp)$"
+$backupPattern = "^${entry}\.one$"
+$copyPattern = "^(${entry}\.(?:0|[1-9]\d{0,8})\.bin|\.${entry}\.(?:0|[1-9]\d{0,8})\.bin\.tmp)$"
+$pendingPattern = '^\d{8}T\d{9}-\d+-[0-9a-fA-F]{32}\.pending$'
+$logPattern = '^onenote-mcp-.*\.log$'
+$markerPattern = '^dark-mode-switch\.json$'
+
+function Get-DataTargets([string]$root) {
+    # What purge clears in the shared folder and the old local folder: the journal with its backups and copies of
+    # attachments, the logs, the pending-write records and AD-7's page-background marker.
+    $journal = Join-Path $root 'journal'
+    @(
+        @{ Folder = $journal; Pattern = $journalPattern },
+        @{ Folder = (Join-Path $journal 'backups'); Pattern = $backupPattern },
+        @{ Folder = (Join-Path $journal 'files'); Pattern = $copyPattern },
+        @{ Folder = (Join-Path $root 'logs'); Pattern = $logPattern },
+        @{ Folder = (Join-Path $root 'pending-writes'); Pattern = $pendingPattern },
+        @{ Folder = $root; Pattern = $markerPattern }
+    )
+}
+
 $purgeTargets = @(
-    @{ Folder = $ownRoots[0]; Pattern = '^(settings\.json|\.settings\..+\.tmp)$' },
-    @{ Folder = (Join-Path $ownRoots[1] 'logs'); Pattern = '^onenote-mcp-.*\.log$' },
-    @{ Folder = (Join-Path $ownRoots[1] 'journal'); Pattern = '^(\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz|\.\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz\.tmp)$' },
-    # With only ONENOTE_MCP_SETTINGS_PATH set (the rehearsal above), the journal sits beside the settings file.
-    @{ Folder = (Join-Path $ownRoots[0] 'journal'); Pattern = '^(\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz|\.\d{8}T\d{9}-\d+-[0-9a-fA-F-]{32,36}\.json\.gz\.tmp)$' },
-    # Pending-write records (AD-18, backlog 31), and the same folder beside an overridden settings file.
-    @{ Folder = (Join-Path $ownRoots[1] 'pending-writes'); Pattern = '^\d{8}T\d{9}-\d+-[0-9a-f]{32}\.pending$' },
-    @{ Folder = (Join-Path $ownRoots[0] 'pending-writes'); Pattern = '^\d{8}T\d{9}-\d+-[0-9a-f]{32}\.pending$' }
+    # The shared folder (story #260): settings.json and approvals.json with their temporary files, and every data file.
+    @{ Folder = $sharedRoot; Pattern = $settingsPattern }
+    Get-DataTargets $sharedRoot
+    # The old folders, which stay in place after the move and are still purged: settings in %APPDATA%, data in %LOCALAPPDATA%.
+    @{ Folder = $roamingRoot; Pattern = $settingsPattern }
+    Get-DataTargets $localRoot
+    # With ONENOTE_MCP_SETTINGS_PATH in the %APPDATA% stand-in (the rehearsal above), the journal and the pending-write
+    # records sit beside the settings file.
+    @{ Folder = (Join-Path $roamingRoot 'journal'); Pattern = $journalPattern },
+    @{ Folder = (Join-Path $roamingRoot 'pending-writes'); Pattern = $pendingPattern }
 )
+
+# Opened copies (story 3.8): purge removes, whole, each folder in an 'opened' folder that holds this marker file.
+$openedFolders = @((Join-Path $sharedRoot 'opened'), (Join-Path $localRoot 'opened'), (Join-Path $roamingRoot 'opened'))
+$openedMarker = '.onenote-mcp-opened'
 
 function Test-PurgeTarget([string]$path) {
     $folder = Split-Path -Parent $path
     $name = Split-Path -Leaf $path
     [bool]($purgeTargets | Where-Object { $folder -ieq $_.Folder -and $name -match $_.Pattern })
+}
+
+# The opened copies in a snapshot's entries: folders directly in an 'opened' folder that hold the marker file.
+function Get-MarkedCopies($entries) {
+    @($entries | Where-Object { -not $_.Folder -and (Split-Path -Leaf $_.Path) -ieq $openedMarker } |
+        ForEach-Object { Split-Path -Parent $_.Path } |
+        Where-Object { $parent = Split-Path -Parent $_; @($openedFolders | Where-Object { $_ -ieq $parent }).Count -gt 0 })
+}
+
+function Test-InCopy([string]$path, $copies) {
+    [bool](@($copies | Where-Object { $path.StartsWith($_ + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }).Count)
 }
 
 # Mark-of-the-Web on the plugin's installed exe (story-release-pipeline-plan.md moved this check here). Reported only.
@@ -136,11 +188,14 @@ $afterOwn = New-PathSet ($after.Own | ForEach-Object { $_.Path })
 $removedOwn = @($before.Own | Where-Object { -not $afterOwn.Contains($_.Path) })
 $removedOwnFiles = @($removedOwn | Where-Object { -not $_.Folder })
 $removedOwnFolders = @($removedOwn | Where-Object { $_.Folder })
-$removedNotOwnName = @($removedOwnFiles | Where-Object { -not (Test-PurgeTarget $_.Path) })
+$copiesBefore = @(Get-MarkedCopies $before.Own)
+$removedNotOwnName = @($removedOwnFiles | Where-Object { -not (Test-PurgeTarget $_.Path) -and -not (Test-InCopy $_.Path $copiesBefore) })
 
 $leftFiles = @($after.Own | Where-Object { -not $_.Folder })
 $leftOwnName = @($leftFiles | Where-Object { Test-PurgeTarget $_.Path })
-$leftForeign = $leftFiles.Count - $leftOwnName.Count
+$copiesAfter = @(Get-MarkedCopies $after.Own)
+$leftCopyFiles = @($leftFiles | Where-Object { -not (Test-PurgeTarget $_.Path) -and (Test-InCopy $_.Path $copiesAfter) })
+$leftForeign = $leftFiles.Count - $leftOwnName.Count - $leftCopyFiles.Count
 
 $afterParents = New-PathSet ($after.Parents | ForEach-Object { $_.Path })
 $ownRootSet = New-PathSet $ownRoots
@@ -156,8 +211,9 @@ $checks = [ordered]@{
     'Folders removed from them'                                  = @($removedOwnFolders.Count, $true)
     'Removed files purge does not own (must be 0)'               = @($removedNotOwnName.Count, ($removedNotOwnName.Count -eq 0))
     'OneNoteMcp files left behind (must be 0)'                   = @($leftOwnName.Count, ($leftOwnName.Count -eq 0))
+    'Opened copies purge skipped (kept)'                         = @($copiesAfter.Count, $true)
     'Foreign files left in the OneNoteMcp folders (kept)'        = @($leftForeign, $true)
-    'Other top-level entries gone from AppData (must be 0)'      = @($removedElsewhere.Count, ($removedElsewhere.Count -eq 0))
+    'Other top-level entries gone from the profile or AppData (must be 0)' = @($removedElsewhere.Count, ($removedElsewhere.Count -eq 0))
     "Plugin install files, before / after (must be unchanged)"   = @("$($pluginBefore.Count) / $($pluginAfter.Count)", $pluginSame)
 }
 
