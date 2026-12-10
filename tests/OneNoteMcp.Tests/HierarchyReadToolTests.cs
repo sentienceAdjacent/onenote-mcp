@@ -56,7 +56,7 @@ public sealed class HierarchyReadToolTests
     {
         var gateway = new FakeGateway();
 
-        var root = Ok(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway)).GetHierarchy(NotebookId, scope, Ct));
+        var root = Ok(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway)).GetHierarchy(NotebookId, scope, cancellationToken: Ct));
 
         Assert.Equal(FakeGateway.ReadFixture(file), root.GetProperty("xml").GetString());
         Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
@@ -80,7 +80,7 @@ public sealed class HierarchyReadToolTests
     {
         var gateway = new FakeGateway { HierarchyXml = LockedXml };
 
-        var root = Ok(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway)).GetHierarchy(NotebookId, HierarchyScopeArgument.Pages, Ct));
+        var root = Ok(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway)).GetHierarchy(NotebookId, HierarchyScopeArgument.Pages, cancellationToken: Ct));
 
         Assert.Equal(LockedXml, root.GetProperty("xml").GetString());
         var warnings = root.GetProperty("warnings").EnumerateArray().ToList();
@@ -278,7 +278,7 @@ public sealed class HierarchyReadToolTests
 
     private static Task<CallToolResult> CallWithId(string tool, IOneNoteGateway gateway, string id, string pageContentObjectId = "") => tool switch
     {
-        "get_hierarchy" => new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway)).GetHierarchy(id, HierarchyScopeArgument.Self, Ct),
+        "get_hierarchy" => new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway)).GetHierarchy(id, HierarchyScopeArgument.Self, cancellationToken: Ct),
         "get_hierarchy_parent" => new GetHierarchyParentTool(Runner, new GetHierarchyParentUseCase(gateway)).GetHierarchyParent(id, Ct),
         "get_hyperlink_to_object" => new GetHyperlinkToObjectTool(Runner, new GetHyperlinkToObjectUseCase(gateway)).GetHyperlinkToObject(id, pageContentObjectId, Ct),
         "get_web_hyperlink_to_object" => new GetWebHyperlinkToObjectTool(Runner, new GetWebHyperlinkToObjectUseCase(gateway)).GetWebHyperlinkToObject(id, pageContentObjectId, Ct),

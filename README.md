@@ -19,7 +19,7 @@ OneNote MCP is free and open source, and it is built and tested in spare time. D
 
 | Tool | What it does |
 |---|---|
-| `get_hierarchy` | notebooks, section groups, sections and pages as OneNote's XML, at any depth (`scope`) |
+| `get_hierarchy` | notebooks, section groups, sections and pages as OneNote's XML, at any depth (`scope`); `compact: true` gives a shorter list with names, IDs and kind flags only |
 | `get_hierarchy_parent` | the parent of a page, section or section group |
 | `get_page_content` | a page as OneNote's own XML, with a `basis` (the version Claude read) that the write tools check an edit against. Binaries are optional. With `compact: true` it leaves out each line's author and time attributes, so a large page reads much shorter and the `basis` stays the same; with `format: "markdown"` it returns the page as Markdown for reading, one line per element, each ending with a marker that names the element's ID (`includeHashes: true` adds the hashes a removal needs). The Markdown can't be written back |
 | `get_binary_page_content` | one image or attachment, base64 |

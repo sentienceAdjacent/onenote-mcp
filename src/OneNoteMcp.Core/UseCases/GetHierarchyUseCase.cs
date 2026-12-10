@@ -6,7 +6,9 @@ namespace OneNoteMcp.Core.UseCases;
 
 /// <summary>
 /// <c>GetHierarchy</c> at any scope. Returns the XML unchanged (AD-4), with one <c>sectionLocked</c> warning per locked
-/// section in it, except for AD-21's withholding. Throws only <see cref="OneNoteException"/>.
+/// section in it, except for AD-21's withholding and, when asked, the compact listing's cut (#324,
+/// <see cref="CompactHierarchy"/>), which runs last so warnings, <c>meta.withheld</c> and grants are a full read's.
+/// Throws only <see cref="OneNoteException"/>.
 /// <list type="bullet">
 /// <item>A broad read, from above a password-protected section, keeps the section's <c>one:Section</c> and removes its
 /// <c>one:Page</c> elements unless there is a read grant for it, listing it in <c>meta.withheld</c> with a
@@ -26,7 +28,11 @@ public sealed class GetHierarchyUseCase(IOneNoteGateway gateway, ReadAccess acce
 
     public OperationClass Class => OperationClass.Read;
 
-    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string startNodeId, HierarchyScope scope, CancellationToken ct)
+    public Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string startNodeId, HierarchyScope scope, CancellationToken ct) =>
+        ExecuteAsync(context, startNodeId, scope, compact: false, ct);
+
+    /// <summary>As the full read; with <paramref name="compact"/>, the returned XML keeps only <see cref="CompactHierarchy.KeptAttributes"/> on its hierarchy nodes.</summary>
+    public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string startNodeId, HierarchyScope scope, bool compact, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -73,6 +79,13 @@ public sealed class GetHierarchyUseCase(IOneNoteGateway gateway, ReadAccess acce
                 $"Section {id} is locked; its pages can't be read until it is unlocked in OneNote.",
                 "Unlock the section in OneNote, then read it again. " + ToolErrors.AddInAccessOptionNote)))
             .ToList();
+
+        // #324: the cut runs after every check above, so they all saw the full read.
+        if (compact)
+        {
+            xml = Readable(() => CompactHierarchy.Cut(xml));
+        }
+
         return new ToolSuccess(xml, new ToolMeta(context.CorrelationId, Withheld: withheld), warnings)
         {
             Source = new ResultSource(ResultKind.HierarchyXml),

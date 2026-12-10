@@ -26,7 +26,7 @@ In Claude Code each tool's full name is `mcp__`, then the server's name in the c
 
 | Tool (bare name) | Use it to | Returns |
 | --- | --- | --- |
-| `get_hierarchy` (`get_hierarchy`) | List notebooks, section groups, sections and pages, from the root or from any ID | `xml` |
+| `get_hierarchy` (`get_hierarchy`) | List notebooks, section groups, sections and pages, from the root or from any ID. `compact: true` keeps only names, IDs and the flags `pageLevel`, `isInRecycleBin`, `isRecycleBin`, `isDeletedPages`, `locked`, `encrypted` and `readOnly`, a much shorter list; read without it when you need a node's `lastModifiedTime` for a write's basis, or a notebook's `path` | `xml` |
 | `get_hierarchy_parent` (`get_hierarchy_parent`) | Step one level up from an ID | `meta.parentId` |
 | `get_page_content` (`get_page_content`) | Read one page. `compact: true` leaves out the author and time attributes below `one:Page` (a much shorter read, same `meta.basis`; use it when editing). `format: "markdown"` returns the page as Markdown, one line per element, each ending with `<!--id:OBJECTID-->`, for reading and for finding `update_page_elements` targets, never for building a `replace`; its basis has `elementHashes` only with `includeHashes: true`. `format: "markdown"` doesn't combine with `includeBinary` or `compact` | `xml` (or `markdown`), `meta.basis` |
 | `get_binary_page_content` (`get_binary_page_content`) | Read one image (or other binary) from a page | `meta.binary` (base64) |
@@ -76,6 +76,7 @@ When a result has XML (or `meta.binary`), its text arrives as two parts: the fir
   - `notebooks`: notebooks only. This is the default, and with no `startNodeId` it lists every open notebook.
   - `sections`: down to sections, including section groups.
   - `pages`: down to pages. This can be large; use it from one section, or at most one notebook, never from the root unless the user asks for everything.
+  - Add `compact: true` when you only need to find or list things: it drops paths, dates and colours.
 - Read pages with `get_page_content` and `format: "markdown"` first: it is the shortest read, and enough to show a page, answer about it or find the lines to change. Read the XML only before a write that needs it (with `compact: true`, a much shorter read with the same `meta.basis`), and leave `includeBinary` false (the default). Ask for binaries only when the user wants an image, and then fetch the one image with `get_binary_page_content`.
 - Search with a `startNodeId` (a notebook or section). Use `fromRoot: true` only when the user wants every notebook searched or the location is unknown.
 - A narrow call is still cheaper than a large one: a result is returned whole up to about 100,000 characters, and past that it comes back as an index you page through with `read_result` (`references/large-results.md`).

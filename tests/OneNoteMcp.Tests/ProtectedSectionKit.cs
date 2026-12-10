@@ -434,10 +434,10 @@ internal sealed class VaultHarness : IDisposable
         return Runner.RunAsync("get_binary_page_content", useCase, (c, ct) => useCase.ExecuteAsync(c, pageId, "{CB}", ct), Ct, prompt);
     }
 
-    public Task<CallToolResult> Hierarchy(string start, HierarchyScope scope, IGrantPrompt? prompt = null)
+    public Task<CallToolResult> Hierarchy(string start, HierarchyScope scope, IGrantPrompt? prompt = null, bool compact = false)
     {
         var useCase = new GetHierarchyUseCase(Gateway, Access);
-        return Runner.RunAsync("get_hierarchy", useCase, (c, ct) => useCase.ExecuteAsync(c, start, scope, ct), Ct, prompt);
+        return Runner.RunAsync("get_hierarchy", useCase, (c, ct) => useCase.ExecuteAsync(c, start, scope, compact, ct), Ct, prompt);
     }
 
     public Task<CallToolResult> Parent(string id, IGrantPrompt? prompt = null)
