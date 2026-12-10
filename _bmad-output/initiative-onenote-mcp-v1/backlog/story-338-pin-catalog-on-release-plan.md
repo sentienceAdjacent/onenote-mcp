@@ -121,3 +121,12 @@ As built, the steps are in the README, section "Catalog token", in GitHub's fiel
 - README: release steps and a "Catalog token" section with the setup and renewal steps.
 - Spine AD-15, AD-22 Where to update, Deferred; `.memlog.md` entry.
 - Checked locally (2026-12-10, read-only): the confirm step's script against the live catalog (v1.0.0 and v0.14.0 pass at once; v1.0.1 and v2.0.0 time out with the error) and its semver check (rc below its release, `v1.10.0` above `v1.9.3`, an empty or `main` pin never reached); the tag check refuses `v1.0.1-rc.1`, `1.0.0`, `v01.0.0` and `v1.0.0;rm`; the expiry step exits 0 with no token and with a bogus one. Not checked locally: the workflow YAML with a linter (actionlint wasn't installed and installing it was declined), and the real dispatch, which needs the token.
+
+## Review fixes (Fable review of the build; Phill picked 1-6, 2026-12-10)
+
+1. A refused dispatch reads the catalog sync workflow's `state` with the same token (failure tolerated); `disabled_inactivity` or `disabled_manually` gives "the catalog's sync workflow is disabled: re-enable it (Actions tab > sync > Enable workflow), then run the manual command" instead of blaming the token.
+2. gh's errors are matched as `HTTP 401`, `HTTP 403`, `HTTP 404`, not bare digits. Verified 2026-12-10: gh prints `HTTP 401: Bad credentials` for a bad token and `Not Found (HTTP 404)` for a missing repo. The dispatch step's classification was run locally with a stub `gh` for 401, 403, 404, both disabled states, an active workflow with a 403, and an unknown error.
+3. The spine and README say the expiry warning comes from any release or manual run within 30 days of expiry; the calendar reminder is the real guard.
+4. Under the plugin the update notice counts stable releases only at any version (`UpdateCheck.Newest`: `allowPrerelease = !plugin && current < 1.0.0`), with tests; AD-22 and the README's update-check paragraph updated.
+5. "Stable-only from 1.0" now reads "from 2026-12-10, when the pin was at 1.0.0; `sync.sh` skips prereleases regardless of version" (spine AD-15 and Deferred, `pin-catalog.yml` header).
+6. Plugins `scripts/sync.sh`: the older-release log line says "newest stable release".

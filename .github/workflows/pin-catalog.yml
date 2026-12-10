@@ -1,7 +1,8 @@
 name: pin-catalog
 
 # #338. Starts the sync workflow in sentienceAdjacent/plugins, which pins the catalog to this repo's
-# newest stable release (its scripts/sync.sh skips prereleases from 1.0 on), then checks that the pin
+# newest stable release (from 2026-12-10, when the pin was at 1.0.0, its scripts/sync.sh skips
+# prereleases regardless of version), then checks that the pin
 # reached the tag. release.yml calls it after a stable release is published, so a failure here turns the
 # release run red without blocking or undoing the release. Run it by hand to pin again, or to try the
 # token and the failure messages without a release:
@@ -73,11 +74,19 @@ jobs:
             exit 0
           fi
           echo "$out"
-          case $out in
-            *401*|*"Bad credentials"*) cause="the token was rejected: it has expired or was revoked. Renew it (README, Catalog token)" ;;
-            *403*) cause="the token lacks Actions: read and write on $CATALOG, or the organisation hasn't approved it" ;;
-            *404*) cause="the token can't see $CATALOG or its sync workflow: check its repository access" ;;
-            *) cause="see the output above" ;;
+          # A disabled workflow (GitHub disables a public repo's scheduled workflows after 60 days without
+          # activity) refuses a dispatch too; say so rather than blame the token. Best effort: the read can fail.
+          state=$(gh api "repos/$CATALOG/actions/workflows/sync.yml" --jq .state 2>/dev/null) || state=
+          case $state in
+            disabled_inactivity|disabled_manually)
+              cause="the catalog's sync workflow is disabled ($state): re-enable it (in $CATALOG, Actions tab > sync > Enable workflow), then run the manual command" ;;
+            *)
+              case $out in
+                *"HTTP 401"*|*"Bad credentials"*) cause="the token was rejected: it has expired or was revoked. Renew it (README, Catalog token)" ;;
+                *"HTTP 403"*) cause="the token lacks Actions: read and write on $CATALOG, or the organisation hasn't approved it" ;;
+                *"HTTP 404"*) cause="the token can't see $CATALOG or its sync workflow: check its repository access" ;;
+                *) cause="see the output above" ;;
+              esac ;;
           esac
           msg="Couldn't start the catalog's sync for $TAG: $cause. The release itself is published. Run: $MANUAL"
           echo "::error::$msg"

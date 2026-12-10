@@ -175,6 +175,44 @@ public sealed class UpdateCheckTests
         Assert.Null(check.TakeNotice());
     }
 
+    [Theory]
+    [InlineData("0.13.0-rc.1")]
+    [InlineData("0.14.0")]
+    [InlineData("1.0.0-rc.1")]
+    public async Task Plugin_BelowOne_IgnoresPrereleases_TheCatalogNeverOffersThem(string running)
+    {
+        // #338: the catalog pins stable releases only, so under the plugin an rc is an update /plugin marketplace update can't get.
+        var check = Check(new FakeSource(Rc("v1.0.0-rc.9"), new ReleaseInfo("v1.0.0-rc.10", Prerelease: false, Draft: false)), running: running, plugin: true);
+
+        var outcome = await check.CheckAsync(Ct);
+
+        Assert.Equal(UpdateCheckResult.UpToDate, outcome.Result);
+        Assert.Null(outcome.Tag);
+        Assert.Null(check.TakeNotice());
+    }
+
+    [Fact]
+    public async Task Plugin_BelowOne_SeesTheNewestStableRelease_NotALaterRc()
+    {
+        var check = Check(new FakeSource(Rc("v1.1.0-rc.1"), Stable("v1.0.0"), Rc("v0.14.0-rc.5")), running: "0.14.0-rc.5", plugin: true);
+
+        var outcome = await check.CheckAsync(Ct);
+
+        Assert.Equal(UpdateCheckResult.NewerFound, outcome.Result);
+        Assert.Equal("v1.0.0", outcome.Tag);
+    }
+
+    [Fact]
+    public async Task NotPlugin_BelowOne_StillSeesARc()
+    {
+        var check = Check(new FakeSource(Rc("v0.14.0-rc.1")), running: Running, plugin: false);
+
+        var outcome = await check.CheckAsync(Ct);
+
+        Assert.Equal(UpdateCheckResult.NewerFound, outcome.Result);
+        Assert.Equal("v0.14.0-rc.1", outcome.Tag);
+    }
+
     [Fact]
     public async Task Running1_0_0Rc_StillSeesALaterRc()
     {
@@ -233,7 +271,7 @@ public sealed class UpdateCheckTests
     [Fact]
     public async Task Plugin_NamesTheMarketplaceUpdateCommand()
     {
-        var check = Check(new FakeSource(Rc("v0.14.0-rc.1")), plugin: true);
+        var check = Check(new FakeSource(Stable("v0.14.0")), plugin: true);
         await check.CheckAsync(Ct);
 
         var notice = check.TakeNotice();
