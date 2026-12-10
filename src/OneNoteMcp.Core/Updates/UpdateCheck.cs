@@ -30,8 +30,10 @@ public sealed record UpdateCheckOutcome(UpdateCheckResult Result, string? Tag = 
 /// (<see cref="TakeNotice"/>), never waits on a check. Thread-safe.
 /// </summary>
 /// <remarks>
-/// Which releases count: never a draft or a tag that isn't a version; while this server is below 1.0.0, prereleases count
-/// too (by semver, so a running 1.0.0-rc.1 still sees 1.0.0-rc.2); from 1.0.0, only releases GitHub doesn't mark as prerelease and whose version has no pre-release part.
+/// Which releases count: never a draft or a tag that isn't a version; while this server is below 1.0.0 and not run by the
+/// Claude Code plugin, prereleases count too (by semver, so a running 1.0.0-rc.1 still sees 1.0.0-rc.2); otherwise only
+/// releases GitHub doesn't mark as prerelease and whose version has no pre-release part. The plugin counts stable releases
+/// only at any version, because its catalog pins stable releases only (#338, AD-15), so a prerelease is an update it can't get.
 /// </remarks>
 public sealed class UpdateCheck
 {
@@ -61,7 +63,7 @@ public sealed class UpdateCheck
     private DateTimeOffset? lastNotice;
 
     /// <param name="currentVersion">This server's version (`serverInfo.version`, AD-14).</param>
-    /// <param name="plugin">True when the Claude Code plugin runs this server (`ONENOTE_MCP_PLUGIN=1`, AD-15): the notice names the plugin's update command, else the release page.</param>
+    /// <param name="plugin">True when the Claude Code plugin runs this server (`ONENOTE_MCP_PLUGIN=1`, AD-15): the notice names the plugin's update command, else the release page, and only stable releases count.</param>
     /// <param name="enabled">The setting `updateCheck` (AD-10), read at every check.</param>
     /// <param name="source">Where the releases come from.</param>
     /// <param name="clock">The clock for the timeout and the notice's 24 h gate.</param>
@@ -174,7 +176,7 @@ public sealed class UpdateCheck
 
     private (string Tag, ReleaseVersion Version)? Newest(IReadOnlyList<ReleaseInfo> releases)
     {
-        var allowPrerelease = current! < FirstStable;
+        var allowPrerelease = !plugin && current! < FirstStable;
         (string Tag, ReleaseVersion Version)? newest = null;
         foreach (var release in releases)
         {
@@ -209,7 +211,7 @@ public sealed class UpdateCheck
     {
         var message = $"A newer version of OneNoteMcp is out: {tag}. This server is {currentText}.";
         var userAction = plugin
-            ? $"Tell the user once, not again in this conversation: to update the OneNote plugin in Claude Code, run {PluginUpdateCommand}, then restart Claude Code. The plugin catalog can take up to a day to list a new release, so if the update finds nothing yet, try again tomorrow."
+            ? $"Tell the user once, not again in this conversation: to update the OneNote plugin in Claude Code, run {PluginUpdateCommand}, then restart Claude Code. The plugin catalog usually lists a new release within a few minutes of it coming out, so if the update finds nothing yet, try again later."
             : $"Tell the user once, not again in this conversation: the new release is at https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(tag)}. Nothing updates by itself. If they use the Claude desktop app, the guide plugin updates separately; how the app updates an added plugin isn't confirmed yet, so don't name a step for it.";
         return new ToolWarning(ToolWarnings.UpdateAvailable, message, userAction);
     }

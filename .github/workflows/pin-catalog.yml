@@ -1,0 +1,161 @@
+name: pin-catalog
+
+# #338. Starts the sync workflow in sentienceAdjacent/plugins, which pins the catalog to this repo's
+# newest stable release (from 2026-12-10, when the pin was at 1.0.0, its scripts/sync.sh skips
+# prereleases regardless of version), then checks that the pin
+# reached the tag. release.yml calls it after a stable release is published, so a failure here turns the
+# release run red without blocking or undoing the release. Run it by hand to pin again, or to try the
+# token and the failure messages without a release:
+#   gh workflow run pin-catalog -R sentienceAdjacent/onenote-mcp -f tag=v1.0.0
+#
+# CATALOG_SYNC_TOKEN is a fine-grained token on sentienceAdjacent/plugins with Actions: read and write
+# (README, "Catalog token"). That permission lets it start, cancel, re-run, enable and disable that
+# repo's workflows and delete their run logs; it can't change the catalog's files. The sync still decides
+# the pin itself, from public releases and their .sha256 files, and commits with its own GITHUB_TOKEN.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'The release tag the catalog must reach, v<major>.<minor>.<patch>'
+        required: true
+        type: string
+    secrets:
+      CATALOG_SYNC_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag the catalog must reach, v<major>.<minor>.<patch>'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The job's own GITHUB_TOKEN gets nothing: the dispatch uses CATALOG_SYNC_TOKEN, and the catalog is
+    # public, so reading it needs no permission here.
+    permissions: {}
+    env:
+      TAG: ${{ inputs.tag }}
+      CATALOG: sentienceAdjacent/plugins
+      MANUAL: gh workflow run sync -R sentienceAdjacent/plugins
+    steps:
+      # Stable only (Phill, 2026-12-10): the catalog no longer pins prereleases, so an rc tag could never be reached.
+      - name: Check the tag is a stable release tag
+        run: |
+          if [[ ! $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::'$TAG' is not a stable release tag (v<major>.<minor>.<patch>). The catalog pins stable releases only."
+            exit 1
+          fi
+
+      - name: Check the token is set
+        env:
+          CATALOG_SYNC_TOKEN: ${{ secrets.CATALOG_SYNC_TOKEN }}
+        run: |
+          if [[ -z $CATALOG_SYNC_TOKEN ]]; then
+            msg="CATALOG_SYNC_TOKEN is not set, so the catalog was not pinned to $TAG. Run: $MANUAL (and set the secret: README, Catalog token)."
+            echo "::error::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      # One attempt, no retry: the manual command is the retry.
+      - name: Start the catalog's sync
+        env:
+          GH_TOKEN: ${{ secrets.CATALOG_SYNC_TOKEN }}
+        run: |
+          if out=$(gh workflow run sync -R "$CATALOG" --ref main 2>&1); then
+            echo "$out"
+            echo "Started the sync in $CATALOG for $TAG." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "$out"
+          # A disabled workflow (GitHub disables a public repo's scheduled workflows after 60 days without
+          # activity) refuses a dispatch too; say so rather than blame the token. Best effort: the read can fail.
+          state=$(gh api "repos/$CATALOG/actions/workflows/sync.yml" --jq .state 2>/dev/null) || state=
+          case $state in
+            disabled_inactivity|disabled_manually)
+              cause="the catalog's sync workflow is disabled ($state): re-enable it (in $CATALOG, Actions tab > sync > Enable workflow), then run the manual command" ;;
+            *)
+              case $out in
+                *"HTTP 401"*|*"Bad credentials"*) cause="the token was rejected: it has expired or was revoked. Renew it (README, Catalog token)" ;;
+                *"HTTP 403"*) cause="the token lacks Actions: read and write on $CATALOG, or the organisation hasn't approved it" ;;
+                *"HTTP 404"*) cause="the token can't see $CATALOG or its sync workflow: check its repository access" ;;
+                *) cause="see the output above" ;;
+              esac ;;
+          esac
+          msg="Couldn't start the catalog's sync for $TAG: $cause. The release itself is published. Run: $MANUAL"
+          echo "::error::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      # After the dispatch, and never fails the job: any error here (a 401, no header, a date it can't
+      # read) is a notice at most.
+      - name: Warn before the token expires
+        continue-on-error: true
+        env:
+          CATALOG_SYNC_TOKEN: ${{ secrets.CATALOG_SYNC_TOKEN }}
+        run: |
+          expiry=$(curl -sS -o /dev/null -D - -H "Authorization: Bearer $CATALOG_SYNC_TOKEN" \
+            -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$CATALOG" 2>/dev/null \
+            | tr -d '\r' | sed -n 's/^github-authentication-token-expiration: *//Ip' | head -n1) || true
+          if [[ -z $expiry ]]; then
+            echo "GitHub sent no expiry date for CATALOG_SYNC_TOKEN (none set, or it couldn't be read)."
+            exit 0
+          fi
+          if ! ends=$(date -u -d "$expiry" +%s 2>/dev/null); then
+            echo "::notice::Couldn't read CATALOG_SYNC_TOKEN's expiry date '$expiry'."
+            exit 0
+          fi
+          days=$(( (ends - $(date -u +%s)) / 86400 ))
+          if (( days < 30 )); then
+            echo "::warning::CATALOG_SYNC_TOKEN expires in $days days ($expiry). Renew it (README, Catalog token)."
+          else
+            echo "CATALOG_SYNC_TOKEN expires in $days days ($expiry)."
+          fi
+
+      # Passes once both pins are at or above the tag: the sync only moves a pin forward, so a newer
+      # release pinned first also counts. Reads the public catalog with this job's token, or anonymously
+      # if that read fails.
+      - name: Confirm the pin reached the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://api.github.com/repos/$CATALOG/contents/.claude-plugin/marketplace.json"
+          # at_or_above PIN TAG: TAG is stable; a prerelease of the same core version is below it.
+          at_or_above() {
+            local p=${1#v} t=${2#v} pc tc i
+            [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || return 1
+            IFS=. read -ra pc <<< "${p%%-*}"
+            IFS=. read -ra tc <<< "$t"
+            for i in 0 1 2; do
+              (( 10#${pc[i]:-0} > 10#${tc[i]} )) && return 0
+              (( 10#${pc[i]:-0} < 10#${tc[i]} )) && return 1
+            done
+            [[ $p != *-* ]]
+          }
+          for (( n = 1; n <= 24; n++ )); do
+            json=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" "$url" 2>/dev/null) \
+              || json=$(curl -fsS -H "Accept: application/vnd.github.raw" "$url" 2>/dev/null) || json=
+            if [[ -n $json ]]; then
+              zip=$(jq -r '.plugins[] | select(.name == "onenote-com-mcp") | .source.url // empty' <<< "$json" \
+                | sed -n 's#.*/releases/download/\(v[^/]*\)/.*#\1#p')
+              guide=$(jq -r '.plugins[] | select(.name == "onenote-com-mcp-guide") | .source.ref // empty' <<< "$json")
+              echo "Try $n: onenote-com-mcp pins ${zip:-nothing}, onenote-com-mcp-guide pins ${guide:-nothing}."
+              if at_or_above "$zip" "$TAG" && at_or_above "$guide" "$TAG"; then
+                echo "The catalog pins onenote-com-mcp $zip and onenote-com-mcp-guide $guide, at or above $TAG." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              echo "Try $n: couldn't read $url."
+            fi
+            sleep 20
+          done
+          msg="The catalog didn't reach $TAG within 8 minutes. Look at its sync runs: https://github.com/$CATALOG/actions/workflows/sync.yml. If none ran, run: $MANUAL"
+          echo "::error::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
