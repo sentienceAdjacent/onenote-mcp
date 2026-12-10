@@ -3,7 +3,7 @@ title: 'Approve a new export folder from the chat'
 type: 'feature'
 ticket: '337'
 created: '2026-12-10'
-status: 'built'
+status: 'replanning'
 route: 'full'
 hitl: true
 context:
@@ -206,3 +206,221 @@ Recommended: (a). Every supported client has one of the two routes, and Q8 chose
 **D7. Letting the model name a known folder.**
 The model in a desktop chat may not know the profile path (inferred, not checked). (a) nothing new: the model passes a full path; (b) `publish` takes an optional `knownFolder` (`downloads`, `desktop`, `documents`), resolved by the server, with `path` then a file name inside it.
 Recommended: (b), only if the live Verify shows the model can't find Downloads on its own; otherwise (a). Run the Verify's first step on a build without (b) first, since (b) is a second contract change.
+
+
+## Live-check amendment, 2026-12-10
+
+**Status: plan only, awaiting a Fable review and Phill's approval.** The build in e78a847 stands until then. This section supersedes the parts of sections 1 to 5 it names.
+
+### What the live check found (PR #350, 2026-12-10)
+
+- **Claude Code** (dialog, export to an existing folder on another drive): passed.
+- **(a) A path starting with "~".** In the desktop app, `~\Downloads\Seed.pdf` was taken as a relative name, so a folder called `~\Downloads` was created inside the first export root. `Path.IsPathRooted` is false for it, and `ExportTarget` combines any rooted-false path with the first root.
+- **(b) Downloads couldn't be approved.** A closed notebook's folder one level down, holding only its `.onetoc2`, tripped the downward notebook scan (Fable F3).
+
+### Phill's decisions (2026-12-10)
+
+1. **Decouple export permission from notebook protection.**
+   - Protect by path only the `.one` and `.onepkg` files the server itself exported, by their recorded paths, not whole export folders.
+   - A notebook in an export folder is then never affected. For exports, the downward scan and entry 15's "an export root holds a notebook" write-disabling guard (`ExportRootGuard`) go away.
+   - The plan must work out what stays folder-level for the opened-copies and backups folders, and what happens to exports made before this change.
+2. **Refuse `~` and environment variables.** A file path that starts with `~` or contains an environment variable (`%USERPROFILE%` and the like) is refused before anything else, with nothing exported or changed.
+   - The error is not retryable. Its `userAction` tells Claude to ask the user which folder they meant, and offers the full paths of their Downloads, Desktop and Documents folders. Claude never guesses.
+   - This applies to every tool that takes a file path, not only `publish`.
+
+### A. File-level protection of exported copies
+
+**What gets recorded.** Each `publish` with format `one` or `onepkg` records its canonical output path. The record:
+
+- lives in a new server-owned file, `%USERPROFILE%\.onenote-mcp\exports.json` (E4);
+- is written in two steps, both under `Local\OneNoteMcp.Settings`:
+  - **before** the `Publish` call, a pending entry `{path, recordedAt, state: pending, objectId, format}`;
+  - **after** the landing wait, the state becomes `landed`.
+- A pending entry protects exactly as a landed one does. If the call times out, fails ambiguously, or the server dies, the file that may have landed is still covered: fail closed.
+- If the export fails before step 7, the pending entry is dropped. A pending entry whose file doesn't exist is dropped at the next start, 15 minutes after it was made.
+- Exports in other formats (PDF, XPS, Word, MHTML, HTML, EMF) aren't recorded: OneNote can't open them as sections.
+
+**Which sections count as protected by path**, replacing AD-21's root list:
+
+- A section whose `path` (or, for a web address, the local path it maps back to, or its tail; see below) equals a recorded export, case-insensitively, in the plain or canonical form.
+- A section or notebook under the **opened-copies folder**, kept folder-level. Only `open_package` writes there, each copy marked, and every section of an opened package counts as protected (epic 3 Q11, H1).
+- A section or notebook under the **journal's `backups` folder**, kept folder-level. Only the server writes there, and nothing in it is the user's own notebook. The old locations kept after the move (`LegacyRoots`) stay folder-level too.
+- A notebook package (`.onepkg`) can't be opened as a section. Recording it matters only for the identity match in E1 and for `list_journal`-style listings. `open_package` always unpacks into the opened-copies folder, which is protected as a folder anyway.
+
+**Web addresses (backlog 13).** When a recorded export lies inside a OneDrive folder, the record also keeps its path relative to that folder: the full tail including the file name. A section OneNote reports by web address counts as protected when either:
+
+- its address maps back through its account to the recorded path; or
+- its address ends with the recorded tail (business accounts have no mapping).
+
+A full tail ending in a unique file name is specific. That removes the reason for the shallow-root rule. See E5.
+
+**What goes away for exports:**
+
+- the export roots as protected roots;
+- `exportRootHoldsNotebooks`, and `SettingsInvalid` when an export root holds or lies inside a notebook (entry 15 Q1);
+- the shallow-OneDrive-root `SettingsInvalid` (backlog 13 Q3 (ii)), if E5 is (a);
+- the retired-folder rule of #337 (Fable F1, F8). A revoked export folder just stops taking exports, since its exported copies are protected by their records.
+
+The `ExportRootGuard` class is deleted. `open_package`'s marker file stays: it is how the startup sweep finds a copy.
+
+**Export-folder approval (#337) after decoupling.** The never-approvable list keeps:
+
+- not local, not shown exactly, missing, short name, drive root, system and app-data folders, the profile itself, other profiles, OneNoteMcp's own folders;
+- **inside a notebook's folder**, open or closed (the upward `.onetoc2` check). A `.one` exported into a local notebook's folder can show up as a new section of that notebook, a write no grant covered.
+
+It drops:
+
+- **"holds a notebook"**: the downward scan, and the open notebook under the folder. This fixes (b).
+- **"a top-level OneDrive folder"**, if E5 is (a).
+
+### B. Migration of exports made before this change (E3)
+
+The server records nothing today, so every `.one` and `.onepkg` under the current export roots is unrecorded. On the first start of the new version, under the settings lock, it walks each export root in `exportRoots` (and the default when it applies). It records every `*.one` and `*.onepkg` file found, as `state: migrated`, with a limit of 8 levels and 20,000 entries per root.
+
+- A root it **can't finish** (limit reached, a folder it can't list, the root missing) is kept as a **legacy protected root**, in `exports.json`'s `legacyRoots`. A loose `.one` file under it (a section under `one:OpenSections`, or one opened by path) keeps counting as protected by location.
+- A section **inside a notebook** under a legacy root isn't covered. That keeps entry 15's notebooks unaffected, which is the point of decision 1.
+- A legacy root is listed by `list_grants` with kind `exportFolder` and status `legacyProtection`. The user can clear it by hand, or a later start retries the walk.
+- The migration runs once. `exports.json` gets `migratedFrom`, the list of roots walked, so a root the user adds later by hand isn't migrated.
+
+### C. Refusing "~" and environment variables (decision 2)
+
+One check in Core, `FilePathText.Refusal(raw)`, runs first in every place that takes a path from the model, before `GetFullPath`, before relative resolution, and before any file-system call. The places:
+
+- `publish`: `path`;
+- `open_package`: `package` and `destination`;
+- `open_notebook`: `path`;
+- `create_notebook`: `folder`, the proposal shown to the user;
+- page writes, through `FilePathGate.Canonical`: the file paths and local link targets named in sent XML, in `update_page_content`, `update_page_elements` and `create_page`.
+
+**What it refuses:**
+
+- a path whose first character is `~`;
+- a path containing `%NAME%`, where NAME is a letter or underscore followed by letters, digits, underscores or parentheses (cmd's form);
+- `$env:` anywhere, and a leading `$HOME` or `${HOME}` (E6).
+
+**The refusal** is `InvalidArgument` (E7), not retryable. Its message names the argument and says nothing was done. Its `userAction` reads:
+
+> "This path uses '~' or an environment variable, which the server never expands. Ask the user which folder they meant, and retry with its full path. On this PC their Downloads folder is <full path>, their Desktop is <full path> and their Documents folder is <full path>."
+
+The three paths come from `SHGetKnownFolderPath`. Any the server can't read is left out.
+
+A real folder named `a%b%c` is refused too. That is accepted: the user can rename it.
+
+### Strongest case against the decoupling
+
+**The case against.** Today's rule is coarse but robust: a copy is protected as long as it sits anywhere under an export folder, however it got there and whatever it is called. Path records make protection depend on a file nobody sees and on the copy staying where it was written. Several ordinary actions silently end protection for a plaintext `.one` of a password-protected section:
+
+- a rename or move in Explorer;
+- a copy;
+- `uninstall --purge`, which deletes `exports.json`;
+- an editor or another program rewriting `exports.json`.
+
+| Risk | How the plan answers it |
+|---|---|
+| **The exported copy is renamed or moved** (Explorer, same volume) | Today: still protected if it stays under an export folder; unprotected if moved out. After: unprotected unless E1 (b) is chosen, which matches by NTFS file ID (volume serial and file index, read the way `FileHandleInspector` already does) for loose sections and `open_package` sources. The ID survives a rename or move on the same volume. Copies are new files and are never matched, as today outside the folders. |
+| **The model itself launders a copy** (a shell `mv` in Claude Code, then a read without a grant) | Not new. Exporting a protected section already needs its read grant at call time, so the model could read it then, and today it can move the copy out of the export folder the same way. The AD-6 Limits text already says the guard is against accidents, not a hostile local process. E1 (b) closes a same-volume rename. |
+| **Copies made by OneNote itself** (File > Export in the app) **or by hand** into an export folder | Today protected by location, after unprotected. These are the user's own actions with content they can already read in OneNote, outside anything the model did. The rule's purpose (epic 3 Q11) is copies the server made. The README says so. |
+| **exports.json edited or lost** | The plugin hook already guards `%USERPROFILE%\.onenote-mcp` in Claude Code, so exports.json inherits it; the desktop app has no hooks (AD-6 Limits). A file that is **invalid** is handled like `settings.json`: this run's last valid records keep protecting. At startup with an invalid file, every `.one` file under the current export roots and the legacy roots counts as protected, with a `settingsInvalid`-style warning `exportRecordsInvalid`: fail closed. A file that is **missing** after one existed is indistinguishable from a first run. That is an accepted gap, stated in the README. `uninstall --purge` says that it ends this protection. |
+| **A .one export of a protected section, opened later** | Double-clicked, it appears under `one:OpenSections` with its own path, so the record matches it. `open_notebook` takes only a notebook folder, never a file. If the user exported into a notebook's folder, OneNote lists it as a section of that notebook, at its recorded path, so it still matches. And the approval refuses folders inside a notebook, so that only happens with a hand-written root. |
+| **A notebook package (.onepkg) opened by hand** in OneNote (File > Open), which unpacks wherever the user picks | Unprotected today unless unpacked under an export folder. After: unprotected. H1 already keeps password-protected sections encrypted in a notebook package; only sections protected by location alone are plaintext there. Accepted, and the README says so. |
+| **A pending record left behind by a crash** | It protects a file that may not exist. A later file at that path would be protected, which fails closed. The startup sweep drops it once 15 minutes have passed and the file is absent. |
+| **Migration misses a copy** (a root that has since been removed from `exportRoots`, or a copy already moved) | It can't record what it can't see. A root it can't walk stays a legacy root (fails closed). A root removed earlier was already unprotected under today's rule, so nothing is lost. |
+| **Wider approvals** (E5 lets OneDrive's top-level folders be approved) | The synced line still tells the user that files there are uploaded. Without the shallow-root rule's protection argument, the remaining risk is upload, which D1 accepted for deeper folders. |
+
+**Folders that keep folder-level protection.** The opened-copies folder and the backups folder: only the server writes there, so no user notebook is in them to be wrongly affected. Entry 15's guard was never applied to them, so nothing changes there.
+
+### Proposed spine amendments (Phill, 2026-12-10, #337; for approval)
+
+- **AD-21, What's protected:**
+  - Replace "a path under an export root" with "a path equal to an export the server recorded (`exports.json`), in any of its forms, or mapped from a web address, or matching its OneDrive tail".
+  - Keep the opened-copies folder, the backups folder and the legacy roots folder-level.
+  - Add legacy export roots from the migration, for loose sections only.
+  - Replace "Copies outside OneNote" Q11's "under an export root" with "recorded".
+  - Web addresses: the per-root tail becomes a per-record tail.
+- **AD-11, Exports:**
+  - Remove entry 15's guard (the `exportRootHoldsNotebooks` warning, writes disabled), and the shallow-root rule if E5 is (a).
+  - The approval list loses "holds a notebook" and the scan, and keeps "inside a notebook's folder".
+  - Add the two-step record around `Publish` for `one` and `onepkg`.
+  - Add the `~` and environment-variable refusal, by reference to AD-7.
+- **AD-7, ExternalWrite:** record pending before step 7 and landed after the landing wait, both under the settings lock (inner to the write lock, as AD-7's `Create` step already orders them). The record step's failure before step 7 is `SettingsInvalid`, with nothing exported.
+- **AD-7, validation (all path-taking tools), and PageWrite file paths:** the `~` and environment-variable refusal first, `InvalidArgument`, not retryable, with the known-folder `userAction`.
+- **AD-10, Where the files live:** `exports.json` beside `settings.json`. Its shape is `{schemaVersion, migratedFrom[], legacyRoots[], exports{<canonical path>: {recordedAt, state, format, objectId, oneDriveTail?, fileId?}}}`, under the same mutex, invalid-file and newer-schema rules. The plugin guard's settings-folder rule covers it.
+- **AD-19:** `uninstall --purge` deletes `exports.json` and says that it ends protection of exported copies.
+- **AD-6:** the export-folder approval's never-approvable list as above. A revoked folder simply stops taking exports. The Fable F1 and F8 "retired folder keeps protecting" rule goes, superseded by per-file records.
+- **AD-9:** new warnings `exportRecordsInvalid` (above) and `exportNotRecorded`. The second covers a landed file whose landed-state update failed; it stays protected as pending, so only the warning differs.
+- **Deferred table:** the per-record OneDrive tail is unmeasured against a business account (as backlog 13's is), and the NTFS file-ID match (E1 (b)) hasn't been seen live.
+
+### Tasks (TDD order, after approval)
+
+1. `FilePathText.Refusal`. Tests: each form (`~\x`, `~/x`, `%USERPROFILE%\x`, `C:\%TEMP%\x`, `$env:USERPROFILE\x`, `$HOME/x`); real names that pass (`C:\a~b`, `C:\PROGRA~1`, `C:\50% off`, `C:\$Recycle.Bin` as a name); the `userAction` lists the known folders from a fake source. Then wire it into each tool, with one test per tool and argument, and check that nothing happened: no file, no folder, no COM call.
+2. `ExportRecords`, the store, tests first:
+   - pending, landed, dropped, the stale-pending sweep;
+   - the invalid-file fallback, and newer-schema read-only;
+   - duplicate paths ignoring case;
+   - web-address tail and mapping.
+3. `Protection`: export roots out, records in; opened-copies, backups and legacy roots stay. Rework `ProtectedByPathTests` and `OneDriveUrlProtectionTests`. A notebook under an export folder is not protected; a recorded `.one` in the same folder is.
+4. `PublishUseCase`: the two-step record. Tests: success; timeout (`outcomeUnknown`) leaves pending; a failure before step 7 drops it; PDF isn't recorded.
+5. Delete `ExportRootGuard` and the guard's write path in `WritePipeline` and `ReadAccess`. Remove or replace its tests. Writes with a notebook under an export folder go through.
+6. Export-folder approval: drop the scan, the "holds a notebook" rule and (E5 (a)) the shallow rule; keep inside-a-notebook. Tests include a Downloads-like folder with a closed notebook one level down, which is now approvable: the live finding (b).
+7. Migration: the walk and its limits, legacy roots, `migratedFrom`, run once. Tests on temp folders.
+8. If E1 (b): file-ID records and matching for loose sections.
+9. `list_grants` legacy rows; the uninstall purge message; README (export folders and protection, the accepted gaps), the guide (`exports-and-packages.md`, `protected-sections.md`, `errors.md`) and the guide plugin regenerated; spine amendments.
+
+**Verify (live, after the build):**
+
+- The desktop app: "save it in ~/Downloads" is refused, and Claude asks which folder, offering the full Downloads path. "Save my Trip plans section as a PDF in my Downloads folder" approves Downloads, with a closed notebook folder inside it, and the PDF lands.
+- A `.one` export of a protected section, opened by double-click in OneNote, can't be read without a grant; renamed first, it can (E1 (a)) or can't (E1 (b)).
+- A notebook opened from an export folder reads and writes normally, with no warning.
+
+### New decisions for Phill
+
+**E1. How an exported copy is recognised.**
+
+- (a) By recorded path only.
+- (b) By path, plus NTFS file ID for loose sections (`one:OpenSections`) and `open_package` sources. This survives a rename or move on the same volume.
+- (c) Also an alternate data stream marker on the file. It survives copies on NTFS, but not other file systems or uploads, and needs a file read per section.
+
+Recommended: (b). It closes the rename and move gap that is the main loss against today, at the cost of one handle per loose section, of which there are few.
+
+**E2. What is recorded.**
+
+- (a) Every `.one` and `.onepkg` export.
+- (b) Only exports of protected content.
+
+Recommended: (a). A section can be protected after it was exported, and a copy can't tell; it matches epic 3 Q11's "location decides".
+
+**E3. Migration of existing exports.**
+
+- (a) Walk the existing roots once and record what is there; keep a root that can't be walked as a legacy root for loose `.one` files.
+- (b) Keep every existing root as a legacy root for loose `.one` files, with no walk.
+- (c) No migration.
+
+Recommended: (a). It protects the existing copies by file and needs no lasting folder rule except where the walk fails. (c) silently unprotects existing plaintext copies.
+
+**E4. Where the records live.**
+
+- (a) A new `exports.json` beside `settings.json`.
+- (b) Inside `settings.json`.
+
+Recommended: (a). The file grows with every export, the user doesn't edit it, and an invalid record file shouldn't disable writes, as an invalid `settings.json` does.
+
+**E5. Top-level OneDrive folders.**
+
+- (a) Approvable once protection is per file, with the synced line.
+- (b) Still refused.
+
+Recommended: (a). The shallow rule existed because a root's tail was too short to tell exported copies from the user's cloud notebooks. A per-file tail doesn't have that problem, and Known Folder Move users get their Desktop and Documents back.
+
+**E6. Which variable forms are refused.**
+
+- (a) `~` first, and `%NAME%`.
+- (b) (a), plus `$env:` and a leading `$HOME` or `${HOME}`.
+
+Recommended: (b). A model that writes PowerShell or bash forms is as likely as cmd's. `$` elsewhere in a name stays allowed.
+
+**E7. The refusal's code.**
+
+- (a) `InvalidArgument` for every tool.
+- (b) `ExportPathNotAllowed` for `publish` and `open_package`, and `InvalidArgument` elsewhere.
+
+Recommended: (a). It is a malformed argument, the same check in every tool, and the guide branches on `InvalidArgument` already.
