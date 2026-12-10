@@ -735,7 +735,7 @@ public sealed class MoveHierarchyObjectToolTests : IDisposable
 
         var error = Error(await Tool().MoveHierarchyObject(P2, PlansId, null, Basis(Lmt), Ct), "ModalDialogOpen");
 
-        HungBox.AssertWriteEnvelope(error);
+        HungBox.AssertWriteEnvelope(error, ModalBox.MoveUserAction);
         Assert.Contains("journal entries", error.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 

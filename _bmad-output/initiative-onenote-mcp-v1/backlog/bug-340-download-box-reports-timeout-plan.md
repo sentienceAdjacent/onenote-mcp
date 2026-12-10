@@ -87,10 +87,10 @@ As built (Fable F3): the gateway sets `outcomeUnknown: true` itself only for a h
 | File | Change |
 |---|---|
 | `src/OneNoteMcp.Com/IProcessProbe.cs` | New `bool? IsOneNoteShowingModalBox()` on `IProcessProbe`, default `null` (can't tell). `ProcessProbe` implements it with the window calls above, plus a pure `internal static bool? HasModalBox(IReadOnlyList<WindowFacts>)` that the unit tests drive. New `user32` imports. Never throws. |
-| `src/OneNoteMcp.Com/ComGateway.Activation.cs` | In `AwaitAsync`'s hang branch (started call past its deadline), after `Poison`, ask the probe; on `true`, throw `ModalDialogOpen` (outcomeUnknown for a write only, Fable F3); else today's `Timeout`. The "waiting for an earlier call" (never started) and "abandoned elsewhere" branches don't ask. `WatchAfterCancelAsync` is unchanged (the caller has already gone). |
+| `src/OneNoteMcp.Com/ComGateway.Activation.cs` | In `AwaitAsync`'s hang branch (started call past its deadline), before `Poison`, ask the probe, then look again whether the call returned (Fable F8); on `true`, throw `ModalDialogOpen` (outcomeUnknown for a write only, Fable F3); else today's `Timeout`. The "waiting for an earlier call" (never started) and "abandoned elsewhere" branches don't ask. `WatchAfterCancelAsync` is unchanged (the caller has already gone). |
 | `src/OneNoteMcp.Com/ComGateway.cs` | Class summary (AD-3 list): the new rule. `CallKind` reaches `AwaitAsync` already. |
 | `src/OneNoteMcp.Core/Writes/WritePipeline.cs` | `IsAmbiguous`: `|| exception.OutcomeUnknown`; summary's step 7 text. |
-| `src/OneNoteMcp.Core/UseCases/CloseNotebookUseCase.cs` | "still open" only when `!ex.OutcomeUnknown`. |
+| `src/OneNoteMcp.Core/UseCases/CloseNotebookUseCase.cs` | As built (Fable F9): the ambiguous branch keeps `ex.OutcomeUnknown` and the box advice; the refusal branch keeps the held-back advice (PR #353 review). The "still open" gating first planned here was dead code. |
 | `src/OneNoteMcp.Core/Results/ToolErrors.cs` | No change unless Open Question 4 wants a shared constant for the new `userAction` (it could live in `HResultMap` or a new `ModalBox` class in Com). |
 | `plugin/skills/guide/references/errors.md` | `ModalDialogOpen` row: it can also mean the change waited on a box and its outcome is unknown; re-read before retrying. `guide-plugin/…` is generated from it by `scripts/pack-guide.ps1 -Plugin`; regenerate rather than edit by hand. |
 | `site/src/content/docs/troubleshooting.md` | Same, in plain words. |
@@ -110,7 +110,7 @@ No new error code and no tool-schema change: `ModalDialogOpen` and `outcomeUnkno
    - `Publish` under `publishSeconds` → same mapping.
 3. **`WritePipeline`**: `IsAmbiguous` is true for any exception with `OutcomeUnknown`; a step-7 `ModalDialogOpen` with `OutcomeUnknown` keeps the lock until the abandoned call settles, as a `Timeout` does.
 4. **`MoveContainerToolTests`** (and one case each in `MovePageWrite`, `MergeSections` and `Publish` tool tests): a fake gateway throwing the new error → envelope `code: ModalDialogOpen`, `outcomeUnknown: true`, `retryable: false`, the new `userAction`, the journal-entry note in the message, and the cloud settle still runs on a cloud move.
-5. **`CloseNotebookToolTests`**: `ModalDialogOpen` with `OutcomeUnknown` doesn't say "The notebook is still open"; without it, it still does.
+5. **`CloseNotebookToolTests`**: a close hung behind a box (the real, ambiguous path) is `outcomeUnknown` with the box advice and never says "The notebook is still open"; a held-back close keeps the held-back advice.
 6. **`ToolErrorsTests`**: `ModalDialogOpen` + `outcomeUnknown` + covering `userAction` keeps that action and is not retryable.
 
 Run: `dotnet build OneNoteMcp.slnx -warnaserror`, `dotnet test tests/OneNoteMcp.Tests`.
@@ -178,3 +178,15 @@ None yet.
 - Build: `dotnet build OneNoteMcp.slnx -warnaserror`, 0 warnings.
 - Files: `src/OneNoteMcp.Core/ModalBox.cs` (new: texts and the two errors), `OneNoteException.CallHung`/`WasHung`, `IOneNoteGateway.IsShowingModalBox` (default null), `IProcessProbe.IsOneNoteShowingModalBox` and `ProcessProbe`'s window walk, `ComGateway` (hang branch, held-back check, `IsShowingModalBox`), `WritePipeline.IsAmbiguous`, `LockAndDeadline`, the rewraps and `Timeout` branches above; docs `plugin/skills/guide/references/errors.md` (and the regenerated `guide-plugin` copy), `site/src/content/docs/troubleshooting.md`.
 - Integration project: `ModalBoxProbe` (opt-in, not run by the build), `ProbeSession.CreateSideGateway` gains `publishSeconds`, `PinnedOneNoteProbe` passes the window check through.
+
+## PR #353 review fixes (Phill, 2026-12-10)
+
+Fable reviewed the build; Phill picked these (6, a time bound on the window check, was declined):
+
+1. The spine (AD-3, the Deferred row) and the memlog claimed a live proof that hasn't happened: now "to be proved live". The AD-3 "Two dialogs block the call" bullet now says the window check is unmeasured for both boxes, "OneNote is syncing changes" included. The memlog is append-only, so a correcting entry follows the original.
+2. A hung `AppState` call that its pipeline marks `outcomeUnknown` kept the generic re-read text: `AppStatePipeline` now gives it `ModalBox.WriteUserAction` with the covers flag (test: `NavigateToToolTests`).
+3. The sentence about what Continue left after a section move now goes to moves only (`ModalBox.MoveUserAction`, via `ModalBox.MoveAdvice` in `MoveContainerWrite` and `MovePageWrite`); every other hung write, a close included, gets `WriteUserAction` without it (tests: the move tests, `ModalBoxTests`, `CloseNotebookToolTests`).
+4. The guide's error page and the site's troubleshooting page match the code's hedge ("may be why"); the guide plugin is regenerated.
+5. `LockAndDeadline`: the other process's pending-write branch asks about a box too: box up gives the held-back `ModalDialogOpen` (retryable, not unknown), else `ComBusy` as before (test: `PendingWritesTests`).
+7. Stale text fixed: this plan's "Files to change" (the check runs before `Poison`; the close fix) and `AppStatePipeline`'s summary.
+8. `CloseNotebookUseCase`'s refusal branch keeps `ModalBox.HeldBackUserAction` when the gateway's held-back refusal fires (test: `CloseNotebookToolTests`).

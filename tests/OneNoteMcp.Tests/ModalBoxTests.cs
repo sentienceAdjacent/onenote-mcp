@@ -84,10 +84,6 @@ public sealed class ModalBoxTests
         Assert.False(write.Retryable);
         Assert.Equal(ModalBox.WriteUserAction, write.UserAction);
 
-        var appState = ModalBox.Hung("NavigateTo", "30", write: false);
-        var marked = new OneNoteException(appState.Code, appState.Message, innerException: appState, outcomeUnknown: true, userAction: appState.UserAction, userActionCoversUnknownOutcome: appState.UserActionCoversUnknownOutcome);
-        Assert.Equal(ToolErrors.OutcomeUnknownUserAction, ToolErrors.From(marked, OperationClass.AppState).UserAction);
-
         var read = ToolErrors.From(ModalBox.Hung("GetHierarchy", "30", write: false), OperationClass.Read);
         Assert.True(read.Retryable);
         Assert.Null(read.OutcomeUnknown);
@@ -95,17 +91,31 @@ public sealed class ModalBoxTests
     }
 
     [Fact]
+    public void MoveAdvice_IsTheMoveTextOnlyForAWriteHungBehindABox()
+    {
+        Assert.Equal(ModalBox.MoveUserAction, ModalBox.MoveAdvice(ModalBox.Hung("UpdateHierarchy", "30", write: true)));
+        Assert.Equal(ModalBox.CallUserAction, ModalBox.MoveAdvice(ModalBox.Hung("GetHierarchy", "30", write: false)));
+        Assert.Equal("own", ModalBox.MoveAdvice(new OneNoteException(ErrorCode.ModalDialogOpen, "0x80042030", unchecked((int)0x80042030), userAction: "own")));
+        Assert.Null(ModalBox.MoveAdvice(new OneNoteException(ErrorCode.Timeout, "t") { CallHung = true }));
+        Assert.True(ModalBox.IsHeldBack(ModalBox.HeldBack("m")));
+        Assert.False(ModalBox.IsHeldBack(ModalBox.Hung("UpdateHierarchy", "30", write: true)));
+    }
+
+    [Fact]
     public void TheAdvice_StaysNeutralAboutTheBoxesButtons()
     {
         // Phill, #340 Q4 and Fable F10: say what Continue left the one time it was measured; never imply Cancel is safe.
-        foreach (var text in new[] { ModalBox.WriteUserAction, ModalBox.CallUserAction, ModalBox.HeldBackUserAction })
+        foreach (var text in new[] { ModalBox.WriteUserAction, ModalBox.MoveUserAction, ModalBox.CallUserAction, ModalBox.HeldBackUserAction })
         {
             Assert.DoesNotContain("Cancel", text, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("answer", text, StringComparison.Ordinal);
         }
 
-        Assert.Contains("Continue", ModalBox.WriteUserAction, StringComparison.Ordinal);
+        // PR #353 review: what Continue left after a section move goes to moves only.
+        Assert.Contains("Continue", ModalBox.MoveUserAction, StringComparison.Ordinal);
+        Assert.DoesNotContain("Continue", ModalBox.WriteUserAction, StringComparison.Ordinal);
         Assert.Contains("re-read", ModalBox.WriteUserAction, StringComparison.Ordinal);
+        Assert.Contains("re-read", ModalBox.MoveUserAction, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -139,12 +149,12 @@ internal static class HungBox
     public static OneNoteException Call(string method) => ModalBox.Hung(method, "30", write: false);
 
     /// <summary>ModalDialogOpen, outcomeUnknown, not retryable, the box advice kept through every rewrap (Fable F1).</summary>
-    public static void AssertWriteEnvelope(JsonElement error)
+    public static void AssertWriteEnvelope(JsonElement error, string userAction = ModalBox.WriteUserAction)
     {
         Assert.Equal("ModalDialogOpen", error.GetProperty("code").GetString());
         Assert.True(error.GetProperty("outcomeUnknown").GetBoolean());
         Assert.False(error.GetProperty("retryable").GetBoolean());
-        Assert.Equal(ModalBox.WriteUserAction, error.GetProperty("userAction").GetString());
+        Assert.Equal(userAction, error.GetProperty("userAction").GetString());
         Assert.Contains("a box is open in OneNote, which may be why", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.False(error.TryGetProperty("hresult", out _));
     }

@@ -75,6 +75,12 @@ internal static class LockAndDeadline
 
         if (pendingWrites?.BlockedFor() is { } left)
         {
+            // #340 (PR #353 review): the other process's write may be waiting on a box, too.
+            if (ShowsModalBox(gateway))
+            {
+                throw ModalBox.HeldBack($"Another OneNoteMcp server process (another session) started a write that OneNote may still be making, and a box is open in OneNote that it may be waiting on, so {consequence}.");
+            }
+
             var minutes = Math.Max(1, (int)Math.Ceiling(left.TotalMinutes));
             throw new OneNoteException(
                 ErrorCode.ComBusy,

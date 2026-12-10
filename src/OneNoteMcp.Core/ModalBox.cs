@@ -10,8 +10,21 @@ namespace OneNoteMcp.Core;
 /// </summary>
 public static class ModalBox
 {
-    /// <summary>A hung write's userAction; it covers the unknown outcome, so the envelope keeps it (AD-9).</summary>
+    /// <summary>
+    /// A hung write's userAction, and a hung state change's once its pipeline marks it unknown; it covers the unknown
+    /// outcome, so the envelope keeps it (AD-9).
+    /// </summary>
     public const string WriteUserAction =
+        "OneNote is showing a box that waits for an answer, and this change may be waiting on it. Ask the user to answer the box in OneNote. "
+        + "Then re-read before anything else: the change may have been made, partly made, or not made. "
+        + "Retry only if the re-read shows the change absent.";
+
+    /// <summary>
+    /// A hung move's userAction (move_hierarchy_object: a section, section group or page): <see cref="WriteUserAction"/> with
+    /// what Continue left the one time it was measured, after a section move (spike 3.1 M3). Only moves get that sentence
+    /// (Phill, PR #353 review).
+    /// </summary>
+    public const string MoveUserAction =
         "OneNote is showing a box that waits for an answer, and this change may be waiting on it. Ask the user to answer the box in OneNote. "
         + "Then re-read before anything else: the change may have been made, partly made, or not made. "
         + "The one time this was measured, a section move answered with Continue left a copy of the section, with a new ID, in the new place, and the original where it was. "
@@ -40,6 +53,21 @@ public static class ModalBox
     {
         CallHung = true,
     };
+
+    /// <summary>True when <paramref name="exception"/> is a call that hung while OneNote showed a modal box (<see cref="Hung"/>).</summary>
+    public static bool IsHungBehindBox(OneNoteException exception) =>
+        exception is { Code: ErrorCode.ModalDialogOpen } && OneNoteException.WasHung(exception);
+
+    /// <summary>True when <paramref name="exception"/> is <see cref="HeldBack"/>'s refusal: nothing was sent.</summary>
+    public static bool IsHeldBack(OneNoteException exception) =>
+        exception is { Code: ErrorCode.ModalDialogOpen, UserAction: HeldBackUserAction };
+
+    /// <summary>
+    /// A move's userAction for <paramref name="exception"/>: <see cref="MoveUserAction"/> for a write hung behind a box
+    /// (its own advice covers the unknown outcome), else the exception's own.
+    /// </summary>
+    public static string? MoveAdvice(OneNoteException exception) =>
+        IsHungBehindBox(exception) && exception.UserActionCoversUnknownOutcome ? MoveUserAction : exception.UserAction;
 
     /// <summary>The retryable error for a call held back, nothing sent, while an earlier write may be waiting on the box.</summary>
     public static OneNoteException HeldBack(string message) => new(

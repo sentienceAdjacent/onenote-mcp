@@ -261,7 +261,7 @@ public sealed class MovePageWrite : WriteOperation<MoveResult>
         catch (OneNoteException ex) when (FailureNote is not null)
         {
             // The pipeline still decides outcomeUnknown (AD-9); the message names the journal entries (2.11 Q1).
-            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
+            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ModalBox.MoveAdvice(ex), ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
 
         var result = new List<ToolWarning>(warnings);

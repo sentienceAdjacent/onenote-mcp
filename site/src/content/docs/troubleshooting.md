@@ -21,7 +21,7 @@ Each problem below says what you see, why it happens, and what to do. Claude usu
 
 **What to do:** go to OneNote, close the box, and ask Claude to try again.
 
-Sometimes OneNote opens the box itself while Claude is making a change, for example "The following section hasn't finished downloading" while moving a section. Then the change may have been made, partly made, or not made. Answer the box in OneNote, then ask Claude to check what happened before it tries again. When this box showed during a section move and Continue was pressed, OneNote left a copy of the section in the new place and the original where it was.
+Sometimes a box is open in OneNote while a change Claude is making doesn't finish, for example "The following section hasn't finished downloading" while moving a section. The box may be what held the change up. Then the change may have been made, partly made, or not made. Answer the box in OneNote, then ask Claude to check what happened before it tries again. When this box showed during a section move and Continue was pressed, OneNote left a copy of the section in the new place and the original where it was.
 
 ## "Run as administrator" mismatch
 

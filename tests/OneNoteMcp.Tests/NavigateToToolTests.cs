@@ -149,6 +149,11 @@ public sealed class NavigateToToolTests
         Assert.Equal("ModalDialogOpen", hung.GetProperty("code").GetString());
         Assert.False(hung.GetProperty("retryable").GetBoolean());
         Assert.Equal(timeout.TryGetProperty("outcomeUnknown", out _), hung.TryGetProperty("outcomeUnknown", out _));
+
+        // PR #353 review: marked unknown by the pipeline, it keeps the box advice, not the generic re-read text.
+        Assert.True(hung.GetProperty("outcomeUnknown").GetBoolean());
+        Assert.Equal(ModalBox.WriteUserAction, hung.GetProperty("userAction").GetString());
+        Assert.Equal(OneNoteMcp.Core.Results.ToolErrors.OutcomeUnknownUserAction, timeout.GetProperty("userAction").GetString());
     }
 
     [Fact]

@@ -261,7 +261,7 @@ public sealed class MoveContainerWrite : WriteOperation<MoveResult>
             // The pipeline still decides outcomeUnknown (AD-9); the message names the journal entries (2.11 Q1). A cloud move
             // settles first, so the next write waits (3.12 Q4).
             await CloudSettle.QuietlyAsync(settle, now.TouchesCloud, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
+            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ModalBox.MoveAdvice(ex), ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
 
         return new MoveResult(ObjectId, [.. warnings]);

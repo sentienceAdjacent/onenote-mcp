@@ -241,7 +241,9 @@ public sealed class CloseNotebookUseCase : IUseCase
                 var after = ex.Code is ErrorCode.ComBusy or ErrorCode.ModalDialogOpen
                     ? "The notebook is still open."
                     : "Re-read the open notebooks to see whether it is still open.";
-                throw new OneNoteException(ex.Code, $"{ex.Message} {after}", ex.ComHResult, ex, ex.OutcomeUnknown, CloseUserAction, ex.Retryable);
+                // #340 (PR #353 review): the gateway's held-back refusal (nothing sent, a box may be holding an earlier write)
+                // keeps its own advice.
+                throw new OneNoteException(ex.Code, $"{ex.Message} {after}", ex.ComHResult, ex, ex.OutcomeUnknown, ModalBox.IsHeldBack(ex) ? ModalBox.HeldBackUserAction : CloseUserAction, ex.Retryable);
             }
 
             return target;

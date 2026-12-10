@@ -529,6 +529,31 @@ public sealed class PendingWritesTests : IDisposable
     }
 
     [Fact]
+    public async Task AWrite_WithAnotherProcesssRecord_AndABoxUp_IsModalDialogOpen_Retryable_NothingReadOrSent()
+    {
+        // #340 (PR #353 review): the other process's write may be waiting on the box too; without a box, ComBusy as before.
+        var writeLock = AppStatePipelineTests.TestLock();
+        var gateway = new FakeGateway { ModalBox = true };
+        using var record = processA.Begin();
+        var write = new ScriptedWrite();
+
+        var held = await Assert.ThrowsAsync<OneNoteException>(() => Writes(gateway, writeLock, processB).RunAsync(new ToolCallContext("c"), write, Ct));
+
+        Assert.Equal(ErrorCode.ModalDialogOpen, held.Code);
+        Assert.True(held.Retryable);
+        Assert.False(held.OutcomeUnknown);
+        Assert.Equal(ModalBox.HeldBackUserAction, held.UserAction);
+        Assert.Contains("Another OneNoteMcp server process (another session)", held.Message, StringComparison.Ordinal);
+        Assert.Contains("a box is open in OneNote that it may be waiting on, so nothing was read or written", held.Message, StringComparison.Ordinal);
+        Assert.Equal(["authorize"], write.Steps);
+        Assert.Empty(gateway.Calls);
+        Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock));
+
+        gateway.ModalBox = false;
+        Assert.Equal(ErrorCode.ComBusy, (await RefusedAsync(() => Writes(gateway, writeLock, processB).RunAsync(new ToolCallContext("c"), new ScriptedWrite(), Ct), writeLock)).Code);
+    }
+
+    [Fact]
     public async Task AWrite_GoesThrough_OnceTheOtherProcesssCallReturns_AndWithItsOwnRecord()
     {
         var writeLock = AppStatePipelineTests.TestLock();
