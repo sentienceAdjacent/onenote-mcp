@@ -403,7 +403,7 @@ public sealed class MergeSectionsToolTests : IDisposable
 
         var error = Error(await Tool().MergeSections(SourceId, InboxId, null, Ct), "NotSupported");
 
-        Assert.Contains("export root or the backups folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("loose OneNote copy in an export folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
         AssertNothingWritten();
     }
 

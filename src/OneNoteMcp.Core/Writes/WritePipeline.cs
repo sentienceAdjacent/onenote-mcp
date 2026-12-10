@@ -17,7 +17,9 @@ namespace OneNoteMcp.Core.Writes;
 /// <see cref="FilePathsUnconfirmed"/> from step 1; the runner then raises the file-path dialog (<see cref="FilePathDialog"/>,
 /// AD-7) the same way, at most once, and runs step 1 again. A permanent delete without a stored permanent-delete grant
 /// throws <see cref="PermanentDeleteUnconfirmed"/>; the runner raises the one-call confirmation
-/// (<see cref="PermanentDeleteDialog"/>; 5.6 plan Q1 c) the same way, at most once, and runs step 1 again.</item>
+/// (<see cref="PermanentDeleteDialog"/>; 5.6 plan Q1 c) the same way, at most once, and runs step 1 again. An export whose
+/// target is outside every export root throws <see cref="ExportFolderUnapproved"/>; the runner raises the export-folder question
+/// (<see cref="ExportFolderDialog"/>; #337) the same way, at most once, and runs step 1 again, which reads settings.json afresh.</item>
 /// <item>Take the write lock (AD-18), waiting up to <c>timeouts.callSeconds</c>, capped by what is left of the deadline.
 /// A wait that expires is <see cref="ErrorCode.ComBusy"/>, retryable. Then, while the gateway reports an abandoned write
 /// still outstanding, or another server process's pending-write record is under 15 minutes old
@@ -64,7 +66,7 @@ public sealed class WritePipeline
     private readonly TimeProvider clock;
     private readonly TimeSpan? deadlineOverride;
     private readonly WriteGrantDialog? dialog;
-    private readonly ExportRootGuard? guard;
+    private readonly Func<OneDriveFolders>? oneDrive;
     private readonly PendingWrites? pendingWrites;
 
     /// <param name="writeLock">The write lock (AD-18).</param>
@@ -74,9 +76,12 @@ public sealed class WritePipeline
     /// <param name="clock">The clock the deadline runs on.</param>
     /// <param name="deadline">The pipeline deadline for every class, a test's override; when null, each class's own (<see cref="DeadlineFor"/>).</param>
     /// <param name="dialog">The write-grant dialog step 1 raises (AD-6), or null for none.</param>
-    /// <param name="guard">The export-root guard (entry 15 Q1): step 1 refuses every write with <c>SettingsInvalid</c> while it reports a problem; null for none.</param>
+    /// <param name="oneDrive">
+    /// The OneDrive folders, for backlog 13's shallow-root check: step 1 refuses every write with <c>SettingsInvalid</c> while an
+    /// export folder is a OneDrive folder or one folder below one; null for no check. (Entry 15's guard is gone: #337.)
+    /// </param>
     /// <param name="pendingWrites">The pending-write records step 2 checks for other processes' writes (AD-18), or null for none.</param>
-    public WritePipeline(WriteLock writeLock, IOneNoteGateway gateway, PageTextCache? cache, Func<SettingsSnapshot> settings, TimeProvider? clock = null, TimeSpan? deadline = null, WriteGrantDialog? dialog = null, ExportRootGuard? guard = null, PendingWrites? pendingWrites = null)
+    public WritePipeline(WriteLock writeLock, IOneNoteGateway gateway, PageTextCache? cache, Func<SettingsSnapshot> settings, TimeProvider? clock = null, TimeSpan? deadline = null, WriteGrantDialog? dialog = null, Func<OneDriveFolders>? oneDrive = null, PendingWrites? pendingWrites = null)
     {
         ArgumentNullException.ThrowIfNull(writeLock);
         ArgumentNullException.ThrowIfNull(gateway);
@@ -88,7 +93,7 @@ public sealed class WritePipeline
         this.clock = clock ?? TimeProvider.System;
         deadlineOverride = deadline;
         this.dialog = dialog;
-        this.guard = guard;
+        this.oneDrive = oneDrive;
         this.pendingWrites = pendingWrites;
     }
 
@@ -119,20 +124,26 @@ public sealed class WritePipeline
             // 1. Access check. A missing write grant may raise the grant dialog (AD-6), and new file paths in a page write
             // the file-path dialog (AD-7); after each, step 1 runs once more. Each dialog is raised at most once, the grant
             // dialog at most once per notebook key, so a move between two notebooks can ask for both (story 3.4 Q3).
-            // Entry 15 (Phill, 2026-11-17, Q1): an export root that holds the user's notebooks disables writes, like an
-            // invalid settings.json, until the user changes it.
-            // An invalid or newer file is refused by each write's own EnsureWritable, with its own message, so the guard
-            // runs only on a readable one.
-            if (guard is not null
+            // Backlog 13 Q3: an export folder that is a OneDrive folder, or one folder below one, disables writes, like an
+            // invalid settings.json, until the user changes it (entry 15's notebook guard is gone: #337, Phill, 2026-12-10).
+            // An invalid or newer file is refused by each write's own EnsureWritable, with its own message, so the check
+            // runs only on a readable one. A root the user approved from the chat can be removed from the chat too.
+            if (oneDrive is not null
                 && settings() is { Status: SettingsStatus.Ok or SettingsStatus.Absent } readable
-                && await guard.ProblemAsync(readable.ExportRoots.Paths, token).ConfigureAwait(false) is { } problem)
+                && ShallowExportRoots.Find(readable.ExportRoots.Paths, oneDrive()) is { } problem)
             {
-                throw new OneNoteException(ErrorCode.SettingsInvalid, problem + " Writes are disabled until then.", userAction: "Ask the user to change exportRoots in settings.json, then retry.");
+                throw new OneNoteException(
+                    ErrorCode.SettingsInvalid,
+                    problem.Message + " Writes are disabled until then.",
+                    userAction: readable.ExportRoots.ChatFolderFor(problem.Root) is not null
+                        ? ChatRootUserAction(problem.Root)
+                        : "Ask the user to change exportRoots in settings.json, then retry.");
             }
 
             var askedGrant = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var askedPaths = false;
             var askedPermanent = false;
+            var askedExportFolder = false;
             var granted = WriteAccess.BeginLedger();
             while (true)
             {
@@ -159,6 +170,12 @@ public sealed class WritePipeline
                     askedPermanent = true;
                     await PausedAsync(() => PermanentDeleteDialog.AskAsync(prompt, unconfirmed, ct)).ConfigureAwait(false);
                     unconfirmed.Confirm();
+                }
+                catch (ExportFolderUnapproved unapproved) when (!askedExportFolder && context.Prompt is { } prompt)
+                {
+                    // #337 (Fable F7): asked once; an Allow stores the root, and step 1 runs again on a fresh settings.json.
+                    askedExportFolder = true;
+                    await PausedAsync(() => ExportFolderDialog.AskAsync(prompt, unapproved, ct)).ConfigureAwait(false);
                 }
             }
 
@@ -308,6 +325,14 @@ public sealed class WritePipeline
             }
         }
     }
+
+    /// <summary>
+    /// What to do when the shallow-root check's problem is a folder the user approved from the chat (#337, Fable F1): remove it
+    /// the same way, where the form is listed, or in settings.json.
+    /// </summary>
+    internal static string ChatRootUserAction(string root) =>
+        $"The user approved that export folder from the chat. Where request_permission is listed, call it with kind revoke, grantKind exportFolder and grantKey \"{root}\" so the user can remove it; "
+        + "otherwise ask the user to remove it from exportRoots in settings.json. Then retry.";
 
     /// <summary>A step-7 failure that may have written (AD-9): the outcome is unknown.</summary>
     public static bool IsAmbiguous(OneNoteException exception)

@@ -10,7 +10,7 @@ namespace OneNoteMcp.Core.UseCases;
 /// <summary>
 /// <c>publish</c> (stories 3.3, 3.13 and 3.7): <c>Publish</c> of a page or a section in any <see cref="ExportFormat"/>, or of
 /// a notebook as a package only (AD-7 Formats by scope), to a new file under an export root, through the write pipeline (AD-7) as one <c>ExternalWrite</c>.
-/// No write grant and no dialog of any kind.
+/// No write grant; the one question it may raise is whether a folder outside the export roots may become one (#337).
 /// <list type="number">
 /// <item>Step 1, before the lock (<see cref="PublishTarget.AuthorizeAsync"/>): an empty <c>objectId</c> is
 /// <see cref="ErrorCode.InvalidArgument"/>; a format outside the enum is <see cref="ErrorCode.NotSupported"/>. A page's
@@ -18,7 +18,9 @@ namespace OneNoteMcp.Core.UseCases;
 /// <c>GetHierarchy</c>; only when there is none is the target read at <c>self</c>: a section is exported itself, a notebook
 /// too but only as a package (any other format is <see cref="ErrorCode.NotSupported"/>, spike 3.1 X1), a section group is
 /// <see cref="ErrorCode.NotSupported"/> (epic 3 decision Q7), anything else <see cref="ErrorCode.ObjectNotFound"/>. <c>settings.json</c> must be writable
-/// (<see cref="SettingsSnapshot.EnsureWritable"/>). The path is resolved and checked by <see cref="ExportTarget.Resolve"/>.
+/// (<see cref="SettingsSnapshot.EnsureWritable"/>). The path is resolved and checked by <see cref="ExportTarget.Classify"/>; a
+/// target outside every export root throws <see cref="ExportFolderUnapproved"/> after every other step-1 check, so the pipeline
+/// can ask the user to approve its folder as a new root (#337), then runs step 1 again.
 /// A locked section, or a page in one, is <see cref="ErrorCode.SectionLocked"/> first, from the section's own attributes
 /// (backlog 14, Phill 2026-11-19: publish is an exception to AD-21's grant-before-lock order). Then, in a
 /// password-protected section, a read grant held at the call's start is required, never prompted for (AD-21 Exports), else
@@ -106,7 +108,7 @@ public sealed class PublishUseCase : IUseCase
 
     /// <summary>What to do when a notebook package holds a section protected by its location alone, with no read grant (3.15 Q3; backlog 14).</summary>
     public const string ReadFirstNotebookUserAction =
-        "Packing this notebook needs a read grant for each of its sections protected by their location (under an export root, the "
+        "Packing this notebook needs a read grant for each of its sections protected by their location (the notebook is under the "
         + "opened-copies folder or the backups folder), held when the call starts: its package would hold them unencrypted. Read each "
         + "such section with get_hierarchy (startNodeId = the section, scope pages), which asks the user for the grant, then call "
         + "publish again. Never run the grant command yourself.";
@@ -134,6 +136,7 @@ public sealed class PublishUseCase : IUseCase
     private readonly WritePipeline pipeline;
     private readonly TimeProvider clock;
     private readonly TimeSpan pollInterval;
+    private readonly ExportFolderApproval? exportFolders;
 
     /// <param name="gateway">Reads the hierarchy and publishes.</param>
     /// <param name="readAccess">The non-prompting read-grant check for a protected page (AD-21).</param>
@@ -141,13 +144,17 @@ public sealed class PublishUseCase : IUseCase
     /// <param name="pipeline">The AD-7 step runner.</param>
     /// <param name="clock">The clock the landing wait runs on; the system clock when null.</param>
     /// <param name="pollInterval">The gap between the landing wait's polls; <see cref="PublishedFile.DefaultPollInterval"/> when null.</param>
+    /// <param name="exportFolders">
+    /// Approves a target's folder outside every export root as a new root (#337); when null, such a target is refused as before.
+    /// </param>
     public PublishUseCase(
         IOneNoteGateway gateway,
         ReadAccess readAccess,
         Func<SettingsSnapshot> settings,
         WritePipeline pipeline,
         TimeProvider? clock = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        ExportFolderApproval? exportFolders = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(readAccess);
@@ -159,6 +166,7 @@ public sealed class PublishUseCase : IUseCase
         this.pipeline = pipeline;
         this.clock = clock ?? TimeProvider.System;
         this.pollInterval = pollInterval ?? PublishedFile.DefaultPollInterval;
+        this.exportFolders = exportFolders;
     }
 
     public OperationClass Class => OperationClass.ExternalWrite;
@@ -167,6 +175,9 @@ public sealed class PublishUseCase : IUseCase
     public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string objectId, string path, ExportFormat format, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        // #337 (Phill, 2026-12-10): '~' and environment variables are refused before anything else: never expanded, never guessed.
+        FilePathText.Refuse(path, "path", "nothing was exported");
         var write = new PublishTarget(this, objectId ?? string.Empty, path ?? string.Empty, format, readAccess.Now());
         var warnings = await pipeline.RunAsync(context, write, ct).ConfigureAwait(false);
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ObjectId: objectId, OutputPath: write.OutputPath), warnings);
@@ -281,10 +292,14 @@ public sealed class PublishUseCase : IUseCase
                 }
             }
 
-            // settings.json must be writable (AD-10), and the export roots come from the same read.
+            // settings.json must be writable (AD-10), and the export roots come from the same read, made afresh each time step 1
+            // runs (after an approved folder too: #337, Fable F7).
             snapshot = owner.settings();
             snapshot.EnsureWritable();
-            target = ExportTarget.Resolve(path, snapshot.ExportRoots, format);
+            var located = ExportTarget.Classify(path, snapshot.ExportRoots, format);
+
+            // #337: a .one or .onepkg copy never goes into a notebook's folder, inside the export folders or not.
+            ExportTarget.RefuseANotebookFolder(path, located.Target, format);
 
             // AD-21 Exports: a locked section first, from its own attributes (backlog 14, Phill 2026-11-19: publish is an
             // exception to AD-21's grant-before-lock order), then the section's read grant, held now, never prompted.
@@ -294,6 +309,20 @@ public sealed class PublishUseCase : IUseCase
                 RefuseLocked(section);
                 CheckReadGrant(section);
             }
+
+            // #337: outside every export root, and only once every other check passed, the user may approve the folder.
+            // Nothing at the target has been looked at (Fable F6); with no approval service it is refused as before.
+            if (!located.InsideRoots)
+            {
+                if (owner.exportFolders is null)
+                {
+                    ExportTarget.Resolve(path, snapshot.ExportRoots, format);
+                }
+
+                throw new ExportFolderUnapproved(new ExportFolderCandidate(path, located.Folder, located.PlainFolder), owner.exportFolders!);
+            }
+
+            target = located.Target;
         }
 
         public override async Task ReadAsync(CancellationToken ct)
@@ -347,6 +376,7 @@ public sealed class PublishUseCase : IUseCase
 
             // The path again, under the lock: still inside a root, still the same file, still nothing there.
             var again = ExportTarget.Resolve(path, snapshot!.ExportRoots, format);
+            ExportTarget.RefuseANotebookFolder(path, again, format);
             if (!string.Equals(again, target, StringComparison.OrdinalIgnoreCase))
             {
                 throw new OneNoteException(

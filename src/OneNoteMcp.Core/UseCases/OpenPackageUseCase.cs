@@ -24,8 +24,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// folder itself, under a redirected AppData) is <see cref="ErrorCode.ExportPathNotAllowed"/>: OneDrive's client converts
 /// a notebook folder unpacked through COM into an online notebook, and OneNote closes (the 3.8 crash probe).</item>
 /// <item value="3">Steps 3 and 4, under the lock: the destination resolved again and identical, still absent; then the
-/// folder is created and the marker file <see cref="ExportRootGuard.MarkerFileName"/> written into it, so the export-root
-/// guard (entry 15, Phill's Q1) never counts the copy as the user's own notebook. A failure there removes the folder.</item>
+/// folder is created and the marker file <see cref="OpenedCopies.MarkerFileName"/> written into it, so the startup sweep
+/// and the purge know the copy as the server's own. A failure there removes the folder.</item>
 /// <item value="7">Step 7: <c>OpenPackage</c>, then <c>OpenHierarchy</c> of the folder it reports (which must be the
 /// destination), then the page wait: the copy is read at <c>pages</c> scope every poll for up to the wait (5 s; O1 and S0
 /// saw 0 at once and all at 5 s), and with no page listed the result warns <c>pagesNotListed</c>, which is expected for a
@@ -104,6 +104,10 @@ public sealed class OpenPackageUseCase : IUseCase
     public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string package, string? destination, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        // #337 (Phill, 2026-12-10): '~' and environment variables are refused before anything else: never expanded, never guessed.
+        FilePathText.Refuse(package, "package", "nothing was opened");
+        FilePathText.Refuse(destination, "destination", "nothing was opened");
         var write = new OpenPackage(this, package ?? string.Empty, destination);
         var opened = await pipeline.RunAsync(context, write, ct).ConfigureAwait(false);
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ObjectId: opened.NotebookId, OutputPath: write.Folder), opened.Warnings);
@@ -205,7 +209,7 @@ public sealed class OpenPackageUseCase : IUseCase
                     retryable: false);
             }
 
-            // The folder, then the marker before anything is unpacked: the guard must never see the copy without it. A
+            // The folder, then the marker before anything is unpacked: the sweep must never see the copy without it. A
             // folder that appeared since the re-resolve is never unpacked into (CreateNew fails on an existing marker).
             if (Directory.Exists(folder!) || File.Exists(folder!))
             {
@@ -219,7 +223,7 @@ public sealed class OpenPackageUseCase : IUseCase
             try
             {
                 Directory.CreateDirectory(folder!);
-                using (new FileStream(Path.Combine(folder!, ExportRootGuard.MarkerFileName), FileMode.CreateNew, FileAccess.Write))
+                using (new FileStream(Path.Combine(folder!, OpenedCopies.MarkerFileName), FileMode.CreateNew, FileAccess.Write))
                 {
                 }
             }
@@ -355,7 +359,7 @@ public sealed class OpenPackageUseCase : IUseCase
                 }
 
                 var entries = Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).ToList();
-                if (entries.All(e => string.Equals(e, ExportRootGuard.MarkerFileName, StringComparison.OrdinalIgnoreCase)))
+                if (entries.All(e => string.Equals(e, OpenedCopies.MarkerFileName, StringComparison.OrdinalIgnoreCase)))
                 {
                     Directory.Delete(folder, recursive: true);
                     return true;

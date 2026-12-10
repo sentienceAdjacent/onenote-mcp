@@ -140,7 +140,7 @@ public sealed class UpdatePageElementsWrite : PageXmlWrite
     protected override void CheckWithoutReadGrant(string sectionId) =>
         throw new OneNoteException(
             ErrorCode.ReadNotGranted,
-            $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, and update_page_elements names elements by objectID, so nothing was written.",
+            $"Section {sectionId} is protected (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder) and has no read grant, and update_page_elements names elements by objectID, so nothing was written.",
             userAction: "Read the page with get_page_content first: that asks the user for the section's read grant. Then call update_page_elements again.");
 
     protected override string PageXml(string? read)

@@ -179,12 +179,48 @@ public static class PermissionWords
             + $"The new notebook's name is \"{question.NotebookName}\".";
     }
 
+    /// <summary>The export-folder question's title (#337): the known folder's name only when it is exactly that folder.</summary>
+    public static string ExportFolderTitle(ExportFolderQuestion question)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        return question.KnownName is { } known ? $"Allow exports to your {known} folder?" : "Allow exports to this folder?";
+    }
+
+    /// <summary>
+    /// The export-folder question (#337; AD-6, AD-11): the full path the server worked out, what Allow does and for how long,
+    /// and a line when the folder syncs to OneDrive or is on a removable drive. <paramref name="yes"/> and <paramref name="no"/>
+    /// name the buttons (<c>Accept</c> and <c>Decline</c> in a dialog, <c>Allow</c> and <c>Deny</c> in the form);
+    /// <paramref name="form"/> says how it is removed there. No model-writable name: the path comes from the file system.
+    /// </summary>
+    public static string ExportFolder(ExportFolderQuestion question, string yes = "Accept", string no = "Decline", bool form = false)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        var where = question.KnownName is { } known ? $"your {known} folder" : "this folder";
+        var until = form
+            ? "until you remove it: ask Claude to remove the export folder, and this permission form asks you"
+            : "until you remove it from exportRoots in settings.json";
+        return $"Claude wants to save an export in {where}:\n  {question.Folder}\n"
+            + $"If you allow it, the folder is added to your export folders, and Claude can save exports in it and in the folders inside it {until}. "
+            + (question.Synced ? "This folder is synced to OneDrive, so files saved here are uploaded. " : string.Empty)
+            + (question.Removable ? "This folder is on a removable drive, so files saved here go wherever the drive goes. " : string.Empty)
+            + $"{yes} to allow it. {no} to keep exports out of it. Only you can allow this: the model can't.";
+    }
+
     /// <summary>
     /// The revoke question (AD-6 Removing a permission): what the grant allows and where, from what the server read, then
     /// its stored name (model-influenced, so last, cleaned). Allow removes it as <c>grant --revoke</c> would.
     /// </summary>
     public static (string Title, string Message) Revoke(string grantKind, string name, string location)
     {
+        if (grantKind == "exportFolder")
+        {
+            // #337: a folder has no model-writable name; files exported there keep counting as protected copies (Fable F1).
+            return ("Stop Claude saving exports in this folder?",
+                $"Claude asks you to remove the folder {location} from your export folders, so exports can't go there any more. "
+                + "Files already saved there stay, and OneNote copies there still count as protected. "
+                + "Remove to take the permission away; Keep it to leave it as it is. Only you can change this: the model can't.");
+        }
+
         var (title, what, also) = grantKind switch
         {
             "writeNotebook" => ("Stop Claude writing to this OneNote notebook?", $"the permission to write to the OneNote notebook stored at {location}", " Any permission to delete there for good without asking ends with it."),

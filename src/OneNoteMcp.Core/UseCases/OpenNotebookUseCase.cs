@@ -168,6 +168,9 @@ public sealed class OpenNotebookUseCase : IUseCase
     public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string path, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        // #337 (Phill, 2026-12-10): '~' and environment variables are refused before anything else: never expanded, never guessed.
+        FilePathText.Refuse(path, "path", "nothing was opened");
         var open = new Open(this, path ?? string.Empty);
         try
         {

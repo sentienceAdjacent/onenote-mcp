@@ -297,7 +297,7 @@ public sealed class OpenedCopiesTests : IDisposable
         }, Ct);
 
         Assert.Equal(5, order.Count);
-        Assert.Equal(Path.Combine("Ordered 20261101-100000", ExportRootGuard.MarkerFileName), order[^2]);
+        Assert.Equal(Path.Combine("Ordered 20261101-100000", OpenedCopies.MarkerFileName), order[^2]);
         Assert.Equal("Ordered 20261101-100000", order[^1]);
         Assert.False(Directory.Exists(copy));
     }
@@ -317,7 +317,7 @@ public sealed class OpenedCopiesTests : IDisposable
             Assert.Equal(0, await OpenedCopySweep.SweepAsync(gateway, Folder, Now, Ct));
         }
 
-        Assert.True(File.Exists(Path.Combine(copy, ExportRootGuard.MarkerFileName)));
+        Assert.True(File.Exists(Path.Combine(copy, OpenedCopies.MarkerFileName)));
         Assert.Contains(copy, OpenedCopies.MarkedCopies(Folder));
 
         // Once the lock is gone (and nothing changed: the failed sweep only removed entries), the next sweep deletes it.
@@ -342,7 +342,7 @@ public sealed class OpenedCopiesTests : IDisposable
         }, Ct);
 
         Assert.Equal(0, deleted);
-        Assert.True(File.Exists(Path.Combine(copy, ExportRootGuard.MarkerFileName)));
+        Assert.True(File.Exists(Path.Combine(copy, OpenedCopies.MarkerFileName)));
         Assert.Contains(copy, OpenedCopies.MarkedCopies(Folder));
     }
 
@@ -355,7 +355,7 @@ public sealed class OpenedCopiesTests : IDisposable
         var deleted = await OpenedCopySweep.SweepAsync(gateway, Folder, Now, path =>
         {
             OpenedCopySweep.DeleteEntry(path);
-            if (path.EndsWith(ExportRootGuard.MarkerFileName, StringComparison.OrdinalIgnoreCase) && !File.Exists(late))
+            if (path.EndsWith(OpenedCopies.MarkerFileName, StringComparison.OrdinalIgnoreCase) && !File.Exists(late))
             {
                 File.WriteAllText(late, "late");
             }
@@ -363,7 +363,7 @@ public sealed class OpenedCopiesTests : IDisposable
 
         Assert.Equal(0, deleted);
         Assert.True(File.Exists(late));
-        Assert.True(File.Exists(Path.Combine(copy, ExportRootGuard.MarkerFileName)));
+        Assert.True(File.Exists(Path.Combine(copy, OpenedCopies.MarkerFileName)));
     }
 
     [Fact]
@@ -379,7 +379,7 @@ public sealed class OpenedCopiesTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "Section.one"), "x");
         if (marker)
         {
-            File.WriteAllText(Path.Combine(folder, ExportRootGuard.MarkerFileName), string.Empty);
+            File.WriteAllText(Path.Combine(folder, OpenedCopies.MarkerFileName), string.Empty);
         }
 
         // Backlog 21: the copy as a whole is untouched since it was made, so every entry's times are that date.

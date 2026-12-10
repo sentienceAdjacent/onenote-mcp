@@ -8,11 +8,17 @@ namespace OneNoteMcp.Core.Writes;
 /// Story 3.8, Phill's Q3 (a) (2026-11-18): where <c>open_package</c> unpacks copies. The folder is outside OneDrive by
 /// default (the OneDrive client converts a notebook folder unpacked through COM into an online notebook, and OneNote then
 /// closes: the 3.8 crash probe), it is a protected root like the journal's backups folder (AD-21), and a named destination
-/// may only be inside it (follow-up (i)). Each copy's folder holds <see cref="ExportRootGuard.MarkerFileName"/>; only
+/// may only be inside it (follow-up (i)). Each copy's folder holds <see cref="MarkerFileName"/>; only
 /// such folders are ever cleaned up.
 /// </summary>
 public static class OpenedCopies
 {
+    /// <summary>
+    /// The file <c>open_package</c> writes into each folder it creates (3.8), so the startup sweep and the purge know a copy's
+    /// folder as the server's own. (It was the export-root guard's, until #337 removed that guard.)
+    /// </summary>
+    public const string MarkerFileName = ".onenote-mcp-opened";
+
     /// <summary>Test-only override of the folder (Conventions: env vars only for test overrides of paths).</summary>
     public const string DirectoryOverrideVariable = "ONENOTE_MCP_OPENED_DIR";
 
@@ -63,7 +69,7 @@ public static class OpenedCopies
             [
                 .. Directory.EnumerateDirectories(folder)
                     .Where(d => (File.GetAttributes(d) & FileAttributes.ReparsePoint) == 0
-                        && File.Exists(Path.Combine(d, ExportRootGuard.MarkerFileName)))
+                        && File.Exists(Path.Combine(d, MarkerFileName)))
                     .Order(StringComparer.OrdinalIgnoreCase),
             ];
         }
@@ -194,7 +200,7 @@ public static class OpenedCopySweep
     /// </summary>
     private static async Task<bool> DeleteCopyAsync(string copy, Action<string> deleteEntry, CancellationToken ct)
     {
-        var marker = Path.Combine(copy, ExportRootGuard.MarkerFileName);
+        var marker = Path.Combine(copy, OpenedCopies.MarkerFileName);
         try
         {
             // The entries are listed as entries: a link or junction is deleted itself, never followed.

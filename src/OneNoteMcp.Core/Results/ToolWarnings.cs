@@ -42,13 +42,6 @@ public static class ToolWarnings
     public const string SettingsInvalid = "settingsInvalid";
 
     /// <summary>
-    /// Entry 15 (Phill, 2026-11-17, Q1): an <c>exportRoots</c> entry holds a notebook of the user's, or sits inside one, so
-    /// that notebook's sections count as password-protected (AD-21, protected by path). The read went on; writes fail with
-    /// <c>SettingsInvalid</c> until the user changes the setting. The message names the root (the user's own setting).
-    /// </summary>
-    public const string ExportRootHoldsNotebooks = "exportRootHoldsNotebooks";
-
-    /// <summary>
     /// Story 3.8: <c>open_package</c> opened the copy, but no page was listed within the wait (spike 3.1 O1: an opened copy
     /// lists late). Expected for a package whose sections are all empty, locked or protected (O5).
     /// </summary>

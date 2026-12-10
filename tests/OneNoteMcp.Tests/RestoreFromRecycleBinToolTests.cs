@@ -444,7 +444,7 @@ public sealed class RestoreFromRecycleBinToolTests : IDisposable
 
         var error = Error(await Tool().RestoreFromRecycleBin(LostId, PlansId, null, 1, Ct), "ReadNotGranted");
 
-        Assert.Contains("export root or the backups folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("loose OneNote copy in an export folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
         Assert.Empty(gateway.UpdateHierarchyCalls);
     }
 

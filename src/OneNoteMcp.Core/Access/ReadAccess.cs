@@ -9,8 +9,8 @@ namespace OneNoteMcp.Core.Access;
 /// <summary>
 /// AD-21's one access check, run by every read use case before any content is returned and before the
 /// <c>SectionLocked</c> check, and by <c>read_result</c>. A section is protected when its <c>one:Section</c> has
-/// <c>encrypted</c> true, or its path lies under an export root or the journal's backups folder (<see cref="Protection"/>,
-/// entry 15), read live from <c>GetHierarchy</c> on every call and never cached. A read grant is keyed by
+/// <c>encrypted</c> true, or its path lies under the journal's backups folder or the opened-copies folder, or is a loose
+/// OneNote copy in an export folder (<see cref="Protection"/>, entry 15; #337), read live from <c>GetHierarchy</c> on every call and never cached. A read grant is keyed by
 /// <see cref="GrantKeys.SectionKey"/> of the section's live <c>path</c>. Stored grants are re-read from
 /// <c>settings.json</c> at every check (AD-10); an invalid or newer file's grants count as absent.
 /// <para>
@@ -33,7 +33,7 @@ namespace OneNoteMcp.Core.Access;
 public sealed class ReadAccess
 {
     public static string WithheldUserAction { get; } =
-        "Reading a protected section (password-protected, or under the opened-copies folder, an export root or the backups folder) needs the user's permission, which you can't give. Tell the user, and if they want it read, "
+        "Reading a protected section (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder) needs the user's permission, which you can't give. Tell the user, and if they want it read, "
         + "they can run " + GrantCli.Run("--read-section \"<section name>\"") + ", or accept the dialog that appears when you read one of its pages "
         + "(get_page_content) in a client that supports it, such as Claude Code. Then repeat this call.";
 
@@ -47,20 +47,19 @@ public sealed class ReadAccess
     private readonly HierarchyWalk walk;
     private readonly OnceWindows windows;
     private readonly GrantDialog dialog;
-    private readonly ExportRootGuard? guard;
     private readonly Lock rootsGate = new();
     private IReadOnlyList<string>? lastValidRoots;
     private IReadOnlyList<string>? lastValidExportRoots;
+    private IReadOnlyList<string>? lastValidExportPaths;
     private readonly Func<OneDriveFolders> oneDrive;
 
     /// <param name="gateway">The gateway the owning section is resolved through.</param>
     /// <param name="settings">Reads <c>settings.json</c>; called once per check.</param>
     /// <param name="writer">Stores <c>hours</c> and <c>untilRevoked</c> grants; null, every such grant becomes a <c>once</c> window (<c>grantNotSaved</c>).</param>
     /// <param name="clock">The clock grant expiry runs on.</param>
-    /// <param name="guard">The export-root guard (entry 15 Q1); null leaves reads without its warning (tests that don't exercise it).</param>
     /// <param name="oneDrive">The OneDrive folders on this machine (backlog 13), asked once per check; null for none known.</param>
     /// <param name="form">The in-chat form's requests (AD-6 Form route), whose <c>once</c> windows count beside this process's; null for none.</param>
-    public ReadAccess(IOneNoteGateway gateway, Func<SettingsSnapshot> settings, SettingsWriter? writer, TimeProvider clock, ExportRootGuard? guard = null, Func<OneDriveFolders>? oneDrive = null, PermissionRequests? form = null)
+    public ReadAccess(IOneNoteGateway gateway, Func<SettingsSnapshot> settings, SettingsWriter? writer, TimeProvider clock, Func<OneDriveFolders>? oneDrive = null, PermissionRequests? form = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(settings);
@@ -71,7 +70,6 @@ public sealed class ReadAccess
         walk = new HierarchyWalk(gateway);
         windows = form is null ? new OnceWindows() : new OnceWindows(form.OwnOnceWindows, form.AllOnceWindows);
         dialog = new GrantDialog(walk, windows, writer, clock);
-        this.guard = guard;
         this.oneDrive = oneDrive ?? (() => OneDriveFolders.None);
     }
 
@@ -86,25 +84,29 @@ public sealed class ReadAccess
         if (snapshot.Status is SettingsStatus.Ok or SettingsStatus.Absent)
         {
             var roots = Access.Protection.RootsOf(snapshot);
+            var exportRoots = Access.Protection.ExportRootsOf(snapshot);
             lock (rootsGate)
             {
                 lastValidRoots = roots;
-                lastValidExportRoots = snapshot.ExportRoots.Paths;
+                lastValidExportRoots = exportRoots;
+                lastValidExportPaths = snapshot.ExportRoots.Paths;
             }
 
-            return new Protection(roots, snapshot.LocationWarnings, oneDrive());
+            return new Protection(roots, snapshot.LocationWarnings, oneDrive(), exportRoots);
         }
 
         IReadOnlyList<string>? remembered;
+        IReadOnlyList<string>? rememberedExports;
         lock (rootsGate)
         {
             remembered = lastValidRoots;
+            rememberedExports = lastValidExportRoots;
         }
 
         // The old locations (AD-10) stay protected whatever the file says.
         if (remembered is not null)
         {
-            return new Protection([.. remembered.Concat(Access.Protection.LegacyRoots(snapshot)).Distinct(StringComparer.OrdinalIgnoreCase)], snapshot.LocationWarnings, oneDrive());
+            return new Protection([.. remembered.Concat(Access.Protection.LegacyRoots(snapshot)).Distinct(StringComparer.OrdinalIgnoreCase)], snapshot.LocationWarnings, oneDrive(), rememberedExports);
         }
 
         return new Protection(
@@ -114,38 +116,35 @@ public sealed class ReadAccess
                 $"settings.json is unreadable ({snapshot.Reason}), so only the default export folder, the opened-copies folder and the journal's backups folder count as protected locations.",
                 "Fix settings.json, then retry."),
             .. snapshot.LocationWarnings],
-            oneDrive());
+            oneDrive(),
+            Access.Protection.ExportRootsOf(NoSettings()));
     }
 
     /// <summary>
-    /// <see cref="Protection()"/> plus the export-root guard's verdict (Q1) as the warning <c>exportRootHoldsNotebooks</c>.
-    /// The root keeps protecting either way.
+    /// <see cref="Protection()"/> plus backlog 13's shallow-root check as a <c>settingsInvalid</c> warning: an export folder that
+    /// is a OneDrive folder, or one folder below one, is too broad to tell its copies' web addresses from the user's own cloud
+    /// notebooks (kept by #337, Phill, 2026-12-10: the loose-copy rule can't tell them apart either without a local file). The
+    /// export folders checked are this call's: this run's last valid ones while the file is invalid (Q2). Entry 15's
+    /// <c>exportRootHoldsNotebooks</c> is gone (#337): an export folder never protects a notebook.
     /// </summary>
-    public async Task<Protection> ProtectionAsync(CancellationToken ct)
+    public Task<Protection> ProtectionAsync(CancellationToken ct)
     {
         var protection = Protection();
 
-        // The guard checks the export roots that protect this call: this run's last valid ones while the file is invalid (Q2).
-        IReadOnlyList<string> exportRoots;
+        // The folders exports may use (retired approvals aren't: the advice to change exportRoots couldn't clear them).
+        IReadOnlyList<string> exportPaths;
         lock (rootsGate)
         {
-            exportRoots = lastValidExportRoots ?? NoSettings().ExportRoots.Paths;
+            exportPaths = lastValidExportPaths ?? NoSettings().ExportRoots.Paths;
         }
 
-        // Backlog 13 Q3: a root too close to a OneDrive folder is reported as settings.json's problem; the root still protects.
-        if (ExportRootGuard.ShallowProblem(exportRoots, protection.OneDrive) is { } shallow)
+        if (ShallowExportRoots.Problem(exportPaths, protection.OneDrive) is { } shallow)
         {
-            return protection.WithWarnings(
-                [.. protection.Warnings, new ToolWarning(ToolWarnings.SettingsInvalid, shallow, "Tell the user, and ask them to change exportRoots in settings.json.")]);
+            return Task.FromResult(protection.WithWarnings(
+                [.. protection.Warnings, new ToolWarning(ToolWarnings.SettingsInvalid, shallow, "Tell the user, and ask them to change exportRoots in settings.json.")]));
         }
 
-        if (guard is null || await guard.ProblemAsync(exportRoots, ct).ConfigureAwait(false) is not { } problem)
-        {
-            return protection;
-        }
-
-        return protection.WithWarnings(
-            [.. protection.Warnings, new ToolWarning(ToolWarnings.ExportRootHoldsNotebooks, problem, "Tell the user, and ask them to change exportRoots in settings.json.")]);
+        return Task.FromResult(protection);
     }
 
     /// <summary>A check with no stored grants and nowhere to store one, for use cases built by hand. It still withholds.</summary>

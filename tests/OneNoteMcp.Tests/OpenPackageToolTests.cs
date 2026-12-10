@@ -19,7 +19,7 @@ namespace OneNoteMcp.Tests;
 /// <summary>
 /// Story 3.8: <c>open_package</c> on <see cref="FakeGateway"/>, one test per row of the plan's I/O matrix. A package is
 /// unpacked with <c>OpenPackage</c> into a new folder in the opened-copies folder (Phill's Q3 (a) and its follow-up (i),
-/// 2026-11-18) that already holds the marker file (<see cref="ExportRootGuard.MarkerFileName"/>), then opened with
+/// 2026-11-18) that already holds the marker file (<see cref="OpenedCopies.MarkerFileName"/>), then opened with
 /// <c>OpenHierarchy</c>, and the pages are awaited. The opened-copies folder is a temporary folder (the store is given it,
 /// so the user's AppData is never touched); the package is a file in another temporary folder.
 /// </summary>
@@ -76,7 +76,7 @@ public sealed class OpenPackageToolTests : IDisposable
         Assert.Equal(folder, meta.GetProperty("outputPath").GetString());
         Assert.Equal(gateway.OpenedId, meta.GetProperty("objectId").GetString());
         Assert.Empty(root.GetProperty("warnings").EnumerateArray());
-        Assert.True(File.Exists(Path.Combine(folder, ExportRootGuard.MarkerFileName)));
+        Assert.True(File.Exists(Path.Combine(folder, OpenedCopies.MarkerFileName)));
         Assert.Equal((FilePathGate.Canonical(package, out _)!, folder), Assert.Single(gateway.OpenPackageCalls));
         Assert.Equal(folder, Assert.Single(gateway.OpenHierarchyCalls));
         await AssertLockFreeAsync();
@@ -92,7 +92,7 @@ public sealed class OpenPackageToolTests : IDisposable
         var folder = root.GetProperty("meta").GetProperty("outputPath").GetString()!;
         Assert.Equal(CanonicalRoot, Path.GetDirectoryName(folder));
         Assert.Matches(new Regex(@"^Trip notes \d{8}-\d{6}$"), Path.GetFileName(folder));
-        Assert.True(File.Exists(Path.Combine(folder, ExportRootGuard.MarkerFileName)));
+        Assert.True(File.Exists(Path.Combine(folder, OpenedCopies.MarkerFileName)));
     }
 
     [Fact]
@@ -107,15 +107,6 @@ public sealed class OpenPackageToolTests : IDisposable
         Assert.Contains(gateway.OpenedId, warning.GetProperty("message").GetString()!, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task TheOpenedCopy_DoesNotTripTheExportRootGuard_BecauseOfItsMarker()
-    {
-        var folder = Ok(await Tool().OpenPackage(package, "Opened trip", Ct)).GetProperty("meta").GetProperty("outputPath").GetString()!;
-        var notebooks = $"<?xml version=\"1.0\"?>\n<one:Notebooks {Ns}><one:Notebook name=\"Opened trip\" ID=\"{gateway.OpenedId}\" path=\"{folder}\" /></one:Notebooks>";
-
-        Assert.Null(ExportRootGuard.Problem([Root], notebooks, File.Exists));
-    }
-
     // --- Refusals before COM -----------------------------------------------------------------------------------------------
 
     [Theory]
@@ -124,6 +115,16 @@ public sealed class OpenPackageToolTests : IDisposable
     public async Task ADestinationOutsideTheOpenedCopiesFolder_IsExportPathNotAllowed_NothingDone(string destination)
     {
         Error(await Tool().OpenPackage(package, destination, Ct), "ExportPathNotAllowed");
+
+        await AssertNothingDoneAsync();
+    }
+
+    [Fact]
+    public async Task APackageOrDestinationWithTildeOrAVariable_IsInvalidArgument_NothingDone()
+    {
+        // #337 (Phill, 2026-12-10): never expanded, never guessed.
+        Error(await Tool().OpenPackage(@"%USERPROFILE%\Downloads\Trip.onepkg", "Opened trip", Ct), "InvalidArgument");
+        Error(await Tool().OpenPackage(package, @"~\Opened trip", Ct), "InvalidArgument");
 
         await AssertNothingDoneAsync();
     }
@@ -277,20 +278,17 @@ public sealed class OpenPackageToolTests : IDisposable
     }
 
     [Fact]
-    public async Task WithTheGuard_TheOpenedCopyGivesNoWarningOnReads_AndDoesntBlockTheNextWrite()
+    public async Task TheOpenedCopy_GivesNoWarningOnReads_AndDoesntBlockTheNextWrite()
     {
-        var folder = Ok(await Tool().OpenPackage(package, "Opened trip", Ct)).GetProperty("meta").GetProperty("outputPath").GetString()!;
-        gateway.Hierarchies[(string.Empty, HierarchyScope.Notebooks)] =
-            $"<?xml version=\"1.0\"?>\n<one:Notebooks {Ns}><one:Notebook name=\"Opened trip\" ID=\"{gateway.OpenedId}\" path=\"{folder}\" /></one:Notebooks>";
-        var guard = new ExportRootGuard(gateway, clock);
+        Ok(await Tool().OpenPackage(package, "Opened trip", Ct));
 
-        var protection = await new ReadAccess(gateway, Store.Read, null, clock, guard).ProtectionAsync(Ct);
+        var protection = await new ReadAccess(gateway, Store.Read, null, clock).ProtectionAsync(Ct);
         Assert.Empty(protection.Warnings);
 
-        var guarded = new OpenPackageTool(
+        var checkedTool = new OpenPackageTool(
             new ToolRunner(NullLogger<ToolRunner>.Instance),
-            new OpenPackageUseCase(gateway, Store.Read, new WritePipeline(writeLock, gateway, null, Store.Read, TimeProvider.System, guard: guard), clock, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(80)));
-        Ok(await guarded.OpenPackage(package, "Second copy", Ct));
+            new OpenPackageUseCase(gateway, Store.Read, new WritePipeline(writeLock, gateway, null, Store.Read, TimeProvider.System, oneDrive: () => OneDriveFolders.None), clock, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(80)));
+        Ok(await checkedTool.OpenPackage(package, "Second copy", Ct));
     }
 
     [Fact]

@@ -98,12 +98,40 @@ public sealed record ReadGrantSettings(int OnceMinutes)
     public TimeSpan OnceWindow => TimeSpan.FromMinutes(OnceMinutes);
 }
 
-/// <summary>The folders an <c>ExternalWrite</c> target must sit under (AD-11). Every entry is an absolute path.</summary>
+/// <summary>
+/// The folders an <c>ExternalWrite</c> target must sit under (AD-11). Every entry is an absolute path. <see cref="Paths"/> is
+/// what exports may use: the file's <c>exportRoots</c>, or the default when it has none; and, when every root the file names
+/// was approved from the chat (#337), the default first, then those (Fable F10: the default stays implicit, never written).
+/// <see cref="ChatFolders"/> are the live approvals among them; <see cref="RetiredFolders"/> are approved folders no longer
+/// in <c>exportRoots</c> (revoked from the chat, or removed by hand), which still count as protected roots (AD-21) but take
+/// no export and trip no write-blocking guard (Fable F1).
+/// </summary>
 public sealed record ExportRoots(IReadOnlyList<string> Paths)
 {
-    public static ExportRoots Default() => new(
-        [System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "OneNote Exports")]);
+    /// <summary>The approvals from the chat whose folder is in <c>exportRoots</c> now (#337, Fable F8).</summary>
+    public IReadOnlyList<ExportFolderRecord> ChatFolders { get; init; } = [];
+
+    /// <summary>The folders approved from the chat that are no longer in <c>exportRoots</c> (#337, Fable F8): they keep protecting.</summary>
+    public IReadOnlyList<string> RetiredFolders { get; init; } = [];
+
+    /// <summary>The default export root, <c>Documents\OneNote Exports</c>.</summary>
+    public static string DefaultPath() =>
+        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "OneNote Exports");
+
+    public static ExportRoots Default() => new([DefaultPath()]);
+
+    /// <summary>The live chat approval for <paramref name="root"/>, or null: a root the user wrote by hand, or the default.</summary>
+    public ExportFolderRecord? ChatFolderFor(string root) =>
+        ChatFolders.FirstOrDefault(r => Access.ExportFolders.SameFolder(r.Folder, root));
 }
+
+/// <summary>
+/// One <c>exportRootsAdded{}</c> entry (#337; AD-10): a folder the user approved as an export root from the chat, keyed by its
+/// canonical path. JSON shape: <c>{grantedAt, grantedVia, prompt?, revokedAt?}</c>, dates UTC ISO-8601, <c>grantedVia</c>
+/// <c>elicitation</c>, <c>prompt</c> <c>form</c> when it came from the in-chat form. A record counts only while its folder is in
+/// <c>exportRoots</c> (Fable F8); <see cref="RevokedAt"/> records a revoke from the chat.
+/// </summary>
+public sealed record ExportFolderRecord(string Folder, DateTimeOffset GrantedAt, string GrantedVia, string? Prompt = null, DateTimeOffset? RevokedAt = null);
 
 /// <summary>
 /// One stored read grant, an entry of <c>protectedSections{}</c> (AD-10, AD-21), keyed by <see cref="Key"/>, the

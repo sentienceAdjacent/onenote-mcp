@@ -150,6 +150,37 @@ public sealed class PublishToolTests : IDisposable
         await AssertRefusedAsync();
     }
 
+    [Theory]
+    [InlineData(@"~\Downloads\Seed.pdf")]
+    [InlineData(@"%USERPROFILE%\Downloads\Seed.pdf")]
+    public async Task APathWithTildeOrAVariable_IsInvalidArgument_AndNothingIsCreatedUnderTheRoot(string path)
+    {
+        // #337's live check (2026-12-10): "~\Downloads\Seed.pdf" was taken as relative and made "~\Downloads" in the root.
+        var error = Error(await Tool().Publish(PageId, path, PublishFormatArgument.Pdf, Ct), "InvalidArgument");
+
+        Assert.False(error.GetProperty("retryable").GetBoolean());
+        Assert.Contains("Ask the user which folder they meant", error.GetProperty("userAction").GetString(), StringComparison.Ordinal);
+        Assert.Empty(gateway.Calls);
+        await AssertRefusedAsync();
+    }
+
+    [Theory]
+    [InlineData(PublishFormatArgument.One, "x.one")]
+    [InlineData(PublishFormatArgument.Onepkg, "x.onepkg")]
+    public async Task AOneNoteCopy_IntoANotebooksFolder_IsExportPathNotAllowed(PublishFormatArgument format, string name)
+    {
+        // #337 (Phill, 2026-12-10): a section file there would join the notebook, and wouldn't count as a loose copy.
+        var notebook = Directory.CreateDirectory(Path.Combine(Root, "Notebook")).FullName;
+        File.WriteAllText(Path.Combine(notebook, "Open Notebook.onetoc2"), string.Empty);
+        GrantRead(SectionId, "Open");
+
+        var target = format == PublishFormatArgument.Onepkg ? NotebookId : SectionId;
+        Error(await Tool().Publish(target, Path.Combine("Notebook", "inner", name), format, Ct), "ExportPathNotAllowed");
+
+        Assert.Empty(gateway.PublishCalls);
+        Ok(await Tool().Publish(SectionId, Path.Combine("Notebook", "x.pdf"), PublishFormatArgument.Pdf, Ct));
+    }
+
     [Fact]
     public async Task AJunctionInsideTheRootThatLeadsOut_IsExportPathNotAllowed()
     {
@@ -739,20 +770,6 @@ public sealed class PublishToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AWrite_WhileAnExportRootHoldsAUserNotebook_IsSettingsInvalid_SayingWhichRootAndWhy()
-    {
-        // 3.15 Q1 (Phill, 2026-11-17): notebook W sits under C:\notebooks and wasn't made by open_package.
-        TestSettings.SetExportRoots(Store.Path, Root, @"C:\notebooks");
-        gateway.Hierarchies[(string.Empty, HierarchyScope.Notebooks)] =
-            $"<?xml version=\"1.0\"?>\n<one:Notebooks {Ns}><one:Notebook name=\"W\" ID=\"{NotebookId}\" path=\"{NotebookPath}\" /></one:Notebooks>";
-
-        var error = Error(await new PublishTool(Runner(), UseCase(guard: true)).Publish(SectionId, "x.pdf", PublishFormatArgument.Pdf, Ct), "SettingsInvalid");
-
-        Assert.Contains(@"C:\notebooks", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
-        await AssertRefusedAsync();
-    }
-
-    [Fact]
     public async Task AProtectedUnlockedSection_WithAReadGrant_IsPublished_WithExportNotEncrypted_NamingTheFormat()
     {
         GrantRead(VaultId, "Vault");
@@ -1270,17 +1287,16 @@ public sealed class PublishToolTests : IDisposable
     private PublishUseCase UseCase(IOneNoteGateway? over = null, ReadAccess? readAccess = null, bool guard = false)
     {
         var used = over ?? gateway;
-        var rootGuard = guard ? new ExportRootGuard(used, clock) : null;
         return new PublishUseCase(
             used,
-            readAccess ?? NewReadAccess(used, rootGuard),
+            readAccess ?? NewReadAccess(used),
             Store.Read,
-            new WritePipeline(writeLock, used, null, Store.Read, TimeProvider.System, guard: rootGuard),
+            new WritePipeline(writeLock, used, null, Store.Read, TimeProvider.System, oneDrive: guard ? () => OneDriveFolders.None : null),
             TimeProvider.System,
             TimeSpan.FromMilliseconds(10));
     }
 
-    private ReadAccess NewReadAccess(IOneNoteGateway used, ExportRootGuard? guard = null) => new(used, Store.Read, new SettingsWriter(Store, clock), clock, guard);
+    private ReadAccess NewReadAccess(IOneNoteGateway used) => new(used, Store.Read, new SettingsWriter(Store, clock), clock);
 
     private static ToolRunner Runner() => new(NullLogger<ToolRunner>.Instance);
 

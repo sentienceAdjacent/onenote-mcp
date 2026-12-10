@@ -20,6 +20,9 @@ public static class PermissionKinds
     /// <summary>A one-call choice of where <c>create_notebook</c> puts a new notebook (AD-7 <c>Create</c>).</summary>
     public const string Folder = "folder";
 
+    /// <summary>A folder outside the export roots the user may add to them, lasting until removed (#337; AD-6, AD-11).</summary>
+    public const string ExportFolder = "exportFolder";
+
     /// <summary>Removing a stored grant, made by <c>request_permission</c> (AD-6 Removing a permission).</summary>
     public const string Revoke = "revoke";
 
@@ -137,7 +140,16 @@ public sealed record PermissionRequest
     /// <summary>A folder Allow: the user agreed to create the chosen local folder, which didn't exist (Phill, 2026-12-06, story #255).</summary>
     public bool CreateFolder { get; init; }
 
-    /// <summary>A revoke: the grant's kind as <c>list_grants</c> shows it (<c>writeNotebook</c>, <c>permanentDeleteNotebook</c>, <c>readSection</c>).</summary>
+    /// <summary>An export folder (#337): the folder as written (canonical is <see cref="Key"/>), its known name, and whether it syncs to OneDrive or is removable.</summary>
+    public string? PlainFolder { get; init; }
+
+    public string? KnownFolder { get; init; }
+
+    public bool? Synced { get; init; }
+
+    public bool? Removable { get; init; }
+
+    /// <summary>A revoke: the grant's kind as <c>list_grants</c> shows it (<c>writeNotebook</c>, <c>permanentDeleteNotebook</c>, <c>readSection</c>, <c>exportFolder</c>).</summary>
     public string? GrantKind { get; init; }
 
     [JsonIgnore]

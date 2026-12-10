@@ -550,27 +550,95 @@ public sealed class SettingsStore
             RangedInt(rg, "onceMinutes", "readGrants.onceMinutes", ReadGrantSettings.OnceMinutesMin, ReadGrantSettings.OnceMinutesMax) ?? readGrants.OnceMinutes);
     }
 
+    /// <summary>
+    /// <c>exportRoots</c> and <c>exportRootsAdded{}</c> (AD-10, AD-11; #337). An approval counts only while its folder is in
+    /// <c>exportRoots</c> and it has no <c>revokedAt</c> (Fable F8); the others are retired and keep protecting. When
+    /// <c>exportRootsIncludeDefault</c> is true (written by the first approval into a file that named no roots), the computed
+    /// default root comes first whatever else the file names, so it is never written into the file (Fable F10) and a root the
+    /// user adds by hand later can't push it out.
+    /// </summary>
     private static ExportRoots ReadExportRoots(JsonElement root)
     {
-        if (!root.TryGetProperty("exportRoots", out var roots))
+        var records = ReadExportRootsAdded(root);
+        List<string>? written = null;
+        if (root.TryGetProperty("exportRoots", out var roots))
         {
-            return ExportRoots.Default();
+            if (roots.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidSettingException("exportRoots: must be an array of absolute paths");
+            }
+
+            written = [];
+            var index = 0;
+            foreach (var entry in roots.EnumerateArray())
+            {
+                written.Add(RequireAbsolutePath(entry, $"exportRoots[{index.ToString(CultureInfo.InvariantCulture)}]"));
+                index++;
+            }
         }
 
-        if (roots.ValueKind != JsonValueKind.Array)
+        var live = records.Where(r => r.RevokedAt is null && written is not null && written.Any(w => Access.ExportFolders.SameFolder(w, r.Folder))).ToList();
+        var retired = records.Where(r => !live.Contains(r)).Select(r => r.Folder).ToList();
+        List<string> paths;
+        if (written is null)
         {
-            throw new InvalidSettingException("exportRoots: must be an array of absolute paths");
+            paths = [ExportRoots.DefaultPath()];
+        }
+        else if (OptionalBool(root, SettingsJson.ExportRootsIncludeDefault, SettingsJson.ExportRootsIncludeDefault) == true)
+        {
+            var defaultPath = ExportRoots.DefaultPath();
+            paths = [defaultPath, .. written.Where(w => !Access.ExportFolders.SameFolder(w, defaultPath))];
+        }
+        else
+        {
+            paths = written;
         }
 
-        var paths = new List<string>();
-        var index = 0;
-        foreach (var entry in roots.EnumerateArray())
+        return new ExportRoots(paths.AsReadOnly()) { ChatFolders = live.AsReadOnly(), RetiredFolders = retired.AsReadOnly() };
+    }
+
+    /// <summary>
+    /// <c>exportRootsAdded{}</c> (#337; AD-10): each key an absolute path, each entry <c>{grantedAt, grantedVia: elicitation,
+    /// prompt?, revokedAt?}</c>. Two keys that are the same folder ignoring case make the file invalid.
+    /// </summary>
+    private static List<ExportFolderRecord> ReadExportRootsAdded(JsonElement root)
+    {
+        const string Field = "exportRootsAdded";
+        var records = new List<ExportFolderRecord>();
+        if (!root.TryGetProperty(Field, out var added))
         {
-            paths.Add(RequireAbsolutePath(entry, $"exportRoots[{index.ToString(CultureInfo.InvariantCulture)}]"));
-            index++;
+            return records;
         }
 
-        return new ExportRoots(paths.AsReadOnly());
+        RequireObject(added, Field);
+        foreach (var entry in added.EnumerateObject())
+        {
+            if (string.IsNullOrWhiteSpace(entry.Name) || !System.IO.Path.IsPathFullyQualified(entry.Name))
+            {
+                throw new InvalidSettingException($"{Field}: each key must be an absolute path");
+            }
+
+            if (records.Any(r => Access.ExportFolders.SameFolder(r.Folder, entry.Name)))
+            {
+                throw new InvalidSettingException($"{Field}: two keys name the same folder");
+            }
+
+            var value = entry.Value;
+            RequireObject(value, $"{Field} entry");
+            if (RequiredString(value, "grantedVia", Field) != Access.GrantedVia.Elicitation)
+            {
+                throw new InvalidSettingException($"{Field} entry grantedVia: must be elicitation");
+            }
+
+            records.Add(new ExportFolderRecord(
+                entry.Name,
+                Date(value, "grantedAt", Field) ?? throw new InvalidSettingException($"{Field} entry grantedAt: missing"),
+                Access.GrantedVia.Elicitation,
+                Prompt(value, Field),
+                Date(value, "revokedAt", Field)));
+        }
+
+        return records;
     }
 
     /// <summary>
