@@ -256,14 +256,19 @@ public sealed class OneDriveUrlProtectionTests : IDisposable
         Assert.Equal(SettingsStatus.Ok, store.Read().Status);
         var protection = await access.ProtectionAsync(Ct);
         Assert.True(protection.UnderRoot(Path.Combine(shallow, "Copy", "S.one")));
+
+        // #337: a loose copy reported by its address counts when its local file exists; a notebook's section never does.
+        Assert.False(protection.UnderRoot($"https://d.docs.live.net/{Cid}/Exports/Copy/S.one"));
+        Directory.CreateDirectory(Path.Combine(shallow, "Copy"));
+        File.WriteAllText(Path.Combine(shallow, "Copy", "S.one"), string.Empty);
         Assert.True(protection.UnderRoot($"https://d.docs.live.net/{Cid}/Exports/Copy/S.one"));
+        File.WriteAllText(Path.Combine(shallow, "Copy", "Open Notebook.onetoc2"), string.Empty);
+        Assert.False((await access.ProtectionAsync(Ct)).UnderRoot($"https://d.docs.live.net/{Cid}/Exports/Copy/S.one"));
         var warning = Assert.Single(protection.Warnings);
         Assert.Equal(ToolWarnings.SettingsInvalid, warning.Code);
         Assert.Contains(shallow, warning.Message, StringComparison.Ordinal);
 
-        var guard = new ExportRootGuard(gateway, new FakeClock(), oneDrive: () => Folders);
-        Assert.Contains(OneDriveFolders.ShallowRootReason, await guard.ProblemAsync([shallow], Ct), StringComparison.Ordinal);
-        Assert.Contains(OneDriveFolders.ShallowRootReason, ExportRootGuard.Problem([shallow], NotebooksXml(), _ => false, Folders), StringComparison.Ordinal);
+        Assert.Contains(OneDriveFolders.ShallowRootReason, ShallowExportRoots.Problem([shallow], Folders), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -285,50 +290,16 @@ public sealed class OneDriveUrlProtectionTests : IDisposable
         Assert.True(rule.UnderRoot($"https://d.docs.live.net/{Cid}/Documents/C# Exports/X/S.one"));
     }
 
-    // --- The export-root guard (Q4 (i)) ---------------------------------------------------------------------------------
-
-    private static string NotebooksXml(params string[] paths) =>
-        $"<one:Notebooks {Ns}>" + string.Concat(paths.Select((p, i) => $"<one:Notebook name=\"N{i}\" ID=\"{{N{i}}}\" path=\"{p}\" />")) + "</one:Notebooks>";
-
-    [Fact]
-    public void Guard_AUrlNotebookUnderTheRoot_WithoutTheMarker_IsAProblem()
-    {
-        var problem = ExportRootGuard.Problem([ExportRoot], NotebooksXml(Url("Mine/")), _ => false, Folders);
-
-        Assert.NotNull(problem);
-        Assert.Contains("holds a notebook", problem, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Guard_AUrlNotebookUnderTheRoot_WhoseLocalFolderHoldsTheMarker_IsFine()
-    {
-        var marker = Path.Combine(ExportRoot, "Copy", ExportRootGuard.MarkerFileName);
-
-        Assert.Null(ExportRootGuard.Problem([ExportRoot], NotebooksXml(Url("Copy/", upperCid: true)), p => string.Equals(p, marker, StringComparison.OrdinalIgnoreCase), Folders));
-    }
-
-    [Fact]
-    public void Guard_ARootInsideAUrlNotebooksFolder_IsAProblem()
-    {
-        var problem = ExportRootGuard.Problem([ExportRoot], NotebooksXml($"https://d.docs.live.net/{Cid}/Documents/"), _ => false, Folders);
-
-        Assert.NotNull(problem);
-        Assert.Contains("inside", problem, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Guard_AUrlNotebookElsewhereInTheSameOneDrive_IsFine()
-    {
-        Assert.Null(ExportRootGuard.Problem([ExportRoot], NotebooksXml($"https://d.docs.live.net/{Cid}/Documents/Work notes/"), _ => false, Folders));
-    }
-
     private Protection Rule() => new([ExportRoot], oneDrive: Folders);
 
     private SettingsStore Settings()
     {
         Directory.CreateDirectory(ExportRoot);
         TestSettings.SetExportRoots(temp.Combine("settings.json"), ExportRoot);
-        return new SettingsStore(temp.Combine("settings.json"), temp.Combine("journal"));
+
+        // #337 (Phill, 2026-12-10): an export folder protects only loose copies now, so the notebook-by-URL rule these tests
+        // pin is the folder rule's, which the opened-copies folder keeps: it is the root here too.
+        return new SettingsStore(temp.Combine("settings.json"), temp.Combine("journal"), ExportRoot);
     }
 
     private async Task<ModelContextProtocol.Protocol.CallToolResult> Hierarchy(SettingsStore store, string start, HierarchyScope scope)

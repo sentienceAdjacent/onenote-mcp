@@ -375,7 +375,7 @@ internal sealed class VaultHarness : IDisposable
 {
     private readonly TempDirectory temp = new();
 
-    public VaultHarness(bool locked = false, int inlineMaxChars = 100_000, bool byPath = false, bool guard = false, bool prime = true)
+    public VaultHarness(bool locked = false, int inlineMaxChars = 100_000, bool byPath = false, bool prime = true)
     {
         Gateway = new VaultGateway(locked, byPath);
         SettingsPath = temp.Combine("settings.json");
@@ -387,7 +387,7 @@ internal sealed class VaultHarness : IDisposable
 
         Settings = new SettingsStore(SettingsPath, temp.Combine("journal"));
         Writer = new SettingsWriter(Settings, Clock);
-        Access = new ReadAccess(Gateway, Settings.Read, Writer, Clock, guard ? new ExportRootGuard(Gateway, Clock) : null);
+        Access = new ReadAccess(Gateway, Settings.Read, Writer, Clock);
         if (prime)
         {
             // A server that has read a valid settings.json once this run (entry 15, Q2: its roots then outlive an invalid file).

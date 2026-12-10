@@ -29,7 +29,7 @@ public sealed class OpenPackageProbes(ITestOutputHelper output)
 {
     public const string ScenarioName = "open-package-p1-p2";
 
-    /// <summary>The marker 3.8 writes into each folder it creates (<c>ExportRootGuard.MarkerFileName</c>).</summary>
+    /// <summary>The marker 3.8 writes into each folder it creates (<c>OpenedCopies.MarkerFileName</c>).</summary>
     private const string MarkerFile = ".onenote-mcp-opened";
 
     [Fact]

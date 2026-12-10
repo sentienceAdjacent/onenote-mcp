@@ -465,7 +465,7 @@ public sealed class DeletePageContentToolTests : IDisposable
 
         var error = Error(await Tool().DeletePageContent(PageId, G(40), cancellationToken: Ct), "ReadNotGranted");
 
-        Assert.Contains("export root or the backups folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("loose OneNote copy in an export folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
         Assert.Empty(gateway.PageCalls);
         await AssertRefusedAsync();
     }

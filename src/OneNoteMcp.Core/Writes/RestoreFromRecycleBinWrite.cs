@@ -89,11 +89,11 @@ public sealed class RestoreFromRecycleBinWrite : WriteOperation<MoveResult>
 
     /// <summary>What to do about a protected section sent elsewhere (AD-8).</summary>
     public const string ProtectedElsewhereUserAction =
-        "Leave parentId out: a protected section (password-protected, or under the opened-copies folder, an export root or the backups folder) goes back only to the place it was deleted from. If the user wants it elsewhere afterwards, they move it in OneNote.";
+        "Leave parentId out: a protected section (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder) goes back only to the place it was deleted from. If the user wants it elsewhere afterwards, they move it in OneNote.";
 
     /// <summary>What to do about a protected section whose place can't be found (AD-8).</summary>
     public const string ProtectedOrphanUserAction =
-        "Ask the user to restore it from the Recycle Bin in OneNote: a protected section (password-protected, or under the opened-copies folder, an export root or the backups folder) goes back only to the place it was deleted from, and the server can't find that place (no journal entry matches it, or that notebook or section group is gone).";
+        "Ask the user to restore it from the Recycle Bin in OneNote: a protected section (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder) goes back only to the place it was deleted from, and the server can't find that place (no journal entry matches it, or that notebook or section group is gone).";
 
     /// <summary>What to do about a page position the server refuses.</summary>
     public const string PagePositionUserAction =

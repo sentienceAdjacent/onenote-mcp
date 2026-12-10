@@ -42,7 +42,7 @@ public sealed record BroadAccess(IReadOnlyList<string> Withheld, IReadOnlyList<R
         IsWithheld(sectionId)
         || (sectionId.Length > 0 ? Granted.Any(g => string.Equals(g.SectionId, sectionId, StringComparison.Ordinal)) : Granted.Count > 0);
 
-    /// <summary>Warnings about the protection rule itself (entry 15: <c>settingsInvalid</c>, <c>exportRootHoldsNotebooks</c>), listed first.</summary>
+    /// <summary>Warnings about the protection rule itself (entry 15: <c>settingsInvalid</c>), listed first.</summary>
     public IReadOnlyList<ToolWarning> Extra { get; init; } = [];
 
     /// <summary>The withheld sections protected by their path alone (entry 15): their warnings say why.</summary>
@@ -65,8 +65,8 @@ public sealed record BroadAccess(IReadOnlyList<string> Withheld, IReadOnlyList<R
         var kinds = (marked, byPath) switch
         {
             (_, 0) => string.Create(CultureInfo.InvariantCulture, $"{marked} password-protected"),
-            (0, _) => string.Create(CultureInfo.InvariantCulture, $"{byPath} under an export root or the backups folder, so treated as password-protected"),
-            _ => string.Create(CultureInfo.InvariantCulture, $"{marked} password-protected and {byPath} under an export root or the backups folder, so treated as password-protected"),
+            (0, _) => string.Create(CultureInfo.InvariantCulture, $"{byPath} under the opened-copies or backups folder or loose OneNote copies in an export folder, so treated as password-protected"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"{marked} password-protected and {byPath} under the opened-copies or backups folder or loose OneNote copies in an export folder, so treated as password-protected"),
         };
         return string.Create(CultureInfo.InvariantCulture, $"{Withheld.Count} protected section(s) were left out ({kinds}): reading their pages needs the user's permission. meta.withheld lists their IDs (in a result too large for it, the stored list meta.withheldResultId names).");
     }

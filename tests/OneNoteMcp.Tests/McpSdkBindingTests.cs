@@ -113,8 +113,8 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
         var envelope = result.StructuredContent.Value;
         Assert.True(envelope.GetProperty("ok").GetBoolean());
         Assert.Equal(NotebooksXml, envelope.GetProperty("xml").GetString());
-        // The read, then the export-root guard's one read of the open notebooks (entry 15, Q1).
-        Assert.Equal([(string.Empty, HierarchyScope.Notebooks), (string.Empty, HierarchyScope.Notebooks)], gateway.Calls);
+        // The read alone: the export-root guard's extra read of the open notebooks is gone (#337).
+        Assert.Equal([(string.Empty, HierarchyScope.Notebooks)], gateway.Calls);
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     {
         await Client.CallToolAsync("get_hierarchy", new Dictionary<string, object?> { ["scope"] = "sections" }, cancellationToken: Ct);
 
-        Assert.Equal([(string.Empty, HierarchyScope.Sections), (string.Empty, HierarchyScope.Notebooks)], gateway.Calls);
+        Assert.Equal([(string.Empty, HierarchyScope.Sections)], gateway.Calls);
     }
 
     [Fact]

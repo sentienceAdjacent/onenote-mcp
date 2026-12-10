@@ -397,7 +397,7 @@ public sealed class SoftDeleteToolTests : IDisposable
 
         var error = Error(await Tool().DeleteHierarchyObject(PlansPageId, null, Ct), "NotSupported");
 
-        Assert.Contains("export root or the backups folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("loose OneNote copy in an export folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
         Assert.Empty(gateway.PageCalls);
         await AssertRefusedAsync();
     }

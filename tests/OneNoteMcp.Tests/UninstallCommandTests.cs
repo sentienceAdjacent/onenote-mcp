@@ -81,7 +81,7 @@ public sealed class UninstallCommandTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "Group", "Inner.one"), "x");
         if (marker)
         {
-            File.WriteAllText(Path.Combine(folder, OneNoteMcp.Core.Access.ExportRootGuard.MarkerFileName), string.Empty);
+            File.WriteAllText(Path.Combine(folder, OneNoteMcp.Core.Writes.OpenedCopies.MarkerFileName), string.Empty);
         }
 
         return folder;

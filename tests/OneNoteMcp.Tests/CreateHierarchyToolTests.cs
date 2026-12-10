@@ -898,6 +898,20 @@ public sealed class CreateHierarchyToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Notebook_AProposedFolderWithTildeOrAVariable_IsInvalidArgument_WithoutAsking()
+    {
+        // #337 (Phill, 2026-12-10): refused before anything else, never expanded.
+        var prompt = Location(NotebooksFolder);
+
+        Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, @"~\Notebooks", Ct), "InvalidArgument");
+        Error(await NotebookTool(prompt).CreateNotebook(NewNotebook, @"%USERPROFILE%\Notebooks", Ct), "InvalidArgument");
+
+        Assert.Empty(prompt.Questions);
+        Assert.Empty(gateway.CreateNotebookCalls);
+        Assert.Empty(holds);
+    }
+
+    [Fact]
     public async Task Notebook_AProposedFolderThatDoesntExist_StillAsksTheUser()
     {
         var missing = temp.Combine("missing");

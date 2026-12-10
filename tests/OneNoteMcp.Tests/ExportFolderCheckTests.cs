@@ -34,7 +34,6 @@ public sealed class ExportFolderCheckTests : IDisposable
     private static ExportFolderEnvironment Machine(
         Func<string, bool>? exists = null,
         Func<string, bool>? removable = null,
-        Func<string, NotebookScan>? scan = null,
         Func<string, bool>? insideNotebook = null,
         bool profiles = true) => new()
     {
@@ -45,11 +44,9 @@ public sealed class ExportFolderCheckTests : IDisposable
         Desktop = Profile + @"\Desktop",
         Documents = Profile + @"\Documents",
         DirectoryExists = exists ?? (_ => true),
-        FileExists = _ => false,
         LongPath = p => Aliases.FirstOrDefault(a => p.StartsWith(a.Key, StringComparison.OrdinalIgnoreCase)) is { Key: not null } a ? a.Value + p[a.Key.Length..] : p,
         IsRemovable = removable ?? (_ => false),
         InsideANotebookFolder = insideNotebook ?? (_ => false),
-        ScanForNotebooks = scan ?? (_ => NotebookScan.None),
     };
 
     private static readonly OneDriveFolders OneDrive = new([new OneDriveAccount(Profile + @"\OneDrive")]);
@@ -159,24 +156,19 @@ public sealed class ExportFolderCheckTests : IDisposable
         Assert.Equal(ExportFolderRefusal.Missing, Refusal(@"D:\Not there", Machine(exists: _ => false)));
 
     [Fact]
-    public void AFolderHoldingAnOpenNotebook_IsRefused()
+    public void AFolderInsideAnOpenNotebook_IsRefused_ButOneHoldingANotebookIsApprovable()
     {
+        // #337 (Phill, 2026-12-10): an export folder never protects a notebook, so holding one is fine; inside one isn't.
         var notebooks = $"<?xml version=\"1.0\"?>\n<one:Notebooks {Ns}><one:Notebook name=\"N\" ID=\"{{N}}{{1}}{{B0}}\" path=\"D:\\Shared\\Notes\" /></one:Notebooks>";
 
-        Assert.Equal(ExportFolderRefusal.Notebook, Refusal(@"D:\Shared", notebooks: notebooks));
+        Assert.Null(Refusal(@"D:\Shared", notebooks: notebooks));
+        Assert.Equal(ExportFolderRefusal.Notebook, Refusal(@"D:\Shared\Notes", notebooks: notebooks));
         Assert.Equal(ExportFolderRefusal.Notebook, Refusal(@"D:\Shared\Notes\Inside", notebooks: notebooks));
     }
 
     [Fact]
     public void AFolderInsideAClosedNotebook_IsRefused() =>
         Assert.Equal(ExportFolderRefusal.Notebook, Refusal(@"D:\Shared", Machine(insideNotebook: _ => true)));
-
-    [Theory]
-    [InlineData(NotebookScan.Found, ExportFolderRefusal.Notebook)]
-    [InlineData(NotebookScan.TooMany, ExportFolderRefusal.CantCheck)]
-    [InlineData(NotebookScan.Unreadable, ExportFolderRefusal.CantCheck)]
-    public void TheScanBelow_FindsAClosedNotebook_AndFailsClosed(NotebookScan scan, ExportFolderRefusal refusal) =>
-        Assert.Equal(refusal, Refusal(@"D:\Shared", Machine(scan: _ => scan)));
 
     [Fact]
     public void ARefusal_IsExportPathNotAllowed_NotRetryable_NamingTheCallersPathAndTheReason()
@@ -189,20 +181,19 @@ public sealed class ExportFolderCheckTests : IDisposable
         Assert.Contains(ExportFolders.Reason(ExportFolderRefusal.SystemFolder), error.Message, StringComparison.Ordinal);
     }
 
-    // --- The scan itself (Fable F3) --------------------------------------------------------------------------------------
+    // --- A closed notebook below (the live check, 2026-12-10) ------------------------------------------------------------
 
     [Fact]
-    public void TheScan_FindsATableOfContentsBelow_AndStopsAtItsDepth()
+    public void AFolderWithAClosedNotebookFolderInside_IsApprovable()
     {
-        var root = Directory.CreateDirectory(temp.Combine("scan")).FullName;
-        Assert.Equal(NotebookScan.None, ExportFolders.ScanForNotebooks(root));
+        // The desktop app's live check: Downloads held a closed notebook's folder (only its .onetoc2 left) one level down.
+        var downloads = Directory.CreateDirectory(temp.Combine(@"real\Downloads")).FullName;
+        var notebook = Directory.CreateDirectory(Path.Combine(downloads, "Old notebook")).FullName;
+        File.WriteAllText(Path.Combine(notebook, "Open Notebook.onetoc2"), string.Empty);
+        var machine = Machine(insideNotebook: NotebookFolders.InsideANotebookFolder, profiles: false) with { SystemFolders = [] };
 
-        var deep = Directory.CreateDirectory(Path.Combine(root, "a", "b", "Trip notebook")).FullName;
-        File.WriteAllText(Path.Combine(deep, "Open Notebook.ONETOC2"), string.Empty);
-        Assert.Equal(NotebookScan.Found, ExportFolders.ScanForNotebooks(root));
-
-        Directory.CreateDirectory(temp.Combine(@"scan2\1\2\3\4\5"));
-        Assert.Equal(NotebookScan.TooMany, ExportFolders.ScanForNotebooks(temp.Combine("scan2")));
+        Assert.Null(Refusal(downloads, machine));
+        Assert.Equal(ExportFolderRefusal.Notebook, Refusal(notebook, machine));
     }
 
     // --- The target (Fable F6) -------------------------------------------------------------------------------------------

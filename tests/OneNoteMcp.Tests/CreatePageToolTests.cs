@@ -1222,7 +1222,7 @@ public sealed class CreatePageToolTests : IDisposable
 
         Assert.Equal(CreatePageUseCase.ProtectedParentUserAction, error.GetProperty("userAction").GetString());
         Assert.Contains(LocketId, error.GetProperty("message").GetString(), StringComparison.Ordinal);
-        Assert.Contains("an export root", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("an export folder", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Empty(prompt.Order);
         AssertNoWrite();
         Assert.Empty(holds);

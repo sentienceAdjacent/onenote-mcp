@@ -157,6 +157,22 @@ public sealed class OpenNotebookToolTests
         Assert.Equal(id, otherLink.GetProperty("meta").GetProperty("objectId").GetString());
     }
 
+    [Theory]
+    [InlineData("$HOME/Notebooks/Notebook C")]
+    [InlineData(@"~\Notebooks\Notebook C")]
+    public async Task APathWithTildeOrAVariable_IsInvalidArgument_NothingRead(string path)
+    {
+        // #337 (Phill, 2026-12-10): refused before anything else, never expanded.
+        var gateway = Gateway();
+
+        var result = await Tool(gateway, Folders().Notebook(ClosedPath)).OpenNotebook(path, Ct);
+
+        Assert.True(result.IsError);
+        Assert.Equal("InvalidArgument", result.StructuredContent!.Value.GetProperty("error").GetProperty("code").GetString());
+        Assert.Empty(gateway.Calls);
+        Assert.Empty(gateway.OpenHierarchyCalls);
+    }
+
     [Fact]
     public void Names_NeverMatchesAUrl_AnotherServer_OrASiblingWithTheSamePrefix()
     {

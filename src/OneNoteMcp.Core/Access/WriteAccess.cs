@@ -58,7 +58,7 @@ public sealed class WriteAccess
     /// sits under <c>one:OpenSections</c>, where no write grant can apply (AD-6 grants are per notebook).
     /// </summary>
     public const string LooseSectionUserAction =
-        "Edit it in OneNote, or move the section into a notebook in OneNote and retry. Reading it works as for any section; a password-protected one, or one under an export root or the backups folder, needs a read grant.";
+        "Edit it in OneNote, or move the section into a notebook in OneNote and retry. Reading it works as for any section; a password-protected one, or one protected by its location (the opened-copies or backups folder, or a loose OneNote copy in an export folder), needs a read grant.";
 
     /// <summary>
     /// Step 1 for a write to <paramref name="objectId"/> (a section, for <c>create_page</c>). Throws

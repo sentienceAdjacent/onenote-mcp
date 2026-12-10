@@ -1171,7 +1171,7 @@ public sealed class UpdatePageContentToolTests : IDisposable
         Assert.Equal(ErrorCode.ReadNotGranted, ex.Code);
         Assert.Equal(UpdatePageContentWrite.ReadFirstUserAction, ex.UserAction);
         Assert.Contains(ProtectedId, ex.Message, StringComparison.Ordinal);
-        Assert.Contains("an export root", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("an export folder", ex.Message, StringComparison.Ordinal);
         Assert.Empty(gateway.PageCalls);
         Assert.Empty(prompt.Order);
         await AssertRefusedAsync();
@@ -1322,6 +1322,38 @@ public sealed class UpdatePageContentToolTests : IDisposable
 
         Assert.Single(prompt.FileQuestions);
         await AssertRefusedAsync();
+    }
+
+    [Theory]
+    [InlineData(@"~\a.txt")]
+    [InlineData(@"%USERPROFILE%\a.txt")]
+    [InlineData(@"$env:USERPROFILE\a.txt")]
+    [InlineData("$HOME/a.txt")]
+    public async Task ANewPathWithTildeOrAVariable_IsInvalidArgument_AskingTheUser_WithNoDialog(string path)
+    {
+        // #337 (Phill, 2026-12-10): never expanded, never guessed.
+        var prompt = new FakePrompt(new GrantPromptResult(GrantPromptStatus.Accepted));
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, Sent(FileOutline(path)), null, null, Ct));
+
+        Assert.Equal(ErrorCode.InvalidArgument, ex.Code);
+        Assert.False(ex.Retryable);
+        Assert.StartsWith("This path uses '~' or an environment variable", ex.UserAction, StringComparison.Ordinal);
+        Assert.Empty(prompt.Order);
+        await AssertRefusedAsync();
+    }
+
+    [Fact]
+    public async Task APathWithAVariableAlreadyOnThePage_ResentUnchanged_IsNotRefused()
+    {
+        // #337: only paths new against the read are checked, so a page holding one can be written back.
+        var path = temp.Combine("%TEMP%");
+        gateway.Pages[PageId] = WithFile(Read, path);
+        var prompt = new FakePrompt();
+
+        await UseCase().ExecuteAsync(new ToolCallContext("c", Prompt: prompt), PageId, Sent(OutlineOf(WithFile(Read, path), 40)), null, null, Ct);
+
+        Assert.Single(gateway.UpdateCalls);
     }
 
     [Fact]

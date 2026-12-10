@@ -709,7 +709,7 @@ public sealed class PermanentDeleteToolTests : IDisposable
 
         var error = Error(await RunAsync(TreeId, null, prompt), "NotSupported");
 
-        Assert.Contains("export root or the backups folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("loose OneNote copy in an export folder", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
         Assert.Empty(prompt.Order);
         AssertNothingWritten();
     }

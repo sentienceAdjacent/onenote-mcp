@@ -8,9 +8,18 @@ namespace OneNoteMcp.Core.Access;
 
 /// <summary>
 /// AD-21 "What's protected" for one call (entry 15): a section is protected when OneNote marks it <c>encrypted</c>, or when
-/// its <c>path</c> (or, where the XML shows it, its notebook's) lies under a protected root: each <c>exportRoots</c> entry
-/// and the journal's <c>backups</c> folder. An opened backup, export or package carries no trustworthy marker, so its
-/// location decides (epic 3 Q11, H1). Every check that decides "protected", for reads, writes and journal snapshots alike
+/// its <c>path</c> (or, where the XML shows it, its notebook's) lies under a protected root: the journal's <c>backups</c>
+/// folder, the opened-copies folder and the old locations kept after the move. An opened backup or package carries no
+/// trustworthy marker, so its location decides (epic 3 Q11, H1).
+/// <para>
+/// #337 (Phill, 2026-12-10): an export folder (<see cref="ExportRoots"/>: every <c>exportRoots</c> entry, the default, and the
+/// folders approved from the chat and since revoked) protects only <b>loose</b> OneNote copies: a <c>.one</c> or <c>.onepkg</c>
+/// path under it, by the same prefix test as the roots (<see cref="PathUnder"/>: canonical and plain forms, segment
+/// boundary, ignoring case), whose folder is part of no notebook (neither it nor a folder above it holds a <c>.onetoc2</c>).
+/// A section of a real notebook, in a section group's subfolder too, is never protected by an export folder, and a
+/// notebook's own path never is. A web address
+/// counts only when it maps back to a local file (through the root's tail, or its OneDrive account) that exists and is loose.
+/// </para> Every check that decides "protected", for reads, writes and journal snapshots alike
 /// (Phill, 2026-11-17, 3.8 Q4), goes through this one value; the Xml layer takes <see cref="UnderRoot"/> as a required test.
 /// <see cref="Warnings"/> carries what the rule ran on, when the reader should know (an invalid <c>settings.json</c>, an
 /// export root that holds the user's notebooks).
@@ -28,31 +37,59 @@ public sealed class Protection
 {
     /// <summary>Appended to a refusal's message when the section is protected by its path only, so the caller learns why.</summary>
     public const string ByPathReason =
-        " It is under the opened-copies folder, an export root or the backups folder, so it is treated as password-protected.";
+        " It is under the opened-copies folder or the backups folder, or is a loose OneNote copy in an export folder, so it is treated as password-protected.";
 
     /// <param name="roots">The protected roots; an empty list leaves the marker as the only rule.</param>
     /// <param name="warnings">Warnings about the roots themselves, attached to reads.</param>
     /// <param name="oneDrive">The OneDrive folders on this machine; null for <see cref="OneDriveFolders.None"/>.</param>
-    public Protection(IEnumerable<string> roots, IReadOnlyList<ToolWarning>? warnings = null, OneDriveFolders? oneDrive = null)
+    /// <param name="exportRoots">The export folders, which protect loose OneNote copies only (#337); null for none.</param>
+    /// <param name="holdsNotebookToc">
+    /// Whether a folder is part of a notebook: it, or a folder above it, holds a <c>.onetoc2</c> (so a section in a section
+    /// group's or the recycle bin's subfolder counts too); <see cref="NotebookFolders.InsideANotebookFolder"/> when null (a
+    /// seam for tests).
+    /// </param>
+    /// <param name="fileExists">Whether a file exists, for a web address mapped back to a local copy; the file system when null.</param>
+    public Protection(
+        IEnumerable<string> roots,
+        IReadOnlyList<ToolWarning>? warnings = null,
+        OneDriveFolders? oneDrive = null,
+        IEnumerable<string>? exportRoots = null,
+        Func<string, bool>? holdsNotebookToc = null,
+        Func<string, bool>? fileExists = null)
     {
         ArgumentNullException.ThrowIfNull(roots);
         Roots = [.. roots.Where(r => !string.IsNullOrWhiteSpace(r))];
+        ExportRoots = [.. (exportRoots ?? []).Where(r => !string.IsNullOrWhiteSpace(r))];
         Warnings = warnings ?? [];
         OneDrive = oneDrive ?? OneDriveFolders.None;
+        this.holdsNotebookToc = holdsNotebookToc ?? NotebookFolders.InsideANotebookFolder;
+        this.fileExists = fileExists ?? File.Exists;
 
         // Made canonical once here, not once per section (a broad read tests every section of every notebook).
         var forms = Roots.Select(r => (Root: r, Prefixes: PathUnder.Prefixes(r))).ToList();
         prefixes = [.. forms.SelectMany(f => f.Prefixes).Distinct(StringComparer.OrdinalIgnoreCase)];
         tails = Tails(forms, OneDrive);
+        var exportForms = ExportRoots.Select(r => (Root: r, Prefixes: PathUnder.Prefixes(r))).ToList();
+        exportPrefixes = [.. exportForms.SelectMany(f => f.Prefixes).Distinct(StringComparer.OrdinalIgnoreCase)];
+        exportTails = Tails(exportForms, OneDrive);
     }
 
     private readonly IReadOnlyList<string> prefixes;
     private readonly IReadOnlyList<(string Root, IReadOnlyList<string> Tail)> tails;
+    private readonly IReadOnlyList<string> exportPrefixes;
+    private readonly IReadOnlyList<(string Root, IReadOnlyList<string> Tail)> exportTails;
+    private readonly Func<string, bool> holdsNotebookToc;
+    private readonly Func<string, bool> fileExists;
+    private readonly Dictionary<string, bool> notebookFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock notebookFoldersGate = new();
 
-    /// <summary>The protected roots: the export roots, then the journal's <c>backups</c> folder.</summary>
+    /// <summary>The roots that protect everything under them: the journal's <c>backups</c> folder, the opened-copies folder, the old locations.</summary>
     public IReadOnlyList<string> Roots { get; }
 
-    /// <summary>Warnings about the roots this value was built from (<c>settingsInvalid</c>, <c>exportRootHoldsNotebooks</c>).</summary>
+    /// <summary>The export folders, which protect only loose <c>.one</c> and <c>.onepkg</c> copies under them (#337).</summary>
+    public IReadOnlyList<string> ExportRoots { get; }
+
+    /// <summary>Warnings about the roots this value was built from (<c>settingsInvalid</c>).</summary>
     public IReadOnlyList<ToolWarning> Warnings { get; }
 
     /// <summary>The OneDrive folders this rule was built with, so a copy with more warnings keeps them.</summary>
@@ -63,7 +100,9 @@ public sealed class Protection
     /// whose tail it holds (the root plus the segments after the tail), or null when it is under no root's tail or the
     /// result would leave the root.
     /// </summary>
-    public string? LocalPathOfUrl(string? url)
+    public string? LocalPathOfUrl(string? url) => LocalPathOfUrl(url, tails);
+
+    private static string? LocalPathOfUrl(string? url, IReadOnlyList<(string Root, IReadOnlyList<string> Tail)> tails)
     {
         foreach (var segments in UrlPath.Readings(url))
         {
@@ -80,17 +119,27 @@ public sealed class Protection
     }
 
     /// <summary>Copies this rule with <paramref name="warnings"/> in place of its own.</summary>
-    public Protection WithWarnings(IReadOnlyList<ToolWarning> warnings) => new(Roots, warnings, OneDrive);
+    public Protection WithWarnings(IReadOnlyList<ToolWarning> warnings) => new(Roots, warnings, OneDrive, ExportRoots, holdsNotebookToc, fileExists);
 
     /// <summary>
-    /// The roots <paramref name="settings"/> names: its export roots, the export folders approved from the chat and since
-    /// revoked or removed (#337, Fable F1: they keep protecting the copies already there), its journal's <c>backups</c> folder,
-    /// and the opened-copies folder (story 3.8 Q3); then the old locations kept after the move (AD-10, AD-21; <see cref="LegacyRoots"/>).
+    /// The roots <paramref name="settings"/> names that protect everything under them: its journal's <c>backups</c> folder and
+    /// the opened-copies folder (story 3.8 Q3); then the old locations kept after the move (AD-10, AD-21; <see cref="LegacyRoots"/>).
     /// </summary>
     public static IReadOnlyList<string> RootsOf(SettingsSnapshot settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return [.. settings.ExportRoots.Paths, .. settings.ExportRoots.RetiredFolders, Path.Combine(settings.Journal.Path, JournalFiles.BackupsFolderName), settings.OpenedCopies, .. LegacyRoots(settings)];
+        return [Path.Combine(settings.Journal.Path, JournalFiles.BackupsFolderName), settings.OpenedCopies, .. LegacyRoots(settings)];
+    }
+
+    /// <summary>
+    /// The export folders <paramref name="settings"/> names, which protect loose OneNote copies only (#337): its export roots
+    /// (the default included) and the folders approved from the chat and since revoked or removed (Fable F1: they keep
+    /// protecting the copies already there).
+    /// </summary>
+    public static IReadOnlyList<string> ExportRootsOf(SettingsSnapshot settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return [.. settings.ExportRoots.Paths, .. settings.ExportRoots.RetiredFolders];
     }
 
     /// <summary>
@@ -111,12 +160,70 @@ public sealed class Protection
     }
 
     /// <summary>The rule on <paramref name="settings"/>'s roots and the OneDrive folders <paramref name="oneDrive"/>, as the grant CLI and other one-off readers build it.</summary>
-    public static Protection From(SettingsSnapshot settings, OneDriveFolders? oneDrive = null) => new(RootsOf(settings), oneDrive: oneDrive);
+    public static Protection From(SettingsSnapshot settings, OneDriveFolders? oneDrive = null) => new(RootsOf(settings), oneDrive: oneDrive, exportRoots: ExportRootsOf(settings));
 
-    /// <summary>True when <paramref name="path"/> lies under a protected root: a local path by <see cref="PathUnder"/>, a web address by a root's tail (backlog 13).</summary>
+    /// <summary>
+    /// True when <paramref name="path"/> is protected by its location: under a protected root (a local path by
+    /// <see cref="PathUnder"/>, a web address by a root's tail, backlog 13), or a loose OneNote copy in an export folder (#337).
+    /// </summary>
     public bool UnderRoot(string? path) =>
         PathUnder.IsUnderPrefixes(path, prefixes)
-        || (tails.Count > 0 && UrlPath.Readings(path).Any(segments => tails.Any(t => UrlPath.IndexOfTail(segments, t.Tail) >= 0)));
+        || (tails.Count > 0 && UrlPath.Readings(path).Any(segments => tails.Any(t => UrlPath.IndexOfTail(segments, t.Tail) >= 0)))
+        || LooseCopyInAnExportFolder(path);
+
+    /// <summary>
+    /// #337: a <c>.one</c> or <c>.onepkg</c> path under an export folder whose folder is part of no notebook. A web address
+    /// is mapped back to its local file (by the export folder's tail, else its OneDrive account), which must exist.
+    /// </summary>
+    public bool LooseCopyInAnExportFolder(string? path)
+    {
+        if (exportPrefixes.Count == 0 || string.IsNullOrWhiteSpace(path) || !IsCopyFile(path))
+        {
+            return false;
+        }
+
+        if (PathUnder.IsUnderPrefixes(path, exportPrefixes))
+        {
+            return Loose(path);
+        }
+
+        if (exportTails.Count == 0 || !UrlPath.Readings(path).Any(segments => exportTails.Any(t => UrlPath.IndexOfTail(segments, t.Tail) >= 0)))
+        {
+            return false;
+        }
+
+        var local = LocalPathOfUrl(path, exportTails) ?? OneDrive.LocalPathOf(path);
+        return local is not null && PathUnder.IsUnderPrefixes(local, exportPrefixes) && fileExists(local) && Loose(local);
+    }
+
+    /// <summary>The file extensions of a OneNote copy an export folder protects: a section file and a package.</summary>
+    public static bool IsCopyFile(string path) =>
+        path.TrimEnd('/', '\\').EndsWith(".one", StringComparison.OrdinalIgnoreCase)
+        || path.TrimEnd('/', '\\').EndsWith(".onepkg", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the local file <paramref name="path"/>'s folder is part of no notebook: neither it nor a folder above it holds a
+    /// <c>.onetoc2</c> (a section group's subfolder, or <c>OneNote_RecycleBin</c>, is still the notebook's). Each folder read
+    /// once per rule.
+    /// </summary>
+    private bool Loose(string path)
+    {
+        if (Path.GetDirectoryName(path) is not { Length: > 0 } folder)
+        {
+            return true;
+        }
+
+        lock (notebookFoldersGate)
+        {
+            if (!notebookFolders.TryGetValue(folder, out var notebook))
+            {
+                notebook = holdsNotebookToc(folder);
+                notebookFolders[folder] = notebook;
+            }
+
+            return !notebook;
+        }
+    }
 
     /// <summary>Each root's tails (see the class remarks), with the root's plain full path to map a URL back to.</summary>
     private static List<(string Root, IReadOnlyList<string> Tail)> Tails(IReadOnlyList<(string Root, IReadOnlyList<string> Prefixes)> roots, OneDriveFolders oneDrive)
@@ -192,8 +299,9 @@ public sealed class Protection
 
     /// <summary>
     /// How a refusal says a section is protected: "is password-protected" for a marked one, and for one protected by its
-    /// path alone, "is under the opened-copies folder, an export root or the backups folder, so it is treated as password-protected" (entry 15).
+    /// path alone, "is under the opened-copies folder or the backups folder, or is a loose OneNote copy in an export folder, so
+    /// it is treated as password-protected" (entry 15; #337).
     /// </summary>
     public static string Phrase(bool marked) =>
-        marked ? "is password-protected" : "is under the opened-copies folder, an export root or the backups folder, so it is treated as password-protected";
+        marked ? "is password-protected" : "is under the opened-copies folder or the backups folder, or is a loose OneNote copy in an export folder, so it is treated as password-protected";
 }

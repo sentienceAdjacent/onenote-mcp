@@ -42,9 +42,9 @@ public static class ToolWarnings
     public const string SettingsInvalid = "settingsInvalid";
 
     /// <summary>
-    /// Entry 15 (Phill, 2026-11-17, Q1): an <c>exportRoots</c> entry holds a notebook of the user's, or sits inside one, so
-    /// that notebook's sections count as password-protected (AD-21, protected by path). The read went on; writes fail with
-    /// <c>SettingsInvalid</c> until the user changes the setting. The message names the root (the user's own setting).
+    /// Entry 15 (Phill, 2026-11-17, Q1): an <c>exportRoots</c> entry held a notebook of the user's, or sat inside one. No longer
+    /// emitted (#337, Phill, 2026-12-10): an export folder never protects a notebook, so there is nothing to warn about. Kept
+    /// so the name stays reserved.
     /// </summary>
     public const string ExportRootHoldsNotebooks = "exportRootHoldsNotebooks";
 

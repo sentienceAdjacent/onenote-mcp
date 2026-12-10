@@ -108,7 +108,7 @@ public sealed class PublishUseCase : IUseCase
 
     /// <summary>What to do when a notebook package holds a section protected by its location alone, with no read grant (3.15 Q3; backlog 14).</summary>
     public const string ReadFirstNotebookUserAction =
-        "Packing this notebook needs a read grant for each of its sections protected by their location (under an export root, the "
+        "Packing this notebook needs a read grant for each of its sections protected by their location (the notebook is under the "
         + "opened-copies folder or the backups folder), held when the call starts: its package would hold them unencrypted. Read each "
         + "such section with get_hierarchy (startNodeId = the section, scope pages), which asks the user for the grant, then call "
         + "publish again. Never run the grant command yourself.";
@@ -175,6 +175,9 @@ public sealed class PublishUseCase : IUseCase
     public async Task<ToolSuccess> ExecuteAsync(ToolCallContext context, string objectId, string path, ExportFormat format, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        // #337 (Phill, 2026-12-10): '~' and environment variables are refused before anything else: never expanded, never guessed.
+        FilePathText.Refuse(path, "path", "nothing was exported");
         var write = new PublishTarget(this, objectId ?? string.Empty, path ?? string.Empty, format, readAccess.Now());
         var warnings = await pipeline.RunAsync(context, write, ct).ConfigureAwait(false);
         return new ToolSuccess(null, new ToolMeta(context.CorrelationId, ObjectId: objectId, OutputPath: write.OutputPath), warnings);
@@ -295,6 +298,9 @@ public sealed class PublishUseCase : IUseCase
             snapshot.EnsureWritable();
             var located = ExportTarget.Classify(path, snapshot.ExportRoots, format);
 
+            // #337: a .one or .onepkg copy never goes into a notebook's folder, inside the export folders or not.
+            ExportTarget.RefuseANotebookFolder(path, located.Target, format);
+
             // AD-21 Exports: a locked section first, from its own attributes (backlog 14, Phill 2026-11-19: publish is an
             // exception to AD-21's grant-before-lock order), then the section's read grant, held now, never prompted.
             // A notebook package needs none (H1), and its locked sections were refused above.
@@ -370,6 +376,7 @@ public sealed class PublishUseCase : IUseCase
 
             // The path again, under the lock: still inside a root, still the same file, still nothing there.
             var again = ExportTarget.Resolve(path, snapshot!.ExportRoots, format);
+            ExportTarget.RefuseANotebookFolder(path, again, format);
             if (!string.Equals(again, target, StringComparison.OrdinalIgnoreCase))
             {
                 throw new OneNoteException(

@@ -156,6 +156,9 @@ public sealed class CreateHierarchyUseCase : IUseCase
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        // #337 (Phill, 2026-12-10): '~' and environment variables are refused before anything else: never expanded, never guessed.
+        FilePathText.Refuse(folder, "folder", "nothing was created");
+
         // Step 1, before the lock and outside the deadline: the name, settings writable (the auto-grant must be savable),
         // the proposed folder, then the user's choice of location.
         if (SectionFileNames.NameProblem(name) is { } problem)

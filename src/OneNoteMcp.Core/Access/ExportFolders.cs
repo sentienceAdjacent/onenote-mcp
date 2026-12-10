@@ -13,11 +13,6 @@ namespace OneNoteMcp.Core.Access;
 /// </summary>
 public static class ExportFolders
 {
-    /// <summary>How deep below the folder the notebook scan looks, and how many folders it lists before it fails closed (Fable F3).</summary>
-    public const int ScanDepth = 4;
-
-    public const int ScanFolderLimit = 2000;
-
     /// <summary>What to do about a folder that can never be approved from the chat.</summary>
     public const string RefusedUserAction =
         "Export under an existing export folder (a file name alone lands in the first one), or ask the user which other folder to use. "
@@ -53,9 +48,8 @@ public static class ExportFolders
 
     /// <summary>
     /// The rules that depend on <c>settings.json</c> and OneNote's open notebooks, run again inside the settings lock on the
-    /// file as it is then (Fable F5): OneNoteMcp's own folders, a top-level OneDrive folder, and a folder holding an open
-    /// notebook or inside one. The file-system rules (the notebook scan included) ran before the lock, so the lock is held
-    /// briefly (the review of #337). Throws the refusal.
+    /// file as it is then (Fable F5): OneNoteMcp's own folders, a top-level OneDrive folder, and a folder inside an open
+    /// notebook. The file-system rules ran before the lock, so the lock is held briefly (the review of #337). Throws the refusal.
     /// </summary>
     public static void RecheckInLock(ExportFolderCandidate candidate, SettingsSnapshot settings, string notebooksXml, OneDriveFolders oneDrive, ExportFolderEnvironment environment)
     {
@@ -66,7 +60,7 @@ public static class ExportFolders
         var forms = Forms(candidate);
         ExportFolderRefusal? refusal = OwnFolders(settings).Any(own => Related(forms, own)) ? ExportFolderRefusal.OwnFolder
             : forms.Any(f => oneDrive.ShallowRoot(f) is not null) ? ExportFolderRefusal.TopLevelOneDrive
-            : XmlReads.Readable(() => ExportRootGuard.Problem([candidate.Folder, candidate.PlainFolder], notebooksXml, environment.FileExists, oneDrive), "GetHierarchy") is not null ? ExportFolderRefusal.Notebook
+            : InsideAnOpenNotebook(forms, notebooksXml, oneDrive) ? ExportFolderRefusal.Notebook
             : null;
         if (refusal is { } found)
         {
@@ -145,20 +139,33 @@ public static class ExportFolders
             return ExportFolderRefusal.TopLevelOneDrive;
         }
 
-        // Entry 15: a root that holds an open notebook, or lies inside one, would make that notebook protected and every write
-        // fail. A closed notebook is found by its table of contents, above the folder or below it (Fable F3).
-        if (XmlReads.Readable(() => ExportRootGuard.Problem([candidate.Folder, candidate.PlainFolder], notebooksXml, environment.FileExists, oneDrive), "GetHierarchy") is not null
-            || environment.InsideANotebookFolder(candidate.Folder))
+        // #337 (Phill, 2026-12-10): a folder inside a notebook's folder, open or closed, is never an export folder: a .one
+        // exported there could become a section of that notebook, a write no grant covered. A folder that merely holds a
+        // notebook further down is fine now: an export folder never protects a notebook (the loose-copy rule).
+        if (InsideAnOpenNotebook(forms, notebooksXml, oneDrive) || forms.Any(environment.InsideANotebookFolder))
         {
             return ExportFolderRefusal.Notebook;
         }
 
-        return environment.ScanForNotebooks(candidate.Folder) switch
+        return null;
+    }
+
+    /// <summary>
+    /// True when one of <paramref name="forms"/> is an open notebook's folder or lies inside one: the notebook's local path, or
+    /// for a web address the local folder it maps back to through its OneDrive account.
+    /// </summary>
+    private static bool InsideAnOpenNotebook(IReadOnlyList<string> forms, string notebooksXml, OneDriveFolders oneDrive)
+    {
+        foreach (var path in XmlReads.Readable(() => HierarchyNode.Notebooks(notebooksXml), "GetHierarchy").Select(n => n.Path))
         {
-            NotebookScan.None => null,
-            NotebookScan.Found => ExportFolderRefusal.Notebook,
-            _ => ExportFolderRefusal.CantCheck,
-        };
+            var local = PathUnder.Full(path) ?? oneDrive.LocalPathOf(path);
+            if (local is not null && forms.Any(f => SameFolder(f, local) || Below(f, local)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The refusal of <paramref name="raw"/>'s folder for <paramref name="refusal"/>.</summary>
@@ -184,8 +191,8 @@ public static class ExportFolders
         ExportFolderRefusal.OtherProfile => "inside another user's profile, or a shared one such as Public",
         ExportFolderRefusal.OwnFolder => "a folder OneNoteMcp keeps for itself, or a folder above or inside one",
         ExportFolderRefusal.TopLevelOneDrive => "a top-level OneDrive folder; pick a folder inside it",
-        ExportFolderRefusal.Notebook => "a folder that holds one of the user's notebooks, or is inside one",
-        _ => "a folder whose subfolders can't all be checked for notebooks (too many, or some can't be read)",
+        ExportFolderRefusal.Notebook => "a notebook's folder, or inside one",
+        _ => "a folder whose full name can't be read",
     };
 
     /// <summary>The folder's plain, canonical and long forms, each a full path.</summary>
@@ -218,67 +225,6 @@ public static class ExportFolders
         : SameFolder(folder, environment.Desktop) ? "Desktop"
         : SameFolder(folder, environment.Documents) ? "Documents"
         : null;
-
-    /// <summary>
-    /// Fable F3: looks for a notebook's table of contents (<c>*.onetoc2</c>) in the folders below <paramref name="folder"/>, at
-    /// most <see cref="ScanDepth"/> levels down and <see cref="ScanFolderLimit"/> folders in all. A folder it can't list, or
-    /// reaching a limit, fails closed.
-    /// </summary>
-    public static NotebookScan ScanForNotebooks(string folder)
-    {
-        ArgumentNullException.ThrowIfNull(folder);
-        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = false };
-        var queue = new Queue<(string Path, int Depth)>();
-        queue.Enqueue((folder, 0));
-        var seen = 0;
-        try
-        {
-            while (queue.Count > 0)
-            {
-                var (path, depth) = queue.Dequeue();
-                if (++seen > ScanFolderLimit)
-                {
-                    return NotebookScan.TooMany;
-                }
-
-                if (Directory.EnumerateFiles(path, NotebookFolders.NotebookTocPattern, new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, MatchCasing = MatchCasing.CaseInsensitive }).Any())
-                {
-                    return NotebookScan.Found;
-                }
-
-                var children = Directory.EnumerateDirectories(path, "*", options);
-                if (depth >= ScanDepth)
-                {
-                    if (children.Any())
-                    {
-                        return NotebookScan.TooMany;
-                    }
-
-                    continue;
-                }
-
-                foreach (var child in children)
-                {
-                    queue.Enqueue((child, depth + 1));
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            return NotebookScan.Unreadable;
-        }
-
-        return NotebookScan.None;
-    }
-}
-
-/// <summary>What <see cref="ExportFolders.ScanForNotebooks"/> found.</summary>
-public enum NotebookScan
-{
-    None,
-    Found,
-    TooMany,
-    Unreadable,
 }
 
 /// <summary>Why a folder can't be approved from the chat (#337).</summary>
@@ -327,16 +273,12 @@ public sealed record ExportFolderEnvironment
 
     public Func<string, bool> DirectoryExists { get; init; } = Directory.Exists;
 
-    public Func<string, bool> FileExists { get; init; } = File.Exists;
-
     /// <summary>The folder's long form (8.3 names expanded), or null when it can't be read.</summary>
     public Func<string, string?> LongPath { get; init; } = KnownFolderPaths.LongPath;
 
     public Func<string, bool> IsRemovable { get; init; } = KnownFolderPaths.IsRemovable;
 
     public Func<string, bool> InsideANotebookFolder { get; init; } = NotebookFolders.InsideANotebookFolder;
-
-    public Func<string, NotebookScan> ScanForNotebooks { get; init; } = ExportFolders.ScanForNotebooks;
 
     /// <summary>This user's folders on this machine.</summary>
     public static ExportFolderEnvironment ForThisMachine()

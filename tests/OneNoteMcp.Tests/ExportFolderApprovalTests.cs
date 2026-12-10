@@ -98,12 +98,11 @@ public sealed class ExportFolderApprovalTests : IDisposable
 
     private PublishUseCase UseCase(ExportFolderApproval? approval = null, bool guard = false)
     {
-        var rootGuard = guard ? new ExportRootGuard(gateway, clock) : null;
         return new PublishUseCase(
             gateway,
-            new ReadAccess(gateway, Store.Read, Writer, clock, rootGuard),
+            new ReadAccess(gateway, Store.Read, Writer, clock),
             Store.Read,
-            new WritePipeline(writeLock, gateway, null, Store.Read, TimeProvider.System, guard: rootGuard),
+            new WritePipeline(writeLock, gateway, null, Store.Read, TimeProvider.System, oneDrive: guard ? () => OneDriveFolders.None : null),
             TimeProvider.System,
             TimeSpan.FromMilliseconds(10),
             approval ?? Approval());
@@ -178,7 +177,7 @@ public sealed class ExportFolderApprovalTests : IDisposable
 
         var snapshot = Store.Read();
         Assert.Equal([ExportRoots.DefaultPath(), CanonicalApproved, other], snapshot.ExportRoots.Paths);
-        Assert.Contains(ExportRoots.DefaultPath(), Protection.RootsOf(snapshot));
+        Assert.Contains(ExportRoots.DefaultPath(), Protection.ExportRootsOf(snapshot));
     }
 
     [Fact]
@@ -290,7 +289,7 @@ public sealed class ExportFolderApprovalTests : IDisposable
     public async Task ANotebookOpenedUnderTheFolderWhileTheUserDecides_RefusesTheApproval()
     {
         // Fable F5: the open notebooks are read again after the answer, and the folder checked inside the settings lock.
-        var prompt = new ScriptedPrompt(GrantPromptStatus.Accepted, () => OpenNotebooks(Path.Combine(Approved, "Mine")));
+        var prompt = new ScriptedPrompt(GrantPromptStatus.Accepted, () => OpenNotebooks(Approved));
 
         var error = await RefusedAsync(PageId, Path.Combine(Approved, "x.pdf"), prompt);
 
@@ -371,7 +370,7 @@ public sealed class ExportFolderApprovalTests : IDisposable
         var asker = Process(AskerId, ConnectionRole.Asker);
         var answerer = Process(AnswererId, ConnectionRole.Answerer);
         var pending = await RefusedAsync(PageId, Path.Combine(Approved, "x.pdf"), new FormGrantPrompt(asker, "publish"));
-        OpenNotebooks(Path.Combine(Approved, "Mine"));
+        OpenNotebooks(Approved);
 
         var error = await Assert.ThrowsAnyAsync<OneNoteException>(() => answerer.AnswerAsync(pending.PermissionRequestId!, allow: true, lifetime: null, Ct));
 
@@ -400,7 +399,7 @@ public sealed class ExportFolderApprovalTests : IDisposable
         Assert.Equal([Root], snapshot.ExportRoots.Paths);
         Assert.Empty(snapshot.ExportRoots.ChatFolders);
         Assert.Equal([CanonicalApproved], snapshot.ExportRoots.RetiredFolders);
-        Assert.Contains(CanonicalApproved, Protection.RootsOf(snapshot));
+        Assert.Contains(CanonicalApproved, Protection.ExportRootsOf(snapshot));
         listed = (await new ListGrantsUseCase(gateway, Store.Read, clock).ExecuteAsync(new ToolCallContext("t"), Ct)).Meta.Grants!;
         Assert.DoesNotContain(listed, g => g.Kind == ListGrantsUseCase.ExportFolderKind);
     }
@@ -414,28 +413,19 @@ public sealed class ExportFolderApprovalTests : IDisposable
     }
 
     [Fact]
-    public async Task ARevokedFolderThatNowHoldsANotebook_DoesntBlockWrites()
+    public async Task AnApprovedFolderThatNowHoldsANotebook_DoesntBlockWrites_NorProtectsTheNotebook()
     {
-        // Fable F1: a retired folder protects, but trips no write-blocking guard.
+        // #337 (Phill, 2026-12-10): an export folder never protects a notebook, so entry 15's guard is gone.
         await PublishAsync(PageId, Path.Combine(Approved, "x.pdf"), new ScriptedPrompt(GrantPromptStatus.Accepted));
-        Writer.RevokeExportRoot(CanonicalApproved, clock.GetUtcNow());
-        OpenNotebooks(Path.Combine(Approved, "Mine"));
+        var mine = Directory.CreateDirectory(Path.Combine(Approved, "Mine")).FullName;
+        File.WriteAllText(Path.Combine(mine, "Open Notebook.onetoc2"), string.Empty);
+        OpenNotebooks(mine);
 
         await PublishAsync(PageId, "y.pdf", prompt: null, guard: true);
 
         Assert.True(File.Exists(Path.Combine(Root, "y.pdf")));
-    }
-
-    [Fact]
-    public async Task ALiveChatFolderThatNowHoldsANotebook_BlocksWrites_AndSaysHowToRemoveIt()
-    {
-        await PublishAsync(PageId, Path.Combine(Approved, "x.pdf"), new ScriptedPrompt(GrantPromptStatus.Accepted));
-        OpenNotebooks(Path.Combine(Approved, "Mine"));
-
-        var error = await RefusedAsync(PageId, "y.pdf", prompt: null, guard: true);
-
-        Assert.Equal(ErrorCode.SettingsInvalid, error.Code);
-        Assert.Contains("grantKind exportFolder", error.UserAction, StringComparison.Ordinal);
+        Assert.False(Protection.From(Store.Read()).UnderRoot(Path.Combine(mine, "Notes.one")));
+        Assert.True(Protection.From(Store.Read()).UnderRoot(Path.Combine(Approved, "Loose.one")));
     }
 
     // --- The settings records (Fable F8, F10) --------------------------------------------------------------------------
@@ -473,7 +463,7 @@ public sealed class ExportFolderApprovalTests : IDisposable
     public void AFailingRecheckInsideTheLock_WritesNothing()
     {
         var before = File.ReadAllText(SettingsPath);
-        var notebooks = "<?xml version=\"1.0\"?>\n" + $"<one:Notebooks {Ns}><one:Notebook name=\"M\" ID=\"{{M}}{{1}}{{B0}}\" path=\"{Path.Combine(Approved, "Mine")}\" /></one:Notebooks>";
+        var notebooks = "<?xml version=\"1.0\"?>\n" + $"<one:Notebooks {Ns}><one:Notebook name=\"M\" ID=\"{{M}}{{1}}{{B0}}\" path=\"{Approved}\" /></one:Notebooks>";
 
         Assert.Throws<OneNoteException>(() => Approval().Save(new ExportFolderCandidate("x", CanonicalApproved, CanonicalApproved), notebooks, prompt: null));
 

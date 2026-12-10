@@ -98,6 +98,31 @@ public static class ExportTarget
         return located.InsideRoots ? located with { Target = Finish(located.Target, format, located.Plain) } : located;
     }
 
+    /// <summary>What to do about a OneNote copy aimed at a notebook's folder (#337).</summary>
+    public const string NotebookFolderUserAction =
+        "Export the .one or .onepkg file into a folder that isn't part of a OneNote notebook: a file name alone lands in the first export folder.";
+
+    /// <summary>
+    /// #337 (Phill, 2026-12-10): a <c>.one</c> or <c>.onepkg</c> target whose folder holds a notebook's <c>.onetoc2</c>, or lies
+    /// inside a notebook's folder, is <see cref="ErrorCode.ExportPathNotAllowed"/>: a section file there can become a section
+    /// of that notebook (a write no grant covered), and it would not count as a loose copy, so the export folder wouldn't
+    /// protect it. Other formats are never refused here. <paramref name="insideANotebookFolder"/> is the file-system test
+    /// (<see cref="NotebookFolders.InsideANotebookFolder"/>, which tests the folder itself and every folder above it).
+    /// </summary>
+    public static void RefuseANotebookFolder(string raw, string target, ExportFormat format, Func<string, bool>? insideANotebookFolder = null)
+    {
+        if (format is not (ExportFormat.OneNote or ExportFormat.OneNotePackage))
+        {
+            return;
+        }
+
+        insideANotebookFolder ??= NotebookFolders.InsideANotebookFolder;
+        if (Path.GetDirectoryName(target) is { Length: > 0 } folder && insideANotebookFolder(folder))
+        {
+            throw NotAllowed(raw, "its folder is a OneNote notebook's folder, or inside one, where a section file would join the notebook", Exported, NotebookFolderUserAction);
+        }
+    }
+
     /// <summary>The checks of a target inside a root: nothing at it (and, for HTML, at its images folder).</summary>
     private static string Finish(string target, ExportFormat format, string plain)
     {

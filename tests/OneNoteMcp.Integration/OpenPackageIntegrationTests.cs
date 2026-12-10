@@ -89,7 +89,7 @@ public sealed class OpenPackageIntegrationTests(ITestOutputHelper output) : IDis
         try
         {
             Assert.NotEqual(throwaway, copyId);
-            Assert.True(File.Exists(Path.Combine(folder, ExportRootGuard.MarkerFileName)));
+            Assert.True(File.Exists(Path.Combine(folder, OpenedCopies.MarkerFileName)));
 
             // AC 1: get_hierarchy lists the copy while it is open.
             var listed = XDocument.Parse(await com.GetHierarchyAsync(string.Empty, CoreScope.Notebooks, Ct)).Root!.Elements(One + "Notebook").Select(n => (string?)n.Attribute("ID")).ToList();

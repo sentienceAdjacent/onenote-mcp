@@ -59,7 +59,7 @@ public sealed class ProtectedByPathTests
         var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray(), w => w.GetProperty("code").GetString() == ToolWarnings.ReadNotGranted);
         var message = warning.GetProperty("message").GetString()!;
         Assert.Contains("4 protected section(s)", message, StringComparison.Ordinal);
-        Assert.Contains("2 password-protected and 2 under an export root or the backups folder", message, StringComparison.Ordinal);
+        Assert.Contains("2 password-protected and 2 under the opened-copies or backups folder or loose OneNote copies in an export folder", message, StringComparison.Ordinal);
         Assert.DoesNotContain(V.OpenSectionId, message, StringComparison.Ordinal);
     }
 }
@@ -128,7 +128,7 @@ public sealed class LooseSectionProtectedByPathReadTests : IDisposable
         Assert.DoesNotContain(LoosePageId, Grants.Xml(root), StringComparison.Ordinal);
         Assert.Contains(OpenPageId, Grants.Xml(root), StringComparison.Ordinal);
         var warning = Assert.Single(root.GetProperty("warnings").EnumerateArray(), w => w.GetProperty("code").GetString() == ToolWarnings.ReadNotGranted);
-        Assert.Contains("under an export root or the backups folder", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("loose OneNote copies in an export folder", warning.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public sealed class LooseSectionProtectedByPathReadTests : IDisposable
     {
         var error = Grants.NotGranted(await Hierarchy(LooseId), LooseId);
 
-        Assert.Contains("an export root", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("an export folder", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain(LoosePageId, error.GetRawText(), StringComparison.Ordinal);
     }
 
@@ -146,7 +146,7 @@ public sealed class LooseSectionProtectedByPathReadTests : IDisposable
         var result = await PageContent();
 
         var error = Grants.NotGranted(result, LooseId);
-        Assert.Contains("an export root", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("an export folder", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain(Secret, result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
         Assert.Empty(gateway.PageCalls);
     }

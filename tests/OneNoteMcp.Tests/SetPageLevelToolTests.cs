@@ -334,7 +334,7 @@ public sealed class SetPageLevelToolTests : IDisposable
 
         Assert.Equal(SetPageLevelWrite.ProtectedUserAction, error.GetProperty("userAction").GetString());
         Assert.Contains(VaultId, error.GetProperty("message").GetString(), StringComparison.Ordinal);
-        Assert.Contains("an export root", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("an export folder", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Empty(prompt.Order);
         Assert.Empty(gateway.UpdateHierarchyCalls);
         Assert.Empty(holds);

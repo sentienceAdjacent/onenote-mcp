@@ -72,7 +72,7 @@ public static class ServerSetup
         environment ??= Environment.GetEnvironmentVariable;
         // Read side of settings.json (AD-10): every Read() re-reads the file, so one instance serves the process.
         // Backlog 13: the OneDrive folders, read from the registry and environment at most every 30 s, for the protected-by-path
-        // rule (reads, writes, snapshots) and the export-root guard (which also refuses a root too close to a OneDrive folder).
+        // rule (reads, writes, snapshots) and the shallow-root check (an export folder too close to a OneDrive folder).
         services.AddSingleton(_ => OneDriveAccounts.ForThisUser());
         services.AddSingleton(_ => new SettingsStore());
         services.AddSingleton<IProcessProbe, ProcessProbe>();
@@ -134,12 +134,10 @@ public static class ServerSetup
         services.AddSingleton<RequestPermissionUseCase>();
         services.AddSingleton<GetPermissionRequestUseCase>();
         services.AddSingleton<AnswerPermissionUseCase>();
-        // Entry 15 (Phill, 2026-11-17, Q1): one export-root guard, its verdict cached, shared by reads (a warning) and writes (refused).
-        services.AddSingleton(sp => new ExportRootGuard(sp.GetRequiredService<IOneNoteGateway>(), TimeProvider.System, oneDrive: sp.GetRequiredService<OneDriveAccounts>().Current));
         services.AddSingleton(sp =>
         {
             var settings = sp.GetRequiredService<SettingsStore>();
-            return new ReadAccess(sp.GetRequiredService<IOneNoteGateway>(), settings.Read, sp.GetRequiredService<SettingsWriter>(), TimeProvider.System, sp.GetRequiredService<ExportRootGuard>(), sp.GetRequiredService<OneDriveAccounts>().Current, sp.GetRequiredService<PermissionRequests>());
+            return new ReadAccess(sp.GetRequiredService<IOneNoteGateway>(), settings.Read, sp.GetRequiredService<SettingsWriter>(), TimeProvider.System, sp.GetRequiredService<OneDriveAccounts>().Current, sp.GetRequiredService<PermissionRequests>());
         });
         services.AddSingleton(sp => sp.GetRequiredService<ReadAccess>().Results);
         services.AddSingleton<ResultDelivery>();
@@ -253,7 +251,7 @@ public static class ServerSetup
             sp.GetRequiredService<SettingsStore>().Read,
             TimeProvider.System,
             dialog: sp.GetRequiredService<WriteGrantDialog>(),
-            guard: sp.GetRequiredService<ExportRootGuard>(),
+            oneDrive: sp.GetRequiredService<OneDriveAccounts>().Current,
             pendingWrites: sp.GetRequiredService<PendingWrites>()));
         // Story 3.14: with parentPageId, create_page checks a protected section's read grant and takes a hierarchy entry.
         services.AddSingleton(sp => new CreatePageUseCase(

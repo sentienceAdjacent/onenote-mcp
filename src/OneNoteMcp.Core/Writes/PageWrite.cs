@@ -653,6 +653,13 @@ public abstract class PageXmlWrite : PageWrite
         var issued = Services.IssuedPathCaches is { } memory ? p => memory.Issued(PageId, p) : (Func<SentFilePath, bool>?)null;
         foreach (var path in PageWriteScan.NewFilePaths(xml, readXml, issued))
         {
+            // #337 (Phill, 2026-12-10): a new path with '~' or an environment variable is never expanded or guessed. Only
+            // paths new against the read are checked, so a page that already holds such a path can be sent back unchanged.
+            if (FilePathText.UsesShellShorthand(path.Value))
+            {
+                throw FilePathText.Refusal($"file path in the XML for page {PageId}", "nothing was written");
+            }
+
             var canonical = FilePathGate.Canonical(path.Value, out var refusal) ?? throw Invalid(
                 $"The XML for page {PageId} names a file path that is {Describe(refusal)}, which page writes never read, so nothing was written.",
                 UpdatePageContentWrite.PathUserAction);
@@ -969,7 +976,7 @@ public sealed class UpdatePageContentWrite : PageXmlWrite
         {
             throw new OneNoteException(
                 ErrorCode.ReadNotGranted,
-                $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder) and has no read grant, so a write to it may carry only a basis lastModifiedTime and new content: no hashes, no objectIDs, no removeObjectIds, and no title or other page-level item. Nothing was written.",
+                $"Section {sectionId} is protected (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder) and has no read grant, so a write to it may carry only a basis lastModifiedTime and new content: no hashes, no objectIDs, no removeObjectIds, and no title or other page-level item. Nothing was written.",
                 userAction: ReadFirstUserAction);
         }
     }
@@ -1265,7 +1272,7 @@ public sealed class DeletePageContentWrite : PageWrite
     protected override void CheckWithoutReadGrant(string sectionId) =>
         throw new OneNoteException(
             ErrorCode.ReadNotGranted,
-            $"Section {sectionId} is protected (password-protected, or under the opened-copies folder, an export root or the backups folder), and {Operation} there needs a read grant for it held when the call starts, so nothing was read or written.",
+            $"Section {sectionId} is protected (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder), and {Operation} there needs a read grant for it held when the call starts, so nothing was read or written.",
             userAction: ReadFirstUserAction);
 
     public override void Validate()

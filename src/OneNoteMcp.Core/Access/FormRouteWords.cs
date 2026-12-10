@@ -69,7 +69,7 @@ public static class FormRouteWords
             + "it fails with a permissionRequestId, and request_permission with it should show the user a permission form in the chat, where they confirm this one delete with one click. "
             + "Wait for their answer, then retry. " + NoForm("--permanent-delete \"<notebook name>\"") + ", then retry." + Never,
         [ReadAccess.WithheldUserAction] =
-            "Reading a protected section (password-protected, or under the opened-copies folder, an export root or the backups folder) needs the user's permission, which you can't give. Tell the user, and if they want it read, "
+            "Reading a protected section (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder) needs the user's permission, which you can't give. Tell the user, and if they want it read, "
             + "read one of its pages with get_page_content: it fails with a permissionRequestId, and request_permission with it should show the user a permission form in the chat. "
             + NoFormReadSection + ". Once they allow it, repeat this call." + Never,
         [ReadAccess.LapsedUserAction] =
@@ -77,7 +77,7 @@ public static class FormRouteWords
             + "if it fails with a permissionRequestId, call request_permission with it, which should show the user a permission form in the chat, wait for their answer, then repeat the original call. "
             + NoFormReadSection + ", then repeat the original call." + Never,
         [ToolErrors.ReadNotGrantedUserAction] =
-            "This section is protected (password-protected, or under the opened-copies folder, an export root or the backups folder), and reading its content needs the user's permission. Ask the user whether to allow it: "
+            "This section is protected (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder), and reading its content needs the user's permission. Ask the user whether to allow it: "
             + "read a page of the section with get_page_content; it fails with a permissionRequestId, and request_permission with it should show the user a permission form in the chat. "
             + NoFormReadSection + ". Then retry. "
             + "Don't try to get the content another way, and never run the grant command yourself.",
