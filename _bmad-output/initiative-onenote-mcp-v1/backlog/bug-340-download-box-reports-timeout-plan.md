@@ -137,7 +137,18 @@ What it proves, plainly (Fable F11): step 2 proves the **window check** on a box
 
 ## Live check findings
 
-None yet.
+2026-12-10, scenario `modal-box-340` (`ModalBoxProbe`), Phill present, one run. All checks passed.
+
+- **box-facts-idle:** windows=17 visible=1 visibleDisabled=0 visibleOwned=0, modalBox=False.
+- **box-facts-open** (File > Options open): windows=21 visible=2 visibleDisabled=1 visibleOwned=1, modalBox=True. So File > Options reads as a modal box.
+- **missing-folder:** `Publish(pfOneNote)` into a missing folder, 20 s limit:
+  - `ModalDialogOpen` after 20,187 ms, `outcomeUnknown` true, `callHung` true, `userAction` the box advice. Message: "Publish(pfOneNote) did not return within 20 s; a box is open in OneNote, which may be why. The connection to OneNote was reset."
+  - Facts with the box up: modalBox=True (the same counts as with File > Options).
+  - The held-back second call: `ModalDialogOpen`, retryable, not `outcomeUnknown`.
+  - The box read "Microsoft OneNote — We couldn't find that file." with a single OK button; Phill pressed OK.
+- **missing-folder-after:** the abandoned call returned; modalBox=False; the missing folder was not created and no file was written.
+- **control:** `Publish` into an existing folder: ok, 11,128 bytes, modalBox=False, pass.
+- **The move's own "hasn't finished downloading" box:** not tried. Phill chose to skip the move tries (steps 3 to 5) and merge. The window check is proved on a real OneNote box, but still unproved on the move's box and on "OneNote is syncing changes", so #340's Verify stays open on that point, and Q3 (a pre-COM refusal) has no `areAllPagesAvailable` readings yet.
 
 ## Spine impact (done in this build)
 
