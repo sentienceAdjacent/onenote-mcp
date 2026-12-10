@@ -281,13 +281,13 @@ public sealed class RestoreFromRecycleBinWrite : WriteOperation<MoveResult>
                 item.Kind == SoftDeleteKind.Page ? HierarchyKind.Page : HierarchyKind.Section,
                 item.Name,
                 ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, WithNote($"{ex.Message} {found}"), ex.ComHResult, ex, outcomeUnknown: true, ex.UserAction, retryable: false);
+            throw new OneNoteException(ex.Code, WithNote($"{ex.Message} {found}"), ex.ComHResult, ex, outcomeUnknown: true, ex.UserAction, retryable: false, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
         catch (OneNoteException ex) when (FailureNote is not null)
         {
             // The pipeline still decides outcomeUnknown (AD-9); the message names the journal entry (2.11 Q1).
             await CloudSettle.QuietlyAsync(settle, now.TouchesCloud, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable);
+            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
 
         // Backlog 16 (Phill, 2026-11-19): the UpdateHierarchy call returned, so before the read-back the restore's entry

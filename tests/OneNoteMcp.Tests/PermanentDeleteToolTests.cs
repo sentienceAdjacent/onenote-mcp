@@ -1123,6 +1123,17 @@ public sealed class PermanentDeleteToolTests : IDisposable
     }
 
     [Fact]
+    public async Task ADeleteHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice()
+    {
+        gateway.DeleteHierarchyFailure = HungBox.Write("DeleteHierarchy");
+
+        var error = Error(await Tool().PermanentlyDeleteHierarchyObject(PageId, PageBasis(), Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Single(gateway.DeleteHierarchyCalls);
+    }
+
+    [Fact]
     public async Task AComTimeout_IsOutcomeUnknown_AndNotRetried()
     {
         gateway.DeleteHierarchyFailure = new OneNoteException(ErrorCode.Timeout, "DeleteHierarchy didn't finish.");

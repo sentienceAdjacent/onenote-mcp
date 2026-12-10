@@ -262,7 +262,7 @@ public sealed class RedrawBounce
         }
         catch (OneNoteException ex)
         {
-            return ex.OutcomeUnknown || ex.Code is ErrorCode.Timeout or ErrorCode.Cancelled ? Sent.Uncertain
+            return ex.OutcomeUnknown || ex.Code is ErrorCode.Timeout or ErrorCode.Cancelled || OneNoteException.WasHung(ex) ? Sent.Uncertain
                 : ex.Code == ErrorCode.InvalidArgument ? Sent.Closed
                 : Sent.Refused;
         }

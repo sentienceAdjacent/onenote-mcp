@@ -1218,6 +1218,18 @@ public sealed class UpdateHierarchyToolTests : IDisposable
     }
 
     [Fact]
+    public async Task ARenameHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice()
+    {
+        Grant();
+        gateway.UpdateHierarchyFailure = HungBox.Write("UpdateHierarchy");
+
+        var error = Error(await RenameTool().RenameHierarchyObject(IdeasId, Fresh, Basis(Lmt), Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Single(gateway.UpdateHierarchyCalls);
+    }
+
+    [Fact]
     public async Task AComTimeout_IsOutcomeUnknown_NotRetryable_NoRetry()
     {
         Grant();

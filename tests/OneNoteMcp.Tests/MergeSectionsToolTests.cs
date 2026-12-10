@@ -652,6 +652,24 @@ public sealed class MergeSectionsToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AMergeHungBehindAModalBox_GetsTheReRead_AndKeepsTheBoxAdvice()
+    {
+        Grant();
+        gateway.OnMergeSections = null;
+        gateway.OnMergeSectionsCall = _ =>
+        {
+            CopyPages(SourceId, DestId, take: 2);
+            return Task.CompletedTask;
+        };
+        gateway.MergeSectionsFailure = HungBox.Write("MergeSections");
+
+        var error = Error(await Tool().MergeSections(SourceId, DestId, Basis(Lmt), Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Contains($"2 new page(s) ({Copy(1)}, {Copy(2)})", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ACancelDuringTheCall_IsCancelled_OutcomeUnknown_WithTheReReadsFindings()
     {
         Grant();

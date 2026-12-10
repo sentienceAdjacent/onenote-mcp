@@ -769,7 +769,7 @@ public sealed class CreateHierarchyUseCase : IUseCase
             catch (OneNoteException ex) when (WritePipeline.IsAmbiguous(ex))
             {
                 // The pipeline still decides outcomeUnknown (AD-9); the message says the grant isn't there.
-                throw new OneNoteException(ex.Code, $"{ex.Message} {NoGrantNote}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable);
+                throw new OneNoteException(ex.Code, $"{ex.Message} {NoGrantNote}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
             }
         }
 

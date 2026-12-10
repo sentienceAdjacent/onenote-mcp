@@ -212,6 +212,21 @@ public sealed class RedrawBounceTests
     }
 
     [Fact]
+    public async Task AFirstNavigateToHungBehindAModalBox_IsUncertain_NotARefusal()
+    {
+        // #340, Fable F2: a hung call may have moved the window, whatever its code; only OneNote's own refusal means it didn't.
+        Pages((Page1, 1), (Page2, 1));
+        Window(0x1001, Page1);
+        gateway.OnNavigateCall = _ => throw HungBox.Call("NavigateTo");
+
+        var warning = Assert.Single(await Bounce().RunAsync(Page1, SectionId, namesIds: true, Ct));
+
+        Assert.Equal(ToolWarnings.PageNotRedrawn, warning.Code);
+        Assert.Contains($"may have been left on page {Page2}", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("stayed on page", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ASecondNavigateToAfterTheNeighbourSectionThatFails_SaysTheWindowWasLeftOnThatSection()
     {
         Pages((Page1, 1));

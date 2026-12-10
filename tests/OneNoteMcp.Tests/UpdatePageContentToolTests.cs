@@ -1792,6 +1792,19 @@ public sealed class UpdatePageContentToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AWriteHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice_AndTheEntry()
+    {
+        gateway.UpdateFailure = HungBox.Write("UpdatePageContent");
+
+        var error = Error(await Tool().UpdatePageContent(PageId, Sent(EditedOutlineB()), BasisArgument(), cancellationToken: Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        var entry = JournalStore.Read(Assert.Single(Directory.GetFiles(Folder)));
+        Assert.Contains(entry.EntryId.ToString("D"), error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
     public async Task AClientCancelDuringTheComCall_IsOutcomeUnknown_AndNamesTheJournalEntry()
     {
         // 2.11: the pipeline's own step-7 cancel message carries the operation's note (Q1's entry ID).
