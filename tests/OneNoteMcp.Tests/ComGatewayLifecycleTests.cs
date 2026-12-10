@@ -36,36 +36,86 @@ public sealed class ComGatewayLifecycleTests
         using var gate = new ManualResetEventSlim(false);
         using var entered = new ManualResetEventSlim(false);
         var app = new FakeApplication();
+
+        // The queued call runs under the publish timeout, far past the hung call's: only the poison can end it, however
+        // late a loaded machine runs the hung call's timeout (#351). With one shared timeout, a queued call's own
+        // deadline came 100 ms after the hung call's, and a timeout continuation woken later than that ended it first.
+        using var gateway = Gateway(app, Settings(callMs: 400, publishMs: 60_000));
+
+        // Activated first, so both calls below are queued at once, back to back, well inside the hung call's deadline.
+        app.OnCall = _ => "<warm/>";
+        Assert.Equal("<warm/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
         app.OnCall = _ =>
         {
             entered.Set();
             gate.Wait();
             return "<late/>";
         };
-        using var gateway = Gateway(app, Settings(callMs: 400));
 
         var hung = gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct);
+        var queued = gateway.PublishAsync("{s}", @"C:\exports\queued.one", ExportFormat.OneNote, Ct);
         Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct));
-        await Task.Delay(100, Ct);
-        var queued = gateway.GetHierarchyParentAsync("{p}", Ct);
 
         var timeout = await Assert.ThrowsAsync<OneNoteException>(() => hung);
         Assert.Equal(ErrorCode.Timeout, timeout.Code);
         var busy = await Assert.ThrowsAsync<OneNoteException>(() => queued);
         Assert.Equal(ErrorCode.ComBusy, busy.Code);
         Assert.Equal(1, gateway.AbandonedWorkers);
+        Assert.Equal(0, gateway.AbandonedWritesTracked); // it never ran, so it isn't an outstanding write
 
         app.OnCall = _ => "<fresh/>";
         Assert.Equal("<fresh/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
 
         var threads = app.Calls.Where(c => c.Method == "GetHierarchy").Select(c => c.ThreadId).ToList();
-        Assert.Equal(2, threads.Count);
-        Assert.NotEqual(threads[0], threads[1]);
+        Assert.Equal(3, threads.Count);
+        Assert.Equal(threads[0], threads[1]);
+        Assert.NotEqual(threads[1], threads[2]);
         Assert.Equal(2, app.Activations);
+        Assert.DoesNotContain(app.Calls, c => c.Method == "Publish");
 
         // The abandoned call returns: its worker releases its reference and exits, clearing the count.
         gate.Set();
         await WaitUntil(() => gateway.AbandonedWorkers == 0);
+    }
+
+    [Fact]
+    public async Task QueuedCallReachesItsOwnDeadlineFirst_TimesOutWithoutPoisoningTheWorker()
+    {
+        // The other order (#351): a call's deadline covers its queue wait, so a queued call whose own deadline passes
+        // while the call ahead is still inside its (longer) deadline times out itself. It never ran, so the worker isn't
+        // poisoned. Under load the same happens when the hung call's timeout runs late; Timeout is its honest outcome.
+        using var gate = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        using var gateway = Gateway(app, Settings(callMs: 300, publishMs: 60_000));
+        app.OnCall = _ => "<warm/>";
+        Assert.Equal("<warm/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+        app.OnCall = call =>
+        {
+            if (call.Method == "Publish")
+            {
+                entered.Set();
+                gate.Wait();
+            }
+
+            return "<ok/>";
+        };
+
+        var slow = gateway.PublishAsync("{s}", @"C:\exports\slow.one", ExportFormat.OneNote, Ct);
+        var queued = gateway.GetHierarchyParentAsync("{p}", Ct);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct));
+
+        var timeout = await Assert.ThrowsAsync<OneNoteException>(() => queued);
+        Assert.Equal(ErrorCode.Timeout, timeout.Code);
+        Assert.Contains("waiting for an earlier call", timeout.Message, StringComparison.Ordinal);
+        Assert.Equal(0, gateway.AbandonedWorkers);
+
+        gate.Set();
+        await slow;
+        Assert.Equal("<ok/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+        Assert.Equal(1, app.Activations);
+        Assert.Single(app.Calls.Select(c => c.ThreadId).Distinct());
+        Assert.DoesNotContain(app.Calls, c => c.Method == "GetHierarchyParent");
     }
 
     [Fact]
@@ -2842,11 +2892,11 @@ public sealed class ComGatewayLifecycleTests
     private static ComGateway Gateway(FakeApplication app, GatewaySettings settings, TestProbe? probe = null, PendingWrites? pendingWrites = null) =>
         new(probe ?? new TestProbe(), () => settings, app.Factory, pendingWrites);
 
-    private static GatewaySettings Settings(int callMs = 5000, int activationMs = 5000, int idleMs = 60_000, bool silent = false) =>
+    private static GatewaySettings Settings(int callMs = 5000, int activationMs = 5000, int idleMs = 60_000, bool silent = false, int? publishMs = null) =>
         new(
             new Timeouts(
                 TimeSpan.FromMilliseconds(callMs),
-                TimeSpan.FromMilliseconds(callMs),
+                TimeSpan.FromMilliseconds(publishMs ?? callMs),
                 TimeSpan.FromMilliseconds(activationMs),
                 TimeSpan.FromMilliseconds(idleMs)),
             silent);
