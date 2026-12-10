@@ -55,6 +55,9 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
     internal static readonly TimeSpan FirstBackoff = TimeSpan.FromMilliseconds(50);
     internal static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(1);
 
+    /// <summary>Test seam: how a busy retry waits out its backoff.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> BackoffDelay { get; init; } = Task.Delay;
+
     private const string ActivationWhat = "Connecting to OneNote";
 
     // Attempts that never reached COM (the reference was released under them) retry without spending the read's one retry.
@@ -341,7 +344,15 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
                     throw HResultMap.ToException(method, ex);
                 }
 
-                await Task.Delay(backoff, ct).ConfigureAwait(false);
+                await BackoffDelay(backoff, ct).ConfigureAwait(false);
+
+                // Again after the wait: a loaded machine can wake it late, and an attempt sent with less time left than
+                // the check above promised could run into the deadline, time out and poison the worker (#271).
+                if (deadline - DateTime.UtcNow < backoff)
+                {
+                    throw HResultMap.ToException(method, ex);
+                }
+
                 backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
             }
             catch (Exception ex) when (ex is not (OneNoteException or ReconnectRequiredException or OperationCanceledException))

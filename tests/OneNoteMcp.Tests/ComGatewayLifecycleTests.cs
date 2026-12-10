@@ -231,14 +231,36 @@ public sealed class ComGatewayLifecycleTests
         var app = new FakeApplication { OnCall = _ => throw new COMException("busy", RpcCallRejected) };
         using var gateway = Gateway(app, Settings(callMs: 600));
 
-        var stopwatch = Stopwatch.StartNew();
         var ex = await Assert.ThrowsAsync<OneNoteException>(() => gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
-        stopwatch.Stop();
+
+        // Stopping before the deadline shows as ComBusy, not Timeout, with no worker poisoned. No wall-clock bound: a
+        // loaded machine wakes the backoff late (#271); the late wake has its own test below.
+        Assert.Equal(ErrorCode.ComBusy, ex.Code);
+        Assert.Equal(RpcCallRejected, ex.ComHResult);
+        Assert.True(app.Calls.Count > 1);
+        Assert.Equal(0, gateway.AbandonedWorkers);
+
+        app.OnCall = _ => "<ok/>";
+        Assert.Equal("<ok/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+        Assert.Single(app.Calls.Select(c => c.ThreadId).Distinct());
+    }
+
+    [Fact]
+    public async Task Busy_ABackoffThatWakesPastTheDeadline_StopsWithComBusy_WithoutAnotherAttempt()
+    {
+        // A loaded machine can wake a backoff late (#271). An attempt sent after that could run into the deadline,
+        // time out and poison the worker, so busy stops there with ComBusy instead.
+        var app = new FakeApplication { OnCall = _ => throw new COMException("busy", RpcCallRejected) };
+        using var gateway = new ComGateway(new TestProbe(), () => Settings(callMs: 600), app.Factory)
+        {
+            BackoffDelay = (backoff, ct) => Task.Delay(backoff + TimeSpan.FromMilliseconds(700), ct),
+        };
+
+        var ex = await Assert.ThrowsAsync<OneNoteException>(() => gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
 
         Assert.Equal(ErrorCode.ComBusy, ex.Code);
         Assert.Equal(RpcCallRejected, ex.ComHResult);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(600), $"busy retry ran {stopwatch.Elapsed}");
-        Assert.True(app.Calls.Count > 1);
+        Assert.Single(app.Calls);
         Assert.Equal(0, gateway.AbandonedWorkers);
 
         app.OnCall = _ => "<ok/>";
