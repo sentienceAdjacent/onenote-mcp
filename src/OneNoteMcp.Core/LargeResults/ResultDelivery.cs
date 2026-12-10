@@ -10,7 +10,7 @@ public sealed record StoredEvent(string ResultId, int TotalChars, StoreChange Ch
 /// <summary>
 /// What <see cref="ResultDelivery.Deliver"/> returns: the success to send, the store event when it stored one, and the
 /// events of the lists moved out of its header into results of their own (backlog 15's <c>meta.filtered</c>, then D189's
-/// <c>meta.withheld</c>; or, for a result with no body, backlog 38's <c>meta.pageDates</c>), in the
+/// <c>meta.withheld</c>, then #323's <c>meta.snippets</c>; or, for a result with no body, backlog 38's <c>meta.pageDates</c>), in the
 /// order they were stored, all before <paramref name="Stored"/>. Each is logged like the main one (AD-13).
 /// </summary>
 public sealed record DeliveryOutcome(ToolSuccess Success, StoredEvent? Stored, IReadOnlyList<StoredEvent> MovedLists)
@@ -24,7 +24,7 @@ public sealed record DeliveryOutcome(ToolSuccess Success, StoredEvent? Stored, I
 /// <summary>
 /// AD-20's over-threshold decision, made once for every tool in the runner: a success whose text block (AD-9) is
 /// over <c>results.inlineMaxChars</c> is stored, and the tool returns <c>meta.result</c> and the first index page
-/// instead of the body, unless moving its <c>meta.filtered</c> and <c>meta.withheld</c> lists out makes it fit (#316).
+/// instead of the body, unless moving its <c>meta.filtered</c>, <c>meta.withheld</c> and <c>meta.snippets</c> lists out makes it fit (#316).
 /// Every other success passes through unchanged.
 /// </summary>
 public sealed class ResultDelivery
@@ -115,12 +115,23 @@ public sealed class ResultDelivery
             entry = new StoredResult(resultId, source.Kind, tree, source.PiBasicXml, original, hashChars, grants);
         }
 
+        // #323: last, a header still too long loses meta.snippets the same way, to a JSON array of {pageId, text} under the
+        // same grants (snippet text is page content), and keeps its count and resultId.
+        if (original.Meta.Snippets is { Count: > 0 } snippets
+            && measure.TextBlock(responses.FirstIndex(entry, DateTimeOffset.MaxValue, inlineMax)) > inlineMax)
+        {
+            var list = StoreList(original.Meta.CorrelationId, snippets, grants, settings);
+            moved.Add(list);
+            original = original with { Meta = original.Meta with { Snippets = null, SnippetsCount = snippets.Count, SnippetsResultId = list.ResultId } };
+            entry = new StoredResult(resultId, source.Kind, tree, source.PiBasicXml, original, hashChars, grants);
+        }
+
         var (expiresAt, change) = store.Add(entry, settings);
         return new DeliveryOutcome(responses.FirstIndex(entry, expiresAt, inlineMax), new StoredEvent(entry.ResultId, body.Length, change), moved);
     }
 
     /// <summary>
-    /// #316: the success with `meta.filtered`, then `meta.withheld` while still too long, moved to stored lists, when that
+    /// #316: the success with `meta.filtered`, then `meta.withheld`, then `meta.snippets` (#323) while still too long, moved to stored lists, when that
     /// makes it fit the threshold; null (and nothing stored) when no list moves or the body is still too long. The lists'
     /// IDs are chosen before measuring, so the measured header is the one sent.
     /// </summary>
@@ -130,6 +141,7 @@ public sealed class ResultDelivery
         var meta = original;
         string? filteredId = null;
         string? withheldId = null;
+        string? snippetsId = null;
         if (original.Filtered is { Count: > 0 } filtered)
         {
             filteredId = NewResultId();
@@ -142,8 +154,14 @@ public sealed class ResultDelivery
             meta = meta with { Withheld = null, WithheldCount = withheld.Count, WithheldResultId = withheldId };
         }
 
+        if (original.Snippets is { Count: > 0 } snippets && measure.TextBlock(success with { Meta = meta }) > inlineMax)
+        {
+            snippetsId = NewResultId();
+            meta = meta with { Snippets = null, SnippetsCount = snippets.Count, SnippetsResultId = snippetsId };
+        }
+
         var shortened = success with { Meta = meta };
-        if ((filteredId is null && withheldId is null) || measure.TextBlock(shortened) > inlineMax)
+        if ((filteredId is null && withheldId is null && snippetsId is null) || measure.TextBlock(shortened) > inlineMax)
         {
             return null;
         }
@@ -158,6 +176,11 @@ public sealed class ResultDelivery
         if (withheldId is not null)
         {
             moved.Add(StoreList(original.CorrelationId, original.Withheld!, grants, settings, withheldId));
+        }
+
+        if (snippetsId is not null)
+        {
+            moved.Add(StoreList(original.CorrelationId, original.Snippets!, grants, settings, snippetsId));
         }
 
         return new DeliveryOutcome(shortened, null, moved);

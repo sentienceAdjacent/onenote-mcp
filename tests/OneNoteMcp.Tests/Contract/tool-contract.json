@@ -1,5 +1,5 @@
 {
-  "contractVersion": "1.0",
+  "contractVersion": "1.1",
   "roles": {
     "elicitation": [
       "close_notebook",
@@ -1124,6 +1124,42 @@
               "additionalProperties": {
                 "type": "string"
               },
+              "default": null
+            },
+            "snippets": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "pageId": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pageId",
+                  "text"
+                ]
+              },
+              "default": null
+            },
+            "snippetsCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "default": null
+            },
+            "snippetsResultId": {
+              "type": [
+                "string",
+                "null"
+              ],
               "default": null
             }
           },

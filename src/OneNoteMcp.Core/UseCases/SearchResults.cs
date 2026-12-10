@@ -43,6 +43,7 @@ internal static class SearchResults
     /// <summary>
     /// The XML with every page in <paramref name="removals"/>, and every page <paramref name="broad"/> withholds, cut out,
     /// along with every container below the root left holding no page, as the success result with its meta.
+    /// <paramref name="snippets"/> is <c>find_pages</c>' <c>meta.snippets</c> (#323); null, as for <c>find_meta</c>, omits it.
     /// </summary>
     public static ToolSuccess Result(
         ToolCallContext context,
@@ -50,14 +51,15 @@ internal static class SearchResults
         IReadOnlyList<SearchResultPage> pages,
         IReadOnlyDictionary<int, string> removals,
         BroadAccess broad,
-        string method)
+        string method,
+        IReadOnlyList<PageSnippet>? snippets = null)
     {
         var cut = Readable(() => SearchResultFilter.RemoveAndPrune(xml, p => removals.ContainsKey(p.Index) || broad.IsWithheld(p.SectionId)), method);
         var filtered = pages
             .Where(p => removals.ContainsKey(p.Index))
             .Select(p => new FilteredPage(p.Id, removals[p.Index]))
             .ToList();
-        return new ToolSuccess(cut.Xml, new ToolMeta(context.CorrelationId, Filtered: filtered, PossiblyIncomplete: true, Withheld: broad.Meta), broad.Warnings)
+        return new ToolSuccess(cut.Xml, new ToolMeta(context.CorrelationId, Filtered: filtered, PossiblyIncomplete: true, Withheld: broad.Meta, Snippets: snippets), broad.Warnings)
         {
             Source = new ResultSource(ResultKind.HierarchyXml),
             Grants = broad.ResultGrants,

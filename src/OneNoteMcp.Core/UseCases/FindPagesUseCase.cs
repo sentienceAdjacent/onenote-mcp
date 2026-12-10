@@ -28,10 +28,19 @@ namespace OneNoteMcp.Core.UseCases;
 /// looked up in or added to the cache, never in <c>meta.filtered</c>; their sections go in <c>meta.withheld</c>. Any page
 /// in a protected section, withheld or granted, is removed from the cache if it is there (AD-12).
 /// </para>
+/// <para>
+/// A full-text search (#323) sets <c>meta.snippets</c>: for each kept page whose text was read or found cached for the
+/// match, at most <see cref="SnippetMaxChars"/> characters of that text centred on the first term it holds that the page's name lacks
+/// (<see cref="PageText.Snippet"/>), in document order. A page kept on its name alone (no read), a page in a protected
+/// section (even under a grant) and a page whose text holds no term get none. No page is read for a snippet.
+/// </para>
 /// </summary>
 public sealed class FindPagesUseCase : IUseCase
 {
     private const string Method = "FindPages";
+
+    /// <summary>The most characters a <c>meta.snippets</c> excerpt has, ellipses included (#323).</summary>
+    public const int SnippetMaxChars = 200;
 
     private readonly IOneNoteGateway gateway;
     private readonly PageTextCache cache;
@@ -80,6 +89,7 @@ public sealed class FindPagesUseCase : IUseCase
         var pages = SearchResults.Pages(xml, Method);
         var terms = PageText.Terms(text);
         var removals = new Dictionary<int, string>();
+        var snippets = new List<PageSnippet>();
 
         // search{} is read once per call (AD-10). A lowered cap, or 0, applies before any lookup.
         // Title only (#321) never touches the cache: no trim, lookup, add or drop.
@@ -161,14 +171,24 @@ public sealed class FindPagesUseCase : IUseCase
             {
                 removals[page.Index] = FilterReasons.NoMatch;
             }
+            else if (!broad.IsProtected(page.SectionId) && PageText.Snippet(pageText, TermsNotIn(terms, page.Name), SnippetMaxChars) is { } snippet)
+            {
+                // #323: an excerpt from the text the match used, never for a protected page, granted or not. It centres on a
+                // term the page's name lacks (the reason it was read), so a title line in the text never takes the centre.
+                snippets.Add(new PageSnippet(page.Id, snippet));
+            }
         }
 
-        var result = SearchResults.Result(context, xml, pages, removals, broad, Method);
+        var result = SearchResults.Result(context, xml, pages, removals, broad, Method, titleOnly ? null : snippets);
         return titleOnly ? result : result with
         {
             SearchCache = new PageTextCacheUse(hits, misses, evicted, cache.Count, cache.TotalBytes),
         };
     }
+
+    /// <summary>The terms not in <paramref name="name"/>, ignoring case: at least one for any page that was read.</summary>
+    private static List<string> TermsNotIn(IReadOnlyList<string> terms, string name) =>
+        [.. terms.Where(t => !(name ?? string.Empty).Contains(t, StringComparison.OrdinalIgnoreCase))];
 
     private static string TextOf(string pageXml, string pageId) =>
         XmlReads.Readable(() => PageText.Of(pageXml), $"GetPageContent for page {pageId}");

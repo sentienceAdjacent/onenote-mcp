@@ -48,12 +48,16 @@ public sealed class FindResultCapTests : IDisposable
 
     private static List<FilteredPage> Filtered(int count) => [.. Enumerable.Range(0, count).Select(i => new FilteredPage(PageId(i), "noMatch"))];
 
-    private static ToolSuccess Search(int withheldSections, int filteredPages, int bodySections = 60, int bodyPages = 40)
+    /// <summary>#323: snippet texts of the longest kind (200 characters), the kind that fills a header fastest.</summary>
+    private static List<PageSnippet> Snippets(int count) =>
+        [.. Enumerable.Range(0, count).Select(i => new PageSnippet(PageId(i), string.Create(CultureInfo.InvariantCulture, $"{i:D6} ") + new string('t', 193)))];
+
+    private static ToolSuccess Search(int withheldSections, int filteredPages, int bodySections = 60, int bodyPages = 40, int snippets = 0)
     {
         var withheld = Enumerable.Range(0, withheldSections).Select(SectionId).ToList();
         var broad = new BroadAccess(withheld, []);
         var body = BigXml.Hierarchy(bodySections, bodyPages);
-        return new ToolSuccess(body, new ToolMeta("c", Filtered: Filtered(filteredPages), PossiblyIncomplete: true, Withheld: broad.Meta), broad.Warnings)
+        return new ToolSuccess(body, new ToolMeta("c", Filtered: Filtered(filteredPages), PossiblyIncomplete: true, Withheld: broad.Meta, Snippets: Snippets(snippets)), broad.Warnings)
         {
             Source = new ResultSource(ResultKind.HierarchyXml),
         };
@@ -317,6 +321,88 @@ public sealed class FindResultCapTests : IDisposable
         Assert.Contains("\"withheldCount\":5000", json, StringComparison.Ordinal);
         Assert.Contains("\"withheldResultId\":", json, StringComparison.Ordinal);
         Assert.DoesNotContain(SectionId(0), json, StringComparison.Ordinal);
+    }
+
+    // --- Snippets (#323) --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void AFewSnippets_StayInline()
+    {
+        var first = delivery.Deliver(Search(0, 0, bodySections: 2, bodyPages: 2, snippets: 20)).Success;
+
+        Assert.Equal(Snippets(20), first.Meta.Snippets!);
+        Assert.Null(first.Meta.SnippetsCount);
+        Assert.Null(first.Meta.SnippetsResultId);
+    }
+
+    [Fact]
+    public async Task ASmallBody_WithSnippetsOverTheCap_StaysInline_AndTheSnippetsMove_ToAStoredJsonArray()
+    {
+        var search = Search(0, 0, bodySections: 2, bodyPages: 2, snippets: 1_000);
+        var outcome = delivery.Deliver(search);
+        var first = outcome.Success;
+
+        Assert.Null(first.Meta.Result);
+        Assert.Null(outcome.Stored);
+        Assert.Equal(search.Body, first.Body);
+        Assert.Null(first.Meta.Snippets);
+        Assert.Equal(1_000, first.Meta.SnippetsCount);
+        var listId = Assert.IsType<string>(first.Meta.SnippetsResultId);
+        Assert.Equal(listId, Assert.Single(outcome.MovedLists).ResultId);
+        Assert.True(EnvelopeMeasure.Instance.TextBlock(first) <= InlineMax);
+
+        var json = await ReadWhole(listId);
+        Assert.StartsWith("[{\"pageId\":", json, StringComparison.Ordinal);
+        Assert.Equal(Snippets(1_000), JsonSerializer.Deserialize<List<PageSnippet>>(json, Camel));
+
+        var wire = JsonSerializer.Serialize(first.Meta, Camel);
+        Assert.Contains("\"snippetsCount\":1000", wire, StringComparison.Ordinal);
+        Assert.Contains("\"snippetsResultId\":", wire, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASmallBody_WithEveryListOverTheCap_MovesThemInOrder_FilteredWithheldThenSnippets()
+    {
+        var outcome = delivery.Deliver(Search(5_000, 5_000, bodySections: 2, bodyPages: 2, snippets: 1_000));
+        var first = outcome.Success;
+
+        Assert.Null(first.Meta.Result);
+        Assert.Equal([first.Meta.FilteredResultId!, first.Meta.WithheldResultId!, first.Meta.SnippetsResultId!], outcome.MovedLists.Select(l => l.ResultId));
+        Assert.True(EnvelopeMeasure.Instance.TextBlock(first) <= InlineMax);
+        Assert.Equal(1_000, JsonSerializer.Deserialize<List<PageSnippet>>(await ReadWhole(first.Meta.SnippetsResultId!), Camel)!.Count);
+    }
+
+    [Fact]
+    public async Task AStoredBody_WithSnippetsTooLongForItsIndex_MovesThemLast_AndEveryIndexCarriesTheirId()
+    {
+        var grants = new ResultGrants([new ResultGrant("key", SectionId(9_999), Core.Access.ReadGrantLifetime.Once, null, WholeResult: true)]);
+        var outcome = delivery.Deliver(Search(5_000, 5_000, snippets: 1_000) with { Grants = grants });
+        var first = outcome.Success;
+
+        Assert.NotNull(first.Meta.Result);
+        Assert.Null(first.Meta.Snippets);
+        Assert.Equal(1_000, first.Meta.SnippetsCount);
+        Assert.Equal([first.Meta.FilteredResultId!, first.Meta.WithheldResultId!, first.Meta.SnippetsResultId!], outcome.MovedLists.Select(l => l.ResultId));
+        Assert.Same(grants, store.Get(first.Meta.SnippetsResultId!).Entry.Grants);
+        Assert.True(EnvelopeMeasure.Instance.TextBlock(first) <= InlineMax);
+
+        var read = new ReadResultUseCase(store, EnvelopeMeasure.Instance);
+        var root = await read.ExecuteAsync(new ToolCallContext("c"), first.Meta.Result!.ResultId, null, null, "/", null, null, null, Ct);
+        Assert.Equal(first.Meta.SnippetsResultId, root.Meta.SnippetsResultId);
+        Assert.Equal(1_000, root.Meta.SnippetsCount);
+        Assert.Null(root.Meta.Snippets);
+        Assert.Equal(first.Meta.Result.Pages, root.Meta.Result!.Pages);
+        Assert.Equal(Snippets(1_000), JsonSerializer.Deserialize<List<PageSnippet>>(await ReadWhole(first.Meta.SnippetsResultId!), Camel));
+    }
+
+    [Fact]
+    public void AStoredBody_WhoseHeaderFitsWithItsSnippets_KeepsThemInline()
+    {
+        var outcome = delivery.Deliver(Search(0, 0, bodySections: 300, bodyPages: 40, snippets: 20));
+
+        Assert.NotNull(outcome.Success.Meta.Result);
+        Assert.Empty(outcome.MovedLists);
+        Assert.Equal(20, outcome.Success.Meta.Snippets!.Count);
     }
 
     /// <summary>A stored text result reassembled through read_result part by part, as a model would read it.</summary>

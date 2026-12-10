@@ -81,7 +81,8 @@ public sealed class SearchToolTests
         // The five Fixtures pages have "Fixture" in their names, so only the two Seed pages are read.
         Assert.Equal([SeedA, SeedB], gateway.PageReads.Select(r => r.PageId));
         Assert.All(gateway.PageReads, r => Assert.Equal(PageInfo.Basic, r.Info));
-        AssertMetaHasOnly(root, "correlationId", "filtered", "possiblyIncomplete");
+        AssertMetaHasOnly(root, "correlationId", "filtered", "possiblyIncomplete", "snippets");
+        Assert.Equal(0, root.GetProperty("meta").GetProperty("snippets").GetArrayLength()); // read pages didn't match; the rest matched on their names
         Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
     }
 
@@ -237,6 +238,99 @@ public sealed class SearchToolTests
             Assert.Contains("\"filtered\":[]", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text, StringComparison.Ordinal);
             Assert.True(root.GetProperty("meta").GetProperty("possiblyIncomplete").GetBoolean());
         }
+    }
+
+    // --- Snippets (#323) --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task FindPages_Snippets_ForPagesMatchedOnTheirText_InDocumentOrder_NoneForTitleMatchesOrRemovedPages()
+    {
+        var gateway = new SearchGateway
+        {
+            SearchXml = Hierarchy(Page("a", "Untitled"), Page("b", "Tent list"), Page("c", "Untitled"), Page("d", "Trip plans")),
+        };
+        gateway.PageXml["a"] = PageXml("Pack the TENT and the stove");
+        gateway.PageXml["b"] = PageXml("tent pegs");
+        gateway.PageXml["c"] = PageXml("nothing here");
+        gateway.PageXml["d"] = PageXml("Borrow a tent from notebook A");
+
+        var root = Ok(await FindPages(gateway).FindPages("tent", NotebookId, cancellationToken: Ct));
+
+        Assert.Equal([("a", "Pack the TENT and the stove"), ("d", "Borrow a tent from notebook A")], Snippets(root));
+        Assert.Equal([("c", FilterReasons.NoMatch)], Filtered(root).Select(f => (f.PageId, f.Reason)));
+        Assert.DoesNotContain(gateway.PageReads, r => r.PageId == "b"); // kept on its name: never read, so no snippet
+        AssertMetaHasOnly(root, "correlationId", "filtered", "possiblyIncomplete", "snippets");
+    }
+
+    [Fact]
+    public async Task FindPages_Snippets_ALongPage_IsCappedAroundTheMatch_ThroughTheEnvelope()
+    {
+        var gateway = new SearchGateway { SearchXml = Hierarchy(Page("a", "Trip")) };
+        gateway.PageXml["a"] = PageXml(new string('x', 600) + " pitch the tent here " + new string('y', 600));
+
+        var root = Ok(await FindPages(gateway).FindPages("trip tent", NotebookId, cancellationToken: Ct));
+
+        var (id, text) = Assert.Single(Snippets(root));
+        Assert.Equal("a", id);
+        Assert.True(text.Length <= FindPagesUseCase.SnippetMaxChars);
+        Assert.Contains("pitch the tent here", text, StringComparison.Ordinal);
+        Assert.StartsWith(PageText.Ellipsis.ToString(), text, StringComparison.Ordinal);
+        Assert.EndsWith(PageText.Ellipsis.ToString(), text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FindPages_Snippets_CentreOnTheTermTheNameLacks_NotOnTheTitleLine()
+    {
+        // The name holds "trip" but not "tent", so the page is read; its text starts with the title line "Trip plans".
+        var gateway = new SearchGateway { SearchXml = Hierarchy(Page("a", "Trip plans")) };
+        gateway.PageXml["a"] = "<?xml version=\"1.0\"?>\n<one:Page " + Ns + " ID=\"a\" name=\"Trip plans\"><one:Title><one:OE><one:T><![CDATA[Trip plans]]></one:T></one:OE></one:Title>"
+            + "<one:Outline><one:OEChildren><one:OE><one:T><![CDATA[" + new string('x', 600) + " pitch the tent here " + new string('y', 600) + "]]></one:T></one:OE></one:OEChildren></one:Outline></one:Page>";
+
+        var root = Ok(await FindPages(gateway).FindPages("trip tent", NotebookId, cancellationToken: Ct));
+
+        var (_, text) = Assert.Single(Snippets(root));
+        Assert.Contains("pitch the tent here", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Trip plans", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FindPages_Snippets_NoneForRecycleBinOrVanishedPages()
+    {
+        var gateway = new SearchGateway
+        {
+            SearchXml = Hierarchy(Page("a", "Untitled"), "<one:Page ID=\"bin\" name=\"Untitled\" isInRecycleBin=\"true\"/>", Page("gone", "Untitled")),
+        };
+        gateway.PageXml["a"] = PageXml("tent");
+        gateway.PageXml["bin"] = PageXml("tent");
+        gateway.PageFailures["gone"] = new OneNoteException(ErrorCode.ObjectNotFound, "GetPageContent failed: hrObjectDoesNotExist (0x80042014).", unchecked((int)0x80042014));
+
+        var root = Ok(await FindPages(gateway).FindPages("tent", NotebookId, cancellationToken: Ct));
+
+        Assert.Equal([("a", "tent")], Snippets(root));
+        Assert.Equal([("bin", FilterReasons.RecycleBin), ("gone", FilterReasons.NotFound)], Filtered(root).Select(f => (f.PageId, f.Reason)));
+    }
+
+    [Fact]
+    public async Task FindPages_Snippets_EmptyQuery_IsAnEmptyList()
+    {
+        var gateway = new SearchGateway { SearchXml = Hierarchy(Page("a", "Untitled")) };
+        gateway.PageXml["a"] = PageXml("words");
+
+        var root = Ok(await FindPages(gateway).FindPages(string.Empty, NotebookId, cancellationToken: Ct));
+
+        Assert.Empty(Snippets(root));
+    }
+
+    [Fact]
+    public async Task FindPages_TitleOnly_AndFindMeta_HaveNoSnippets()
+    {
+        var gateway = new SearchGateway();
+        gateway.Hierarchies[(NotebookId, HierarchyScope.Pages)] = Hierarchy(Page("a", "Trip plan"));
+        var titleOnly = Ok(await FindPages(gateway).FindPages("trip", NotebookId, titleOnly: true, cancellationToken: Ct));
+        var meta = Ok(await FindMeta(new SearchGateway { SearchXml = Hierarchy(Page("a", "x", "<one:Meta name=\"m\" content=\"1\"/>")) }).FindMeta("m", NotebookId, cancellationToken: Ct));
+
+        Assert.False(titleOnly.GetProperty("meta").TryGetProperty("snippets", out _));
+        Assert.False(meta.GetProperty("meta").TryGetProperty("snippets", out _));
     }
 
     // --- Title only (#321) ------------------------------------------------------------------------------------------
@@ -504,6 +598,10 @@ public sealed class SearchToolTests
     private static string PageXml(string body) =>
         "<?xml version=\"1.0\"?>\n<one:Page " + Ns + " ID=\"{p}\" name=\"Untitled\"><one:Title><one:OE><one:T><![CDATA[]]></one:T></one:OE></one:Title>"
         + "<one:Outline><one:OEChildren><one:OE><one:T><![CDATA[" + body + "]]></one:T></one:OE></one:OEChildren></one:Outline></one:Page>";
+
+    private static List<(string PageId, string Text)> Snippets(JsonElement root) =>
+        [.. root.GetProperty("meta").GetProperty("snippets").EnumerateArray()
+            .Select(s => (s.GetProperty("pageId").GetString()!, s.GetProperty("text").GetString()!))];
 
     private static List<FilteredPage> Filtered(JsonElement root) =>
         [.. root.GetProperty("meta").GetProperty("filtered").EnumerateArray()
