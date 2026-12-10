@@ -14,6 +14,7 @@ public sealed class PluginPackagingTests
     private const string RemovedMarketplace = ".claude-plugin/marketplace.json";
     private const string ReleaseWorkflow = ".github/workflows/release.yml";
     private const string CiWorkflow = ".github/workflows/ci.yml";
+    private const string PinCatalogWorkflow = ".github/workflows/pin-catalog.yml";
     private const string PackScript = "scripts/pack-plugin.ps1";
     private const string RepoUrl = "https://github.com/sentienceAdjacent/onenote-mcp";
 
@@ -279,6 +280,82 @@ public sealed class PluginPackagingTests
         var yaml = ReadText(ReleaseWorkflow);
         Assert.Matches(@"(?m)^permissions:\s*\{\}\s*$", yaml);
         Assert.Single(Regex.Matches(yaml, @"(?m)^\s+contents:\s*write\s*$"));
+    }
+
+    /// <summary>The text of one top-level job in a workflow: from its "  name:" line to the next job or the end.</summary>
+    private static string JobText(string yaml, string job)
+    {
+        var lines = yaml.ReplaceLineEndings("\n").Split('\n');
+        var start = Array.IndexOf(lines, $"  {job}:");
+        Assert.True(start >= 0, $"The workflow must have a job '{job}'.");
+        var end = Array.FindIndex(lines, start + 1, l => Regex.IsMatch(l, @"^  [\w-]+:\s*$") || Regex.IsMatch(l, @"^\S"));
+        return string.Join('\n', lines[start..(end < 0 ? lines.Length : end)]);
+    }
+
+    [Fact]
+    public void ReleaseWorkflow_PinsTheCatalogAfterPublish_ForStableReleasesOnly()
+    {
+        // #338, AD-15: after publish, so a failure never blocks or undoes the release; stable only (Phill, 2026-12-10).
+        var job = JobText(ReadText(ReleaseWorkflow), "pin-catalog");
+        Assert.Matches(@"(?m)^\s+needs:\s*\[build,\s*publish\]\s*$", job);
+        Assert.Matches(@"(?m)^\s+if:\s*needs\.build\.outputs\.prerelease == 'false'\s*$", job);
+        Assert.Matches(@"(?m)^\s+permissions:\s*\{\}\s*$", job);
+        Assert.Matches(@"(?m)^\s+uses:\s*\./\.github/workflows/pin-catalog\.yml\s*$", job);
+        Assert.Matches(@"(?m)^\s+tag:\s*\$\{\{ github\.ref_name \}\}\s*$", job);
+    }
+
+    [Fact]
+    public void CatalogSyncToken_IsPassedOnlyToPinCatalog()
+    {
+        // The one cross-repo secret (AD-15) reaches no build or publish step: release.yml names it once, inside pin-catalog,
+        // and no workflow other than release.yml and pin-catalog.yml names it at all.
+        const string Secret = "secrets.CATALOG_SYNC_TOKEN";
+        var release = ReadText(ReleaseWorkflow);
+        Assert.Single(Regex.Matches(release, Regex.Escape(Secret)));
+        Assert.Contains(Secret, JobText(release, "pin-catalog"), StringComparison.Ordinal);
+
+        var others = Directory.GetFiles(RepoPaths.Combine(".github", "workflows"), "*.yml")
+            .Where(f => Path.GetFileName(f) is not ("release.yml" or "pin-catalog.yml"))
+            .Where(f => File.ReadAllText(f).Contains("CATALOG_SYNC_TOKEN", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToList();
+        Assert.Empty(others);
+    }
+
+    [Fact]
+    public void PinCatalogWorkflow_DispatchesTheCatalogSync_WithNoOtherPermission()
+    {
+        var yaml = ReadText(PinCatalogWorkflow).ReplaceLineEndings("\n");
+
+        // Callable from release.yml, and by hand to pin again or to try the failure paths without a release.
+        Assert.Matches(@"(?m)^  workflow_call:\s*$", yaml);
+        Assert.Matches(@"(?m)^  workflow_dispatch:\s*$", yaml);
+        Assert.Matches(@"(?m)^permissions:\s*\{\}\s*$", yaml);
+        Assert.Matches(@"(?m)^    permissions:\s*\{\}\s*$", yaml);
+        Assert.DoesNotMatch(@"(?m)^\s+(contents|actions):\s*(read|write)\s*$", yaml);
+
+        // The tag reaches the shell through env only, never spliced into a script.
+        Assert.Contains("TAG: ${{ inputs.tag }}", yaml, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(yaml, @"\$\{\{\s*inputs\."));
+        Assert.Contains("CATALOG: sentienceAdjacent/plugins", yaml, StringComparison.Ordinal);
+        Assert.Contains("gh workflow run sync -R \"$CATALOG\" --ref main", yaml, StringComparison.Ordinal);
+
+        int Step(string name)
+        {
+            var at = yaml.IndexOf($"- name: {name}", StringComparison.Ordinal);
+            Assert.True(at >= 0, $"{PinCatalogWorkflow} must have the step '{name}'.");
+            return at;
+        }
+
+        var tag = Step("Check the tag is a stable release tag");
+        var token = Step("Check the token is set");
+        var dispatch = Step("Start the catalog's sync");
+        var expiry = Step("Warn before the token expires");
+        var confirm = Step("Confirm the pin reached the tag");
+        Assert.True(tag < token && token < dispatch && dispatch < expiry && expiry < confirm, "The steps must run in this order.");
+
+        // The expiry warning never fails the job.
+        Assert.Matches(@"^- name: Warn before the token expires\n\s+continue-on-error: true\n", yaml[expiry..]);
     }
 
     private const string GuideSkill = "plugin/skills/guide/SKILL.md";

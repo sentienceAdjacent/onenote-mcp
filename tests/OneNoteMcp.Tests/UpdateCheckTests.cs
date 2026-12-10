@@ -240,7 +240,8 @@ public sealed class UpdateCheckTests
 
         Assert.NotNull(notice);
         Assert.Contains("/plugin marketplace update sentienceadjacent", notice.UserAction, StringComparison.Ordinal);
-        Assert.Contains("up to a day", notice.UserAction, StringComparison.Ordinal);
+        Assert.Contains("within a few minutes", notice.UserAction, StringComparison.Ordinal);
+        Assert.DoesNotContain("up to a day", notice.UserAction, StringComparison.Ordinal);
         Assert.DoesNotContain("https://", notice.UserAction, StringComparison.Ordinal);
     }
 

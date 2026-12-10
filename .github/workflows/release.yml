@@ -2,10 +2,12 @@ name: release
 
 # Story 1.11. Push a tag v<Version> (Directory.Build.props) on a commit that is on main.
 # The build job refuses any other tag (AD-14), reruns every CI check on the tagged commit, and
-# packs the release assets. The publish job uploads those exact bytes as a GitHub Release. The
-# catalog in sentienceAdjacent/plugins pins it from there: its own sync workflow reads this repo's
-# releases (AD-15). A version string is never reused (AD-19), so a failed release is retried with
-# a new version, not by moving the tag.
+# packs the release assets. The publish job uploads those exact bytes as a GitHub Release. For a
+# stable release, the pin-catalog job (pin-catalog.yml, #338) then starts the sync workflow in
+# sentienceAdjacent/plugins, which pins the catalog to this repo's newest stable release, and checks
+# the pin reached the tag (AD-15). A version string is never reused (AD-19), so a failed release is
+# retried with a new version, not by moving the tag. A red pin-catalog job leaves the release
+# published: pin by hand with gh workflow run sync -R sentienceAdjacent/plugins.
 
 on:
   push:
@@ -14,7 +16,8 @@ on:
 permissions: {}
 
 # One group per tag, so quickly pushed tags never cancel each other's pending runs. Runs for
-# different tags can finish out of order; the catalog's sync only ever moves its pin forward.
+# different tags can finish out of order; the catalog's sync only ever moves its pin forward, and
+# pin-catalog passes once the pin is at or above its tag.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -209,3 +212,16 @@ jobs:
           sha256sum -c "$ZIP.sha256" OneNoteMcp.exe.sha256 onenote-com-mcp.mcpb.sha256 "$GUIDE_NAME.zip.sha256"
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA256"
           test "$(sha256sum onenote-com-mcp.mcpb | cut -d' ' -f1)" = "$MCPB_SHA256"
+
+  # #338, AD-15: after a stable release is published, start the catalog's sync and check the pin reached
+  # the tag. The catalog pins stable releases only (Phill, 2026-12-10), so a prerelease skips this. It
+  # runs after publish, so its failure turns the run red but never blocks or undoes the release.
+  pin-catalog:
+    needs: [build, publish]
+    if: needs.build.outputs.prerelease == 'false'
+    permissions: {}
+    uses: ./.github/workflows/pin-catalog.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      CATALOG_SYNC_TOKEN: ${{ secrets.CATALOG_SYNC_TOKEN }}

@@ -516,11 +516,31 @@ Issues and pull requests are welcome. Every pull request needs the contributor a
 
 - refuses the tag unless it is exactly `v<Version>` and its commit is on `main`, before building anything. It also refuses a version that already has a release;
 - reruns every CI check on the tagged commit: the build with warnings as errors, the unit tests, the offline integration tests, `scripts/pack-plugin.ps1`, and `claude plugin validate --strict` on the staged plugin and on `guide-plugin`, then packs the Claude desktop app extension with `scripts/pack-mcpb.ps1` (the same exe bytes, checked after packing), and packs the desktop guide skill with `scripts/pack-guide.ps1`;
-- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote-com-mcp.mcpb`, the guide skill `onenote-com-mcp-guide.zip`, and a `.sha256` for each. It downloads them back and checks the hashes.
+- publishes a GitHub Release, marked as a prerelease when the version has a suffix, with notes generated from the commits. Its assets are the plugin zip, the bare `OneNoteMcp.exe`, the desktop app extension `onenote-com-mcp.mcpb`, the guide skill `onenote-com-mcp-guide.zip`, and a `.sha256` for each. It downloads them back and checks the hashes;
+- for a stable release only (no prerelease suffix), pins the catalog: its `pin-catalog` job (`.github/workflows/pin-catalog.yml`) starts the `sync` workflow in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins), which checks the new zip against its `.sha256` and commits the pin to that repo's `main`, then waits up to 8 minutes for the catalog to pin the tag (or a newer release). The catalog pins stable releases only, and a pin only moves forward by semver, so an older release never replaces a newer one. A prerelease is never offered through the catalog: try it from its release zip with `claude --plugin-dir`.
 
-**Then pin the catalog:** run the `sync` workflow in [sentienceAdjacent/plugins](https://github.com/sentienceAdjacent/plugins) with `gh workflow run sync -R sentienceAdjacent/plugins`. Its daily run is only a backstop: GitHub pauses scheduled workflows in a public repo after 60 days without activity (re-enable it from the Actions tab). It checks the new zip against its `.sha256` and commits the pin to that repo's `main`. The pin only moves forward by semver, so an older release never replaces a newer one.
+Nobody needs to run anything after tagging. If the `pin-catalog` job is red, the release is still published: read the job's error, which names the cause (most often an expired token, see below), fix it, and start the pin yourself with `gh workflow run sync -R sentienceAdjacent/plugins`, or run the job again with `gh workflow run pin-catalog -R sentienceAdjacent/onenote-mcp -f tag=v<Version>`. The catalog's own daily run is only a backstop: it can start hours late, and GitHub pauses scheduled workflows in a public repo after 60 days without activity (re-enable it from the Actions tab).
 
-If a check fails, nothing is published: fix the cause and release a new version. Don't move the tag, and don't upload a rebuilt zip under an existing version. If only the sync fails, the release itself is good: fix the cause and run `sync` again. Release builds are unsigned for now.
+If a check fails, nothing is published: fix the cause and release a new version. Don't move the tag, and don't upload a rebuilt zip under an existing version. If only the catalog pin fails, the release itself is good: fix the cause and pin again as above. Release builds are unsigned for now.
+
+### Catalog token
+
+`pin-catalog` uses the repository secret `CATALOG_SYNC_TOKEN`: a fine-grained personal access token that can only drive the workflows of `sentienceAdjacent/plugins` (Actions: read and write). That lets it start, cancel, re-run, enable and disable that repo's workflows and delete their run logs; it can't change the catalog's files, and the sync still decides each pin itself from the public releases and their hashes. The job warns 30 days before the token expires, and fails with a message naming the cause once it has.
+
+To create it, or to replace it:
+
+1. On GitHub, open your profile picture menu, then **Settings**, **Developer settings**, **Personal access tokens**, **Fine-grained tokens**, and **Generate new token**.
+2. **Token name:** `onenote-mcp release starts catalog sync`.
+3. **Expiration:** one year from today. GitHub allows longer, or no expiry, unless the organisation's policy limits it, but a year keeps a forgotten token from lasting forever. Put a reminder in your calendar two weeks before.
+4. **Description:** `Lets onenote-mcp's release workflow start the catalog's sync workflow.`
+5. **Resource owner:** `sentienceAdjacent` (the organisation, not your own account).
+6. **Repository access:** **Only select repositories**, then `sentienceAdjacent/plugins` only.
+7. **Permissions:** under repository permissions, set **Actions** to **Read and write**. **Metadata: Read-only** is added by itself. Leave everything else at **No access**.
+8. Select **Generate token** and copy it. If the organisation requires approval for fine-grained tokens, an owner approves it under the organisation's **Settings**, **Personal access tokens**, **Pending requests**; a request from an organisation owner is approved by itself.
+9. In a terminal, run `gh secret set CATALOG_SYNC_TOKEN -R sentienceAdjacent/onenote-mcp`, paste the token when asked, and press Enter.
+10. To check it without a release, run `gh workflow run pin-catalog -R sentienceAdjacent/onenote-mcp -f tag=v<the newest stable version>`. It starts the catalog's sync (which pins nothing new) and should go green within a minute or two.
+
+To renew it before it expires, open the token on the same page, choose **Regenerate token**, pick a new date, and repeat steps 9 and 10.
 
 ## Acknowledgements
 

@@ -209,7 +209,7 @@ public sealed class UpdateCheck
     {
         var message = $"A newer version of OneNoteMcp is out: {tag}. This server is {currentText}.";
         var userAction = plugin
-            ? $"Tell the user once, not again in this conversation: to update the OneNote plugin in Claude Code, run {PluginUpdateCommand}, then restart Claude Code. The plugin catalog can take up to a day to list a new release, so if the update finds nothing yet, try again tomorrow."
+            ? $"Tell the user once, not again in this conversation: to update the OneNote plugin in Claude Code, run {PluginUpdateCommand}, then restart Claude Code. The plugin catalog usually lists a new release within a few minutes of it coming out, so if the update finds nothing yet, try again later."
             : $"Tell the user once, not again in this conversation: the new release is at https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(tag)}. Nothing updates by itself. If they use the Claude desktop app, the guide plugin updates separately; how the app updates an added plugin isn't confirmed yet, so don't name a step for it.";
         return new ToolWarning(ToolWarnings.UpdateAvailable, message, userAction);
     }
