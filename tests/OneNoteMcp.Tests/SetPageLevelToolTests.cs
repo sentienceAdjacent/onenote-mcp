@@ -526,6 +526,19 @@ public sealed class SetPageLevelToolTests : IDisposable
     // --- COM failures and the read-back ------------------------------------------------------------------------------
 
     [Fact]
+    public async Task ALevelChangeHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice()
+    {
+        Grant();
+        gateway.UpdateHierarchyFailure = HungBox.Write("UpdateHierarchy");
+
+        var error = Error(await Tool().SetPageLevel(Id("A"), 2, Basis(Lmt), Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Contains("journal entry", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        await AssertLockFreeAsync();
+    }
+
+    [Fact]
     public async Task AModalDialog_IsModalDialogOpen_Retryable_NamingTheEntry_NeverRetried()
     {
         Grant();

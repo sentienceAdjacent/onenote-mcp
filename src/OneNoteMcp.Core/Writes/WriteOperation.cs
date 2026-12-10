@@ -81,7 +81,8 @@ public abstract class WriteOperation<TResult>
                 ex,
                 ex.OutcomeUnknown,
                 ex.UserAction,
-                ex.Retryable);
+                ex.Retryable,
+                userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
     }
 

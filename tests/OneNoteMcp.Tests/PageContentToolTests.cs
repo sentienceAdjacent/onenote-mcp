@@ -374,6 +374,21 @@ public sealed class PageContentToolTests
     }
 
     [Fact]
+    public async Task ObjectNotFound_WhenTheConfirmingPageReadHungBehindAModalBox_IsThatError()
+    {
+        // #340, Fable F2: the probe kept a hung read only by its Timeout code; a hung read behind a box is ModalDialogOpen now.
+        var gateway = new ScriptedGateway(
+            string.Empty,
+            binaryFailure: new OneNoteException(ErrorCode.ObjectNotFound, "GetBinaryPageContent failed: hrObjectDoesNotExist (0x80042014).", unchecked((int)0x80042014)),
+            pageFailure: HungBox.Call("GetPageContent"));
+
+        var error = Error(await BinaryTool(gateway).GetBinaryPageContent("{p}", XpsCallbackId, Ct));
+
+        Assert.Equal("ModalDialogOpen", error.GetProperty("code").GetString());
+        Assert.StartsWith("GetPageContent did not return within 30 s; a box is open in OneNote", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ObjectNotFound_WhenTheClientCancelsDuringTheConfirmingPageRead_IsCancelled()
     {
         // The real path: the gateway's read ends with OperationCanceledException, which the probe never caught, so

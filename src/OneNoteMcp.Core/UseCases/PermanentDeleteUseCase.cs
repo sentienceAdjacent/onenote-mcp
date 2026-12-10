@@ -540,7 +540,7 @@ public sealed class PermanentDeleteWrite : WriteOperation<IReadOnlyList<ToolWarn
         catch (OneNoteException ex) when (FailureNote is { } note)
         {
             // The pipeline still decides outcomeUnknown (AD-9); the message names the entry (2.11 plan Q1).
-            throw new OneNoteException(ex.Code, $"{ex.Message} {note}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable);
+            throw new OneNoteException(ex.Code, $"{ex.Message} {note}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
 
         return [.. warnings];

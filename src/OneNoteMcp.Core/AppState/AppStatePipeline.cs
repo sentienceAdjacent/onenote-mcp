@@ -24,7 +24,10 @@ namespace OneNoteMcp.Core.AppState;
 /// <see cref="ErrorCode.Timeout"/>, <see cref="ErrorCode.ComUnavailable"/> or <see cref="ErrorCode.Cancelled"/>, or with
 /// HRESULT <c>0x800706BE</c>, the deadline, or the client's cancel, gets <c>outcomeUnknown</c> (AD-9); an operation that marks
 /// its send (<see cref="AppStateOperation{TResult}.MarksStateChange"/>) gets it only once it has marked it. It is never
-/// retried. Every other failure, <see cref="ErrorCode.ModalDialogOpen"/> included, passes through unchanged.</item>
+/// retried. A call the gateway gave up on while it still ran is ambiguous whatever its code; one that hung behind a modal box
+/// (<see cref="ErrorCode.ModalDialogOpen"/>, #340) gets <see cref="ModalBox.WriteUserAction"/> when it is marked
+/// <c>outcomeUnknown</c>. Every other failure, OneNote's own <see cref="ErrorCode.ModalDialogOpen"/> included, passes through
+/// unchanged.</item>
 /// <item>Step 8, for an operation that took the lock: release it, whatever the outcome. Once step 7 has started, while the
 /// gateway reports an abandoned write still running in OneNote, the lock is kept (in the background; the result isn't
 /// delayed) until that call returns or the deadline runs out, whichever is first (AD-3, AD-18).</item>
@@ -111,7 +114,16 @@ public sealed class AppStatePipeline
             }
             catch (OneNoteException ex) when (operation.OutcomeMayBeUnknown && WritePipeline.IsAmbiguous(ex))
             {
-                throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, outcomeUnknown: true, userAction: ex.UserAction);
+                // #340 (PR #353 review): a state change hung behind a box keeps the box advice, which covers the unknown outcome.
+                var boxed = ModalBox.IsHungBehindBox(ex);
+                throw new OneNoteException(
+                    ex.Code,
+                    ex.Message,
+                    ex.ComHResult,
+                    ex,
+                    outcomeUnknown: true,
+                    userAction: boxed ? ModalBox.WriteUserAction : ex.UserAction,
+                    userActionCoversUnknownOutcome: boxed || ex.UserActionCoversUnknownOutcome);
             }
             catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
             {

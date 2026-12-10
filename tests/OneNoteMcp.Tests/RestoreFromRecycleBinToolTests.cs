@@ -1046,6 +1046,18 @@ public sealed class RestoreFromRecycleBinToolTests : IDisposable
     // --- After the call ----------------------------------------------------------------------------------------------
 
     [Fact]
+    public async Task ARestoreHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice()
+    {
+        Grant();
+        gateway.OnUpdateHierarchy = null;
+        gateway.UpdateHierarchyFailure = HungBox.Write("UpdateHierarchy");
+
+        var error = Error(await Tool().RestoreFromRecycleBin(LostId, null, null, null, Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+    }
+
+    [Fact]
     public async Task APartialCopy_IsObjectNotFound_OutcomeUnknown_NamingTheJournalEntry()
     {
         Grant();

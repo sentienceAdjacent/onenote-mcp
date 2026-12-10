@@ -161,14 +161,31 @@ public sealed partial class ComGateway
                     return await item.Task.ConfigureAwait(false);
             }
 
-            // Started: it is still running in COM, a hang.
+            // Started: it is still running in COM, a hang. #340: ask whether OneNote shows a modal box before giving up on it,
+            // then look again, since the call may have returned meanwhile: its own outcome then stands (Fable F8).
+            var box = IsShowingModalBox();
+            if (item.Task.IsCompleted)
+            {
+                return await item.Task.ConfigureAwait(false);
+            }
+
             if (kind == CallKind.Write)
             {
                 TrackAbandonedWrite(item.Task);
             }
 
             Poison(worker);
-            throw new OneNoteException(ErrorCode.Timeout, $"{method} did not return within {seconds} s; the connection to OneNote was reset.");
+            if (box == true)
+            {
+                // Only a write is outcomeUnknown here: it is the only kind tracked as abandoned, and an AppState pipeline marks
+                // its own state change unknown (AD-7; Fable F3). A hung connect (activation, a read) is a plain retryable one.
+                throw ModalBox.Hung(method, seconds, write: kind == CallKind.Write);
+            }
+
+            throw new OneNoteException(ErrorCode.Timeout, $"{method} did not return within {seconds} s; the connection to OneNote was reset.")
+            {
+                CallHung = true,
+            };
         }
         catch (TimeoutException)
         {
@@ -298,16 +315,28 @@ public sealed partial class ComGateway
             return;
         }
 
+        bool outstanding;
         lock (gate)
         {
-            if (outstandingWrites > 0)
-            {
-                throw new OneNoteException(
-                    ErrorCode.ComBusy,
-                    $"{method} wasn't sent: an earlier write to OneNote timed out or was cancelled and hasn't returned yet.",
-                    userAction: "Wait for OneNote to finish the earlier write, then retry.");
-            }
+            outstanding = outstandingWrites > 0;
         }
+
+        if (!outstanding)
+        {
+            return;
+        }
+
+        // #340 (Phill, Q2): the window check runs outside the gate (Fable F12); with a box up, the earlier write may be
+        // waiting on it, and this call, never sent, is retryable once the user has answered it.
+        if (IsShowingModalBox() == true)
+        {
+            throw ModalBox.HeldBack($"{method} wasn't sent: an earlier write to OneNote hasn't returned, and a box is open in OneNote that it may be waiting on.");
+        }
+
+        throw new OneNoteException(
+            ErrorCode.ComBusy,
+            $"{method} wasn't sent: an earlier write to OneNote timed out or was cancelled and hasn't returned yet.",
+            userAction: "Wait for OneNote to finish the earlier write, then retry.");
     }
 
     /// <summary>Counts <paramref name="call"/> as an outstanding abandoned write until it returns, however it ends.</summary>

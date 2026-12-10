@@ -22,14 +22,15 @@ namespace OneNoteMcp.Com;
 /// (<see cref="StaThread"/>, one thread and one COM reference each), applying every AD-3 rule:
 /// <list type="bullet">
 /// <item>One live worker at a time. Each call's deadline (<c>timeouts.call</c>) covers its queue wait plus the call.</item>
-/// <item>A call that outlives its deadline returns <see cref="ErrorCode.Timeout"/> and poisons its worker: queued calls
+/// <item>A call that outlives its deadline returns <see cref="ErrorCode.Timeout"/>, or <see cref="ErrorCode.ModalDialogOpen"/>
+/// when OneNote shows a modal box at that moment (#340; a write's then <c>outcomeUnknown</c>), and poisons its worker: queued calls
 /// fail <see cref="ErrorCode.ComBusy"/>, and the next call gets a fresh worker. A poisoned worker releases its COM
 /// reference and exits if its call ever returns. While <see cref="MaxAbandonedWorkers"/> are outstanding, every call
 /// returns <see cref="ErrorCode.ComUnavailable"/> without touching COM.</item>
 /// <item>A write (<c>CreateNewPage</c>, <c>UpdatePageContent</c>, <c>DeletePageContent</c>, <c>CloseNotebook</c>, or the raw seam without the
 /// disconnect retry) that started in OneNote and was then left, by its deadline or its caller's cancel, is outstanding
 /// until it returns. Meanwhile every call but a read (writes, <c>NavigateTo</c>) returns <see cref="ErrorCode.ComBusy"/>
-/// without touching COM, and <see cref="WaitForAbandonedWritesAsync"/> stays pending. A write abandoned while still
+/// without touching COM (<see cref="ErrorCode.ModalDialogOpen"/>, retryable, while OneNote shows a modal box; #340), and <see cref="WaitForAbandonedWritesAsync"/> stays pending. A write abandoned while still
 /// queued never ran and isn't tracked.</item>
 /// <item>A write's pending-write record (<see cref="PendingWrites"/>, AD-18) is on disk from just before its COM call until
 /// that call returns, so other server processes see one that was abandoned. A write that can't be recorded isn't sent.</item>
@@ -145,6 +146,24 @@ public sealed partial class ComGateway : IOneNoteGateway, IDisposable
             {
                 return worker?.HasApplication ?? false;
             }
+        }
+    }
+
+    /// <summary>
+    /// #340 (AD-3): the process probe's modal-box check (<see cref="IProcessProbe.IsOneNoteShowingModalBox"/>), never
+    /// throwing: a probe that fails can't tell.
+    /// </summary>
+    public bool? IsShowingModalBox()
+    {
+        try
+        {
+            return probe.IsOneNoteShowingModalBox();
+        }
+#pragma warning disable CA1031 // A doubt is "can't tell": the caller keeps its old answer.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return null;
         }
     }
 

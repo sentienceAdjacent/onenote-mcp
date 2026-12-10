@@ -1216,6 +1216,17 @@ public sealed class PublishToolTests : IDisposable
     }
 
     [Fact]
+    public async Task APublishHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice_NamingThePath()
+    {
+        gateway.PublishFailure = HungBox.Write("Publish");
+
+        var error = Error(await Tool().Publish(PageId, "x.pdf", PublishFormatArgument.Pdf, Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Contains(Path.Combine(CanonicalRoot, "x.pdf"), error.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task APublishThatTimesOutInCom_IsOutcomeUnknown_NamingThePath()
     {
         gateway.PublishFailure = new OneNoteException(ErrorCode.Timeout, "Publish timed out.");

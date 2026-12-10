@@ -316,4 +316,10 @@ public interface IOneNoteGateway
     /// is none. Only the write pipeline waits on it, to keep the write lock until such a call settles.
     /// </summary>
     Task WaitForAbandonedWritesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Whether OneNote is showing a modal box now (#340, AD-3): true, false, or null when it can't tell. Never touches COM,
+    /// never throws. The default can't tell, for test doubles and gateways that don't look.
+    /// </summary>
+    bool? IsShowingModalBox() => null;
 }

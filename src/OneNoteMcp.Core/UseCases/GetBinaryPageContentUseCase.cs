@@ -90,7 +90,7 @@ public sealed class GetBinaryPageContentUseCase(IOneNoteGateway gateway, ReadAcc
         {
             basic = await gateway.GetPageContentAsync(pageId, PageInfo.Basic, ct).ConfigureAwait(false);
         }
-        catch (OneNoteException ex) when (ex.Code is not (ErrorCode.Timeout or ErrorCode.Cancelled))
+        catch (OneNoteException ex) when (ex.Code is not (ErrorCode.Timeout or ErrorCode.Cancelled) && !OneNoteException.WasHung(ex))
         {
             return false;
         }

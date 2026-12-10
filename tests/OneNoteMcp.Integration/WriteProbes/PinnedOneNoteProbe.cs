@@ -62,6 +62,9 @@ internal sealed class PinnedOneNoteProbe : IProcessProbe
         return tripped is null ? inner.CheckIntegrity() : new IntegrityReport(null, []);
     }
 
+    /// <summary>#340: the real window check; it reads windows only, so it runs even after the breaker tripped.</summary>
+    public bool? IsOneNoteShowingModalBox() => inner.IsOneNoteShowingModalBox();
+
     internal static HashSet<int> OneNoteProcessIds()
     {
         var processes = Process.GetProcessesByName("ONENOTE");

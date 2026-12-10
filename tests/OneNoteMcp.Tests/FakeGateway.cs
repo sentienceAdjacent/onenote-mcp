@@ -742,6 +742,11 @@ internal sealed class FakeGateway : IOneNoteGateway
     public Task WaitForAbandonedWritesAsync(CancellationToken ct) =>
         AbandonedWrites is { } pending ? pending.Task.WaitAsync(ct) : Task.CompletedTask;
 
+    /// <summary>The modal-box check's answer (#340); null (can't tell) by default.</summary>
+    public bool? ModalBox { get; set; }
+
+    public bool? IsShowingModalBox() => ModalBox;
+
     private static string Bool(bool value) => value ? "true" : "false";
 
     private Task<string> Serve(string asyncMethod, params string?[] args)

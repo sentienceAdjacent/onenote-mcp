@@ -247,6 +247,54 @@ public sealed class CloseNotebookToolTests
     }
 
     [Fact]
+    public async Task ASyncHungBehindAModalBox_IsModalDialogOpen_Retryable_NotOutcomeUnknown_NoClose()
+    {
+        // #340, Fable F2: the sync before the close is an AppState call; hung behind a box it closed nothing.
+        var gateway = Gateway();
+        gateway.SyncFailure = HungBox.Call("SyncHierarchy");
+        var writeLock = AppStatePipelineTests.TestLock();
+
+        var error = Error(await Tool(gateway, writeLock).CloseNotebook(LocalId, Ct), "ModalDialogOpen");
+
+        Assert.False(error.TryGetProperty("outcomeUnknown", out _));
+        Assert.True(error.GetProperty("retryable").GetBoolean());
+        Assert.Contains("wasn't closed", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(gateway.CloseCalls);
+        Assert.True(await AppStatePipelineTests.CanTakeAsync(writeLock));
+    }
+
+    [Fact]
+    public async Task ACloseHungBehindAModalBox_IsOutcomeUnknown_WithTheBoxAdvice_AndNeverSaysItIsStillOpen()
+    {
+        // #340, Fable F9: the real path is the ambiguous branch, not the refusal branch's "still open".
+        var gateway = Gateway();
+        gateway.CloseFailure = HungBox.Write("CloseNotebook");
+
+        var error = Error(await Tool(gateway).CloseNotebook(LocalId, Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains("The close may still finish in OneNote", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("The notebook is still open.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Continue", error.GetProperty("userAction").GetString(), StringComparison.Ordinal); // a move's sentence only
+        Assert.Single(gateway.CloseCalls);
+    }
+
+    [Fact]
+    public async Task ACloseHeldBackByTheGateway_WhileABoxIsUp_KeepsTheHeldBackAdvice_Retryable_NotOutcomeUnknown()
+    {
+        // PR #353 review: the gateway's held-back refusal (nothing sent) keeps its own advice, not the close's.
+        var gateway = Gateway();
+        gateway.CloseFailure = ModalBox.HeldBack("CloseNotebook wasn't sent: an earlier write to OneNote hasn't returned, and a box is open in OneNote that it may be waiting on.");
+
+        var error = Error(await Tool(gateway).CloseNotebook(LocalId, Ct), "ModalDialogOpen");
+
+        Assert.False(error.TryGetProperty("outcomeUnknown", out _));
+        Assert.True(error.GetProperty("retryable").GetBoolean());
+        Assert.Equal(ModalBox.HeldBackUserAction, error.GetProperty("userAction").GetString());
+    }
+
+    [Fact]
     public async Task ACancelInTheSettle_IsCancelled_NotOutcomeUnknown_NoClose()
     {
         var gateway = Gateway();

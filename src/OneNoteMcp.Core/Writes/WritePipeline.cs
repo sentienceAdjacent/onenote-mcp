@@ -334,12 +334,18 @@ public sealed class WritePipeline
         $"The user approved that export folder from the chat. Where request_permission is listed, call it with kind revoke, grantKind exportFolder and grantKey \"{root}\" so the user can remove it; "
         + "otherwise ask the user to remove it from exportRoots in settings.json. Then retry.";
 
-    /// <summary>A step-7 failure that may have written (AD-9): the outcome is unknown.</summary>
+    /// <summary>
+    /// A step-7 failure that may have written (AD-9): the outcome is unknown. Also any failure already marked unknown, and any
+    /// call the gateway gave up on while it still ran in OneNote, whatever its code: a hung call behind a modal box is
+    /// <see cref="ErrorCode.ModalDialogOpen"/> (#340), and a rewrap keeps the hung call as its inner exception.
+    /// </summary>
     public static bool IsAmbiguous(OneNoteException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
         return exception.Code is ErrorCode.Timeout or ErrorCode.ComUnavailable or ErrorCode.Cancelled
-            || exception.ComHResult == CallFailedHResult;
+            || exception.ComHResult == CallFailedHResult
+            || exception.OutcomeUnknown
+            || OneNoteException.WasHung(exception);
     }
 
     private Task AbandonedWrites() => LockAndDeadline.AbandonedWrites(gateway);

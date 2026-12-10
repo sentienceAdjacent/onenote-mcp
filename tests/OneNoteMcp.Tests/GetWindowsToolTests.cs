@@ -210,6 +210,22 @@ public sealed class GetWindowsToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AReadHungBehindAModalBox_IsModalDialogOpen_Retryable_AndNeverOutcomeUnknown()
+    {
+        // #340, Fable F2: the read-as-retryable rule keyed on Timeout; ModalDialogOpen is retryable by its own row.
+        var gateway = new FakeGateway { WindowsFailure = HungBox.Call("Windows") };
+
+        var result = await Tool(gateway).GetWindows(Ct);
+
+        Assert.True(result.IsError);
+        var error = result.StructuredContent!.Value.GetProperty("error");
+        Assert.Equal("ModalDialogOpen", error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("retryable").GetBoolean());
+        Assert.False(error.TryGetProperty("outcomeUnknown", out _));
+        Assert.Equal(ModalBox.CallUserAction, error.GetProperty("userAction").GetString());
+    }
+
+    [Fact]
     public async Task ACancelWhileReading_IsCancelled_Retryable_AndNotOutcomeUnknown()
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);

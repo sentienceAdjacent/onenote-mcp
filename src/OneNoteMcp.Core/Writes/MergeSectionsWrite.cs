@@ -208,14 +208,14 @@ public sealed class MergeSectionsWrite : WriteOperation<MergeResult>
             // Internal (AD-9). The cloud settle first, then the re-read, here under the lock and before the throw.
             await CloudSettle.QuietlyAsync(settle, now.TouchesCloud, ct).ConfigureAwait(false);
             findings = await FindingsAfterFailureAsync(now, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, $"{ex.Message} {FailureNote}", ex.ComHResult, ex, outcomeUnknown: true, ex.UserAction, retryable: false);
+            throw new OneNoteException(ex.Code, $"{ex.Message} {FailureNote}", ex.ComHResult, ex, outcomeUnknown: true, ex.UserAction, retryable: false, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
         catch (OneNoteException ex) when (WritePipeline.IsAmbiguous(ex))
         {
             // Every other outcomeUnknown failure gets the same re-read; the pipeline still sets outcomeUnknown (AD-9).
             await CloudSettle.QuietlyAsync(settle, now.TouchesCloud, ct).ConfigureAwait(false);
             findings = await FindingsAfterFailureAsync(now, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, $"{ex.Message} {FailureNote}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable);
+            throw new OneNoteException(ex.Code, $"{ex.Message} {FailureNote}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
         catch (OperationCanceledException)
         {
@@ -228,7 +228,7 @@ public sealed class MergeSectionsWrite : WriteOperation<MergeResult>
             // Not ambiguous (0x8004201B SectionLocked, 0x80042030 ModalDialogOpen, ...): the message names the journal
             // entry (2.11 Q1). A cloud merge settles first, so the next write waits (as a move, 3.12 Q4).
             await CloudSettle.QuietlyAsync(settle, now.TouchesCloud, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, $"{ex.Message} {FailureNote}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable);
+            throw new OneNoteException(ex.Code, $"{ex.Message} {FailureNote}", ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
 
         return new MergeResult(null, [.. warnings]);
