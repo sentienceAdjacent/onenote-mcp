@@ -1662,6 +1662,10 @@
               "pages"
             ],
             "default": "notebooks"
+          },
+          "compact": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false

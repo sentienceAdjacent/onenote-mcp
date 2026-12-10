@@ -111,8 +111,8 @@ internal sealed class LargeResultHarness : IDisposable
     public async Task<CallToolResult> Page(bool includeBinary = false, bool compact = false, PageFormatArgument format = PageFormatArgument.Xml, bool includeHashes = false) =>
         Track(await new GetPageContentTool(Runner, new GetPageContentUseCase(Gateway)).GetPageContent("{P}{1}{E1}", includeBinary, compact, Ct, format, includeHashes));
 
-    public async Task<CallToolResult> Hierarchy() =>
-        Track(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(Gateway)).GetHierarchy(cancellationToken: Ct));
+    public async Task<CallToolResult> Hierarchy(bool compact = false) =>
+        Track(await new GetHierarchyTool(Runner, new GetHierarchyUseCase(Gateway)).GetHierarchy(compact: compact, cancellationToken: Ct));
 
     public async Task<CallToolResult> BinaryRead() =>
         Track(await new GetBinaryPageContentTool(Runner, new GetBinaryPageContentUseCase(Gateway)).GetBinaryPageContent("{P}{1}{E1}", "{CB}", Ct));

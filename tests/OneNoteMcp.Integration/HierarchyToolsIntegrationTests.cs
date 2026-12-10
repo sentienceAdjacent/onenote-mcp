@@ -40,7 +40,7 @@ public sealed class HierarchyToolsIntegrationTests : IDisposable
         var hierarchy = new GetHierarchyTool(Runner, new GetHierarchyUseCase(gateway));
         foreach (var scope in Enum.GetValues<HierarchyScopeArgument>())
         {
-            var root = Ok(await hierarchy.GetHierarchy(notebook.NotebookId, scope, Ct), $"get_hierarchy({scope})");
+            var root = Ok(await hierarchy.GetHierarchy(notebook.NotebookId, scope, cancellationToken: Ct), $"get_hierarchy({scope})");
             var xml = await large.XmlAsync(root, Ct);
             Assert.Empty(SchemaValidation.Validate(xml));
             AssertLockedWarnings(xml, root.GetProperty("warnings"), $"get_hierarchy({scope})");

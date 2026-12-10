@@ -29,17 +29,20 @@ public sealed class GetHierarchyTool(ToolRunner runner, GetHierarchyUseCase useC
         + "Returns OneNote hierarchy XML (notebooks, section groups, sections, pages) in the 2013 schema, unchanged. "
         + "A locked section adds a sectionLocked warning. "
         + "A password-protected section's pages are left out without the user's read grant: the section stays, its ID goes in meta.withheld, and a readNotGranted warning says how the user grants it (you can't). "
-        + "Starting inside such a section needs that grant (ReadNotGranted).")]
+        + "Starting inside such a section needs that grant (ReadNotGranted). "
+        + "compact keeps only IDs, names and kind flags, a much shorter list; a write's lastModifiedTime basis or a path needs a read without it.")]
     public Task<CallToolResult> GetHierarchy(
         [Description("OneNote object ID to start from. Omit or leave empty for all notebooks.")] string startNodeId = "",
         [Description("How deep to read: self (the start node only), children (its direct children), notebooks, sections or pages (down to that level). Defaults to notebooks.")]
         HierarchyScopeArgument scope = HierarchyScopeArgument.Notebooks,
+        [Description("True to keep only ID, name, nickname, pageLevel, isInRecycleBin, isRecycleBin, isDeletedPages, locked, encrypted and readOnly on each notebook, section group, section and page: no paths, dates or colours. Defaults to false.")]
+        bool compact = false,
         CancellationToken cancellationToken = default,
         McpServer? server = null) =>
         runner.RunAsync(
             Name,
             useCase,
-            (context, ct) => useCase.ExecuteAsync(context, startNodeId ?? string.Empty, scope.ToCore(), ct),
+            (context, ct) => useCase.ExecuteAsync(context, startNodeId ?? string.Empty, scope.ToCore(), compact, ct),
             cancellationToken,
             GrantPrompts.For(server, Name));
 }

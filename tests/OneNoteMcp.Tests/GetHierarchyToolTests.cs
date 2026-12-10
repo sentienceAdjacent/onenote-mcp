@@ -1,12 +1,16 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
 using OneNoteMcp.Com;
 using OneNoteMcp.Core;
+using OneNoteMcp.Core.Results;
 using OneNoteMcp.Core.UseCases;
 using OneNoteMcp.Server;
 using OneNoteMcp.Server.Tools;
+using OneNoteMcp.Xml;
 using Xunit;
 using OneNoteMcp.Core.Writes;
 
@@ -210,6 +214,89 @@ public sealed class GetHierarchyToolTests
         Assert.Null(ex.InnerException);
         Assert.StartsWith("GetHierarchy returned XML the server can't read: The XML is not well-formed (line ", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
+    }
+
+    // --- compact (#324) ------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task CompactFalse_IsByteIdentical_ToTheGateway()
+    {
+        var gateway = new FakeGateway();
+        var full = FakeGateway.ReadFixture("mcp-test/hierarchy/root-pages.xml");
+
+        var root = Structured(await Tool(gateway).GetHierarchy(scope: HierarchyScopeArgument.Pages, compact: false, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(full, root.GetProperty("xml").GetString());
+    }
+
+    [Fact]
+    public async Task Compact_ThroughTheTool_KeepsEveryIdAndName_AndCutsPathsDatesAndColours()
+    {
+        var gateway = new FakeGateway();
+        var full = FakeGateway.ReadFixture("mcp-test/hierarchy/root-pages.xml");
+
+        var result = await Tool(gateway).GetHierarchy(scope: HierarchyScopeArgument.Pages, compact: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError);
+        var root = Structured(result);
+        var xml = root.GetProperty("xml").GetString()!;
+        Assert.Equal(CompactHierarchy.Cut(full), xml);
+        Assert.True(xml.Length < full.Length);
+        foreach (var gone in new[] { " path=", " lastModifiedTime=", " dateTime=", " color=" })
+        {
+            Assert.DoesNotContain(gone, xml, StringComparison.Ordinal);
+        }
+
+        var ids = XDocument.Parse(full).Descendants().Select(e => (string?)e.Attribute("ID")).Where(id => id is not null).ToList();
+        Assert.NotEmpty(ids);
+        Assert.All(ids, id => Assert.Contains(id!, xml, StringComparison.Ordinal));
+        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
+        Assert.Equal([(string.Empty, HierarchyScope.Pages)], gateway.Calls);
+        Assert.EndsWith("}\n" + xml, TextBlockAssert.Matches(result), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Compact_LockedSections_SameWarnings_AndLockedKept()
+    {
+        var full = Structured(await Tool(new FakeGateway { HierarchyXml = HierarchyReadToolTests.LockedXml }).GetHierarchy(scope: HierarchyScopeArgument.Pages, cancellationToken: TestContext.Current.CancellationToken));
+        var compact = Structured(await Tool(new FakeGateway { HierarchyXml = HierarchyReadToolTests.LockedXml }).GetHierarchy(scope: HierarchyScopeArgument.Pages, compact: true, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(2, compact.GetProperty("warnings").GetArrayLength());
+        Assert.Equal(full.GetProperty("warnings").GetRawText(), compact.GetProperty("warnings").GetRawText());
+        Assert.Equal(2, Regex.Count(compact.GetProperty("xml").GetString()!, "locked=\"true\""));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Compact_WithheldAndLocked_SameWarningsAndMeta_AsAFullRead(bool byPath, bool locked)
+    {
+        // AD-21 runs on the full read; the cut comes last, so meta.withheld and every warning are a full read's.
+        using var h = new VaultHarness(locked: locked, byPath: byPath);
+
+        var full = Grants.Ok(await h.Hierarchy(VaultGateway.NotebookId, HierarchyScope.Pages));
+        var compact = Grants.Ok(await h.Hierarchy(VaultGateway.NotebookId, HierarchyScope.Pages, compact: true));
+
+        Assert.Equal([VaultGateway.VaultId, VaultGateway.GroupVaultId], Grants.Withheld(compact));
+        Assert.Equal(Grants.Withheld(full), Grants.Withheld(compact));
+        Assert.Equal(Grants.WarningCodes(full), Grants.WarningCodes(compact));
+        Assert.Equal(full.GetProperty("warnings").GetRawText(), compact.GetProperty("warnings").GetRawText());
+        Assert.Contains(ToolWarnings.ReadNotGranted, Grants.WarningCodes(compact));
+        Assert.Equal(CompactHierarchy.Cut(Grants.Xml(full)), Grants.Xml(compact));
+
+        var vault = XDocument.Parse(Grants.Xml(compact)).Descendants().Single(e => (string?)e.Attribute("ID") == VaultGateway.VaultId);
+        Assert.Empty(vault.Elements());
+        if (!byPath)
+        {
+            Assert.Equal("true", (string?)vault.Attribute("encrypted"));
+        }
+
+        if (locked)
+        {
+            Assert.Equal("true", (string?)vault.Attribute("locked"));
+            Assert.Contains(ToolWarnings.SectionLocked, Grants.WarningCodes(compact));
+        }
     }
 
     private static GetHierarchyTool Tool(IOneNoteGateway gateway) =>

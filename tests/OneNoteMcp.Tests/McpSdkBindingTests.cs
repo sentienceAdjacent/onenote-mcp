@@ -197,7 +197,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "get_hierarchy's argument \"scope\" must be one of: self, children, notebooks, sections, pages (it got a string that isn't one of them). Its arguments are: startNodeId, scope.",
+            "get_hierarchy's argument \"scope\" must be one of: self, children, notebooks, sections, pages (it got a string that isn't one of them). Its arguments are: startNodeId, scope, compact.",
             error.GetProperty("message").GetString());
         Assert.DoesNotContain("bogus", result.StructuredContent!.Value.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain(logs.Messages, m => m.Contains("bogus", StringComparison.Ordinal));
@@ -222,7 +222,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "get_hierarchy's argument \"startNodeId\" must be a string (it got null). Its arguments are: startNodeId, scope.",
+            "get_hierarchy's argument \"startNodeId\" must be a string (it got null). Its arguments are: startNodeId, scope, compact.",
             error.GetProperty("message").GetString());
         Assert.Empty(gateway.Calls);
     }
@@ -297,7 +297,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
 
         var error = AssertInvalidArgument(result);
         Assert.Equal(
-            "get_hierarchy doesn't declare the argument \"scop\". Its arguments are: startNodeId, scope.",
+            "get_hierarchy doesn't declare the argument \"scop\". Its arguments are: startNodeId, scope, compact.",
             error.GetProperty("message").GetString());
         Assert.Equal(InvalidArgumentUserAction, error.GetProperty("userAction").GetString());
         Assert.Empty(gateway.Calls);
@@ -456,7 +456,7 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
         var error = AssertInvalidArgument(result);
         Assert.Equal(
             "get_hierarchy's argument \"scope\" must be one of: self, children, notebooks, sections, pages (it got a string that isn't one of them). "
-            + "get_hierarchy doesn't declare the argument \"extra\". Its arguments are: startNodeId, scope.",
+            + "get_hierarchy doesn't declare the argument \"extra\". Its arguments are: startNodeId, scope, compact.",
             error.GetProperty("message").GetString());
         Assert.Empty(gateway.Calls);
     }
@@ -478,9 +478,9 @@ public sealed class McpSdkBindingTests : IAsyncLifetime
     [Fact]
     public void SnapshotToolProperties_CoverEveryToolWithArguments()
     {
-        // Every tool but list_grants and get_windows, which take no arguments; 107 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292; its format and includeHashes, #296; find_pages' titleOnly, #321).
+        // Every tool but list_grants and get_windows, which take no arguments; 108 properties in all (publish's three added, story 3.3; move_hierarchy_object's four, story 3.4; set_page_level's three and create_page's parentPageId, story 3.14; restore_from_recycle_bin's four, story 3.5; merge_sections' three, story 3.6; open_package's two, story 3.8; sync_hierarchy's one, story 4.3; close_notebook's one, story 4.4; open_notebook's one, story 4.5; navigate_to's window, story 4.6; navigate_to_url's url and window, story 4.7; quick_filing's two, story 4.9; list_journal's four, backlog 27; list_protected_pages' sectionId, backlog 38; create_page's title, backlog 43; the permission form's five: request_permission's and get_permission_request's permissionRequestId, answer_permission's three, entry 12; request_permission's kind, grantKind and grantKey, get_permission_request's grantKind and grantKey, answer_permission's location and folder, entry 13; its typedName removed when the permanent delete became one click, 2026-12-06; its createFolder added for a missing folder, 2026-12-06; get_page_content's compact, #292; its format and includeHashes, #296; find_pages' titleOnly, #321; get_hierarchy's compact, #324).
         Assert.Equal(39, SnapshotToolProperties().Select(row => row.Data.Item1).Distinct().Count());
-        Assert.Equal(107, SnapshotToolProperties().Count);
+        Assert.Equal(108, SnapshotToolProperties().Count);
     }
 
     [Fact]
