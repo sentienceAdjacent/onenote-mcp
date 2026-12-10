@@ -61,6 +61,12 @@ internal static class LockAndDeadline
     {
         if (!AbandonedWrites(gateway).IsCompleted)
         {
+            // #340 (Phill, Q2): when OneNote shows a box, the earlier write may be waiting on it; say so, nothing sent.
+            if (ShowsModalBox(gateway))
+            {
+                throw ModalBox.HeldBack($"An earlier write that OneNote may still be making hasn't finished, and a box is open in OneNote that it may be waiting on, so {consequence}.");
+            }
+
             throw new OneNoteException(
                 ErrorCode.ComBusy,
                 $"An earlier write that OneNote may still be making hasn't finished, so {consequence}.",
@@ -77,6 +83,21 @@ internal static class LockAndDeadline
                     CultureInfo.InvariantCulture,
                     $"Wait, then retry: it goes through once that write has finished, or at the latest in about {minutes} {(minutes == 1 ? "minute" : "minutes")}. Re-read what that session was changing before redoing it."),
                 retryable: true);
+        }
+    }
+
+    /// <summary>The gateway's modal-box check; a gateway that fails to answer counts as showing none.</summary>
+    private static bool ShowsModalBox(IOneNoteGateway gateway)
+    {
+        try
+        {
+            return gateway.IsShowingModalBox() == true;
+        }
+#pragma warning disable CA1031 // A check that fails must not replace the ComBusy answer.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return false;
         }
     }
 

@@ -3,7 +3,7 @@ title: 'A move that hits OneNote''s "hasn''t finished downloading" box reports a
 type: 'bugfix'
 ticket: '340'
 created: '2026-12-10'
-status: 'planned'
+status: 'built'
 route: 'full'
 hitl: true
 context:
@@ -53,11 +53,11 @@ So a read probe may say "no box" while one is up. **Recommended instead: look at
 **A. Keep `Timeout`, improve its words.** Add "OneNote may be showing a box that waits for an answer" to every write `Timeout`. Cheap and no new detection, but it's a guess on every timeout, and the ticket asks for `ModalDialogOpen`.
 
 **B. At the deadline, check OneNote's windows for a modal box (recommended).** When a started call outlives its deadline (the hang branch of `AwaitAsync`), before throwing, ask the process probe whether an `ONENOTE.EXE` in this session is showing a modal box. Yes: throw `ModalDialogOpen` instead of `Timeout`; everything else in the hang path stays (worker poisoned, write tracked as abandoned, lock kept until it returns). No, or can't tell: `Timeout` as today.
-- *How to tell* (inferred from how Win32 modal boxes work, to be confirmed live): a modal box is a visible top-level window owned by another OneNote window, and that owner is disabled while the box is up. The check uses `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetWindow(GW_OWNER)` and `IsWindowEnabled` only. It never reads window text (the box names the section, and AD-9 messages carry IDs only), never changes focus or a window, and never touches COM. `ProcessProbe` already enumerates OneNote's windows for AD-3's open-window check, so this sits beside it.
+- *How to tell* (inferred from how Win32 modal boxes work, to be confirmed live): a modal box is a visible top-level window owned by another OneNote window, and that owner is disabled while the box is up. The check uses `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetWindow(GW_OWNER)` and `IsWindowEnabled` only. It never reads window text (the box names the section, and AD-9 messages carry IDs only), never changes focus or a window, and never touches COM. (Correction, Fable F7: `ProcessProbe` didn't enumerate OneNote's windows before; it read `Process.MainWindowHandle` and only asked `EnumWindows` whether any window was visible at all. The per-window walk and its `user32` imports are new.)
 - *Fails safe*: any doubt (a window that can't be read, no windows visible from this desktop) is "can't tell", which keeps today's `Timeout`. Nothing gets worse.
 - *Covers every blocking call*, not just the move: `UpdateHierarchy` (moves, restores, renames), `MergeSections`, `Publish` (run 012's "can't be saved as .onepkg" box timed out after 300 s; spine AD-11), `CloseNotebook`'s "syncing changes" box, `NavigateToUrl`'s Security Notice, and dialogs nobody has met yet.
 
-**C. Also check early, while the call runs.** Poll the window check every second or two while a call runs, and give up with `ModalDialogOpen` once a box has been up for a few seconds, instead of waiting 30 s (300 s for `Publish`). Faster for the user, but it abandons calls that would have finished: the cloud close's "syncing changes" box closed by itself and the call returned ok in 7.1 s (spike 4.1 C2 C). Left as Open Question 1.
+**C. Also check early, while the call runs.** Poll the window check every second or two while a call runs, and give up with `ModalDialogOpen` once a box has been up for a few seconds, instead of waiting 30 s (300 s for `Publish`). Faster for the user, but it abandons calls that would have finished: the cloud close's "syncing changes" box closed by itself and the call returned ok in 7.1 s (spike 4.1 C2 C). Not taken (Phill, Q1).
 
 **D. Refuse before COM.** As `publish` refuses a notebook holding a section with `areAllPagesAvailable="false"` (AD-11), refuse a cross-notebook move of such a section. Not recommended now: nothing shows today's section had that flag, and the cause isn't known (Root cause). The live check records the flag so this can be decided on evidence.
 
@@ -68,17 +68,17 @@ So a read probe may say "no box" while one is up. **Recommended instead: look at
 ### The error the caller gets
 
 - `code: ModalDialogOpen`, no `hresult` (OneNote never returned one).
-- For a write or an app-state call: `outcomeUnknown: true`, so `retryable: false` (`ToolErrors.From`). For a read: `outcomeUnknown` absent, retryable as today's `ModalDialogOpen`.
-- `message`: "{method} did not return within {n} s: OneNote is showing a box that waits for an answer. The connection to OneNote was reset." plus the operation's journal note where it adds one (`MoveContainerWrite.FailureNote`). IDs only, never a name.
-- `userAction` (covers the unknown outcome, so `UserActionCoversUnknownOutcome` is set): "OneNote is showing a box that waits for an answer, and this change waited on it. Ask the user to answer the box in OneNote. Then re-read before anything else: the change may have been made, partly made (a move answered with Continue has left a copy with a new ID in the new place while the original stayed put), or not made. Retry only if the re-read shows it absent." Final wording: Open Question 4.
+- For a write: `outcomeUnknown: true`, so `retryable: false` (`ToolErrors.From`). For a read or a connect: `outcomeUnknown` absent, retryable as today's `ModalDialogOpen`. For an app-state call: left to its pipeline (Fable F3, below).
+- `message`: "{method} did not return within {n} s; a box is open in OneNote, which may be why. The connection to OneNote was reset." (Fable F5: a box being open doesn't prove it blocked the call) plus the operation's journal note where it adds one (`MoveContainerWrite.FailureNote`). IDs only, never a name.
+- `userAction` (covers the unknown outcome, so `UserActionCoversUnknownOutcome` is set): "OneNote is showing a box that waits for an answer, and this change waited on it. Ask the user to answer the box in OneNote. Then re-read before anything else: the change may have been made, partly made (a move answered with Continue has left a copy with a new ID in the new place while the original stayed put), or not made. Retry only if the re-read shows it absent." Built wording (Phill, Q4 a; Fable F10): `ModalBox.WriteUserAction` in `src/OneNoteMcp.Core/ModalBox.cs`; it says what Continue left in M3 and never mentions Cancel.
 
 ### Where outcomeUnknown comes from
 
-The gateway sets `outcomeUnknown: true` itself for a hung non-read call when it reports `ModalDialogOpen`. It can't rely on the pipelines: they mark only `Timeout`, `ComUnavailable`, `Cancelled` and `0x800706BE` as ambiguous, and the operations' own catch blocks (`MoveContainerWrite`, `MovePageWrite`, `MergeSectionsWrite`, `RestoreFromRecycleBinWrite`, `HierarchyWrite`, …) rewrap the error copying `ex.OutcomeUnknown` before the pipeline sees it (verified: every `new OneNoteException(ex.Code, …)` in `src/` passes `ex.OutcomeUnknown` or sets it true). `WritePipeline.IsAmbiguous` also gains `|| exception.OutcomeUnknown`, so every caller of it (`AppStatePipeline`, `CloseNotebookUseCase`, `CreatePageUseCase`, `CreateHierarchyUseCase`, `CreateCloudNotebookWrite`, `MergeSectionsWrite`, `RestoreFromJournalUseCase`, `OpenPackageUseCase`, `RestoreFromRecycleBinUseCase`) treats it as the ambiguous failure it is.
+As built (Fable F3): the gateway sets `outcomeUnknown: true` itself only for a hung **write**, the one kind it tracks as abandoned (`ComGateway.Activation.cs`, the hang branch). For an app-state call it leaves the decision to `AppStatePipeline`, which marks a state change unknown only when `OutcomeMayBeUnknown`. Every hung call carries `OneNoteException.CallHung`, and `IsAmbiguous` finds it through the inner-exception chain, so a rewrap can't hide it. It can't rely on the pipelines: they mark only `Timeout`, `ComUnavailable`, `Cancelled` and `0x800706BE` as ambiguous, and the operations' own catch blocks (`MoveContainerWrite`, `MovePageWrite`, `MergeSectionsWrite`, `RestoreFromRecycleBinWrite`, `HierarchyWrite`, …) rewrap the error copying `ex.OutcomeUnknown` before the pipeline sees it (verified: every `new OneNoteException(ex.Code, …)` in `src/` passes `ex.OutcomeUnknown` or sets it true). `WritePipeline.IsAmbiguous` also gains `|| exception.OutcomeUnknown`, so every caller of it (`AppStatePipeline`, `CloseNotebookUseCase`, `CreatePageUseCase`, `CreateHierarchyUseCase`, `CreateCloudNotebookWrite`, `MergeSectionsWrite`, `RestoreFromJournalUseCase`, `OpenPackageUseCase`, `RestoreFromRecycleBinUseCase`) treats it as the ambiguous failure it is.
 
 ### Places that read `ModalDialogOpen` as "nothing happened" (must change)
 
-- `CloseNotebookUseCase` (about line 239): `ModalDialogOpen` adds "The notebook is still open." That's wrong when the close is hung behind the box. Gate it on `!ex.OutcomeUnknown`.
+- `CloseNotebookUseCase`: as Fable F9 found, gating the "still open" branch (about line 239) would be dead code, since a hung close is caught by the `IsAmbiguous` branch first (about line 225). The fix is in that branch: it now keeps `ex.OutcomeUnknown` and, for a hung close behind a box, the box advice. `CloseNotebookToolTests` drives the real path.
 - `RestoreFromJournalUseCase.OneNoteMayHaveRefusedFiles`: excludes `ModalDialogOpen` already, and `IsAmbiguous` excludes unknown outcomes; no change, but a test pins it.
 - Build step: grep `ModalDialogOpen` in `src/` once more and check each branch.
 
@@ -87,7 +87,7 @@ The gateway sets `outcomeUnknown: true` itself for a hung non-read call when it 
 | File | Change |
 |---|---|
 | `src/OneNoteMcp.Com/IProcessProbe.cs` | New `bool? IsOneNoteShowingModalBox()` on `IProcessProbe`, default `null` (can't tell). `ProcessProbe` implements it with the window calls above, plus a pure `internal static bool? HasModalBox(IReadOnlyList<WindowFacts>)` that the unit tests drive. New `user32` imports. Never throws. |
-| `src/OneNoteMcp.Com/ComGateway.Activation.cs` | In `AwaitAsync`'s hang branch (started call past its deadline), after `Poison`, ask the probe; on `true`, throw `ModalDialogOpen` (outcomeUnknown for non-reads); else today's `Timeout`. The "waiting for an earlier call" (never started) and "abandoned elsewhere" branches don't ask. `WatchAfterCancelAsync` is unchanged (the caller has already gone). |
+| `src/OneNoteMcp.Com/ComGateway.Activation.cs` | In `AwaitAsync`'s hang branch (started call past its deadline), after `Poison`, ask the probe; on `true`, throw `ModalDialogOpen` (outcomeUnknown for a write only, Fable F3); else today's `Timeout`. The "waiting for an earlier call" (never started) and "abandoned elsewhere" branches don't ask. `WatchAfterCancelAsync` is unchanged (the caller has already gone). |
 | `src/OneNoteMcp.Com/ComGateway.cs` | Class summary (AD-3 list): the new rule. `CallKind` reaches `AwaitAsync` already. |
 | `src/OneNoteMcp.Core/Writes/WritePipeline.cs` | `IsAmbiguous`: `|| exception.OutcomeUnknown`; summary's step 7 text. |
 | `src/OneNoteMcp.Core/UseCases/CloseNotebookUseCase.cs` | "still open" only when `!ex.OutcomeUnknown`. |
@@ -115,32 +115,66 @@ No new error code and no tool-schema change: `ModalDialogOpen` and `outcomeUnkno
 
 Run: `dotnet build OneNoteMcp.slnx -warnaserror`, `dotnet test tests/OneNoteMcp.Tests`.
 
-## Live check (for the human; the build session never touches OneNote)
+## Live check (for the human; no build session touches OneNote)
 
-What it must show: the box up → `ModalDialogOpen` with `outcomeUnknown`, not `Timeout`; and what Continue and Cancel each leave behind.
+What it proves, plainly (Fable F11): step 2 proves the **window check** on a box that can be raised every time (`Publish` into a missing folder). It does **not** prove the move case. Step 3 tries for the move's own box, which has been seen twice and can't be raised on demand; if it never shows, the ticket's Verify ("a live move with that box up returns ModalDialogOpen") stays open.
 
-1. **Build and register** the branch's server as `onenote-dev` (CLAUDE.md, Build, test, run), and stop the previous `OneNoteMcp.exe`.
-2. **First, prove the window check on a box we can raise every time** (recommended; needs a small opt-in integration probe): a guarded raw `Publish` (PDF) of a test-notebook page into a folder that doesn't exist under the probes' publish root. OneNote's "We couldn't find that file" box blocks `Publish` (spine AD-3 "Modal dialogs"; the tool itself never does this, as AD-7 creates the folder first). With `publishSeconds` set low (say 20) in the probe's own temporary settings, the call should end in `ModalDialogOpen` at about 20 s. The probe also logs the window facts it saw (owner disabled yes/no, owned windows count; no text). Phill closes the box. One run, then a second with no box (a folder that exists) → no `ModalDialogOpen`.
-3. **Then the move box itself.** It isn't reliable to raise: seen twice, cause unknown. Try, in this order, up to five times each, stopping at the first box:
-   - a. run `MoveHierarchyObjectIntegrationTests.OtherNotebook_ASectionIntoAGroupInTheThrowaway…` (today's case), alone;
-   - b. spike 3.1 M3's case: in MCP Test, a section just made with one page, moved within 2 s to the local throwaway's **root** (through Claude with `onenote-dev`, because the integration guard refuses a move to the throwaway's root);
-   - c. the same with no pause between making the section and moving it.
-   Before each move, record the section's `areAllPagesAvailable` (a `get_hierarchy` at `self`).
-4. **When the box shows**, don't answer it for 35 s. Record: the result's `code`, `outcomeUnknown`, `userAction`, and the seconds. While it is still up, ask for a second write (any move) and record its code (Open Question 2).
-5. **Answer it**: Cancel the first time it shows, Continue the next. After each, re-read both parents (`get_hierarchy`, `children`) and record where the section is, whether a copy with a new ID appeared, and the IDs (no names). Delete any stray copy through the guarded clean-up or in OneNote.
-6. Record the findings, dated, in this plan's `## Live check findings` and the spine's AD-3 "Modal dialogs" bullet. If no box can be raised in step 3, record that and rely on step 2 for the mapping; the ticket's Verify then stays open until a box shows in a later run.
+1. **Build and register.** Build the branch, register its `OneNoteMcp.exe` as `onenote-dev` (CLAUDE.md, Build, test, run), and stop the previous `OneNoteMcp.exe`. OneNote open, MCP Test open, the local throwaway `MCP Test Throwaway 1112-034716 a` open.
+2. **The window check, on a box that always shows** (opt-in probe, `tests/OneNoteMcp.Integration/WriteProbes/ModalBoxProbe.cs`):
+   `ONENOTE_MCP_INTEGRATION=1 ONENOTE_MCP_SCENARIO=modal-box-340 dotnet test tests/OneNoteMcp.Integration --filter FullyQualifiedName~ModalBoxProbe`
+   - Step `box-facts`: records OneNote's window facts (counts only, no text). At its pause, optionally open File > Options, or ask Claude for the QuickFiling picker (Fable F6: what the picker's owner looks like is unknown), and continue; the probe records the facts and whether the check says "box". Then close what you opened.
+   - Step `missing-folder`: at the pause, read the note and continue. OneNote shows a box (expected: "We couldn't find that file"). **Don't answer it.** After about 20 s the probe records the code (expected `ModalDialogOpen`, `outcomeUnknown` true, the box advice), the window facts, and a held-back second call (expected `ModalDialogOpen`, retryable, nothing sent). At the next pause, close the box, say which button and what it said, and continue; the probe records whether the abandoned call returned within 30 s and what landed.
+   - Step `control`: the same publish into an existing folder: no box, `ok`.
+   - Pass: the `missing-folder` row's `pass` is true and the `control` row's `pass` is true. Record the log path and rows in `## Live check findings` below.
+3. **The move's box** (best effort). Through Claude with `onenote-dev`, up to five tries each, stopping at the first box:
+   - a. today's case: run `MoveHierarchyObjectIntegrationTests.OtherNotebook_ASectionIntoAGroupInTheThrowaway…` alone (`ONENOTE_MCP_INTEGRATION=1`, `--filter` on that name); a box now ends the move in `ModalDialogOpen` instead of `Timeout` and the test fails at `Ok(...)`, which is the evidence;
+   - b. spike 3.1 M3's case: in MCP Test, make a section with one page, then within 2 s ask Claude to move it to the local throwaway's **root**;
+   - c. b with no pause.
+   Before each move, ask Claude for the section's `get_hierarchy` at `self` and record `areAllPagesAvailable` (Phill, Q3: a pre-COM refusal is decided on this).
+4. **When the box shows**, don't answer it for 35 s. Record the result's `code`, `outcomeUnknown`, `userAction` and seconds. While it's up, ask for any other move and record its code (expected `ModalDialogOpen`, retryable, nothing sent).
+5. **Answer it**: Cancel the first time it shows, Continue the next. After each, ask Claude to re-read both parents (`get_hierarchy`, `children`) and record where the section is and whether a copy with a new ID appeared (IDs only, no names). Delete any stray copy.
+6. Record the findings here, dated, and in the spine's AD-3 "Modal dialogs" bullet and its Deferred row "The #340 window check on the move's box".
 
-## Spine impact (needs Phill's approval; spine edits go through the usual amendment and Fable review)
+## Live check findings
 
-- **AD-3 Timeouts, "A call that times out"**: add "If, at the deadline, OneNote shows a modal box (an owned visible window whose owner is disabled; window facts only, no text, never COM), the call returns `ModalDialogOpen` instead of `Timeout`, with `outcomeUnknown` for a write or app-state call. The rest of the hang path is unchanged. A check that can't tell keeps `Timeout`."
-- **AD-3 "Modal dialogs"**: the bullets that say a blocked move, "syncing changes" and "We couldn't find that file" each surface as `Timeout` change to `ModalDialogOpen` with `outcomeUnknown`; record M3's Continue outcome (a stray copy) against the move bullet.
-- **AD-9**: the `ModalDialogOpen` table row ("yes, after the user closes the dialog") gains "unless `outcomeUnknown`: then re-read first"; the ambiguous set in AD-7 step 7 gains "any failure already marked `outcomeUnknown`".
-- **AD-2** unchanged (the window check is in Com, beside the existing one). No new error code, so AD-14's contract stays.
+None yet.
 
-## Open questions for the owner
+## Spine impact (done in this build)
 
-1. **When to look for the box.** (a) Only at the deadline: 30 s for most calls, 300 s for `Publish` (recommended: smallest change, and a box that closes by itself, like "syncing changes", still lets the call finish). (b) Also during the call, after a box has stayed up for a few seconds: the user hears sooner, but such a call is abandoned even if it would have finished.
-2. **The next write while the box is still up.** Today the server says `ComBusy` ("wait for OneNote to finish"). Should it say `ModalDialogOpen` ("answer the box in OneNote first"), nothing sent, retryable, when the window check sees a box? Recommended: yes, same check, one extra line in `ThrowIfWriteOutstanding` and the pipeline's outstanding-write check.
-3. **A refusal before COM** for a cross-notebook move of a section with `areAllPagesAvailable="false"` (Option D). Recommended: not now; decide after the live check records the flag.
-4. **The `userAction` wording.** (a) Neutral: answer the box, then re-read, naming what Continue left in spike 3.1 (recommended). (b) Steer the user to Cancel, since Continue left a stray copy in the one run measured; but Cancel's effect is unmeasured.
-5. **The spine change.** The ticket reverses AD-3's recorded rule ("a blocked one is `Timeout` with `outcomeUnknown`"). Approve the amendment above, or keep `Timeout` and only reword it (Option A)?
+- **AD-3, A call that times out**: a hung call with a modal box up returns `ModalDialogOpen` (window facts only, no text, never COM; "may be why"; a write's is `outcomeUnknown` with the neutral box advice; a read's or connect's is retryable; an `AppState` call's is left to its pipeline); the next non-read call while the box is up is `ModalDialogOpen`, retryable, nothing sent.
+- **AD-3, Modal dialogs**: the "Each surfaces as `Timeout`" and the move bullets updated, with M3's Continue outcome and the 2026-12-10 case.
+- **AD-7 step 7**: any call the gateway gave up on while it still ran is ambiguous, whatever its code.
+- **AD-9 table**: `ModalDialogOpen` also covers a call that hung behind a box; never retry when `outcomeUnknown`.
+- **Deferred**: new row, the window check on the move's box isn't proved live.
+- The decision is in the spine's `.memlog.md` (2026-12-10, #340). No new error code; the tool contract is unchanged.
+
+## Decisions (Phill, 2026-12-10)
+
+1. Q1: look for the box only when the limit passes (a). No polling during the call.
+2. Q2: while the box is up, the next write is `ModalDialogOpen`, retryable, never `outcomeUnknown`, nothing sent.
+3. Q3: no pre-COM refusal of a not-fully-downloaded section's cross-notebook move for now; decide after the live check.
+4. Q4: neutral `userAction` that says what Continue left last time; never imply Cancel is safe.
+5. Q5: AD-3 rule change approved (Timeout → ModalDialogOpen for this box), plus AD-9 as planned.
+
+## Fable review findings (all accepted, folded in)
+
+| # | Finding | What the build did |
+|---|---|---|
+| F1 | Rewraps drop `userActionCoversUnknownOutcome`, so `ToolErrors` substitutes the generic text | Every rewrap that keeps `ex.UserAction` now forwards the flag: `AppStatePipeline`, `HierarchyWrite`, `MoveContainerWrite`, `MovePageWrite`, `MergeSectionsWrite` (3 sites), `RestoreFromRecycleBinWrite`, `SetPageLevelWrite`, `WriteOperation.CallNamingFailureNoteAsync` (publish, page writes), `PermanentDeleteUseCase`, `CreateHierarchyUseCase`, `OpenPackageUseCase`, `RestoreFromJournalUseCase`, `CloseNotebookUseCase`. One test per tool asserts the box advice survives (`HungBox.AssertWriteEnvelope`); a mutation check (reverting `MoveContainerWrite`'s forward) failed its test. |
+| F2 | Code that branches on `Timeout` changes behaviour | `GetBinaryPageContentUseCase`: a hung read still propagates (`WasHung`). `RedrawBounce`: a hung navigate is "uncertain", not "refused". `GetWindowsUseCase`: `ModalDialogOpen` is retryable by its own row, never unknown. `CloseNotebookUseCase` sync step: a hung sync is retryable and closed nothing. Each has a test. |
+| F3 | Don't set `outcomeUnknown` in the gateway for every non-read | Only a write; `AppStatePipeline` decides for app-state calls (a test compares a hung navigate's envelope with a hung `Timeout`'s). |
+| F4 | Activation waits as a read | A hung connect with a box up is `ModalDialogOpen`, retryable, not unknown; tested. |
+| F5 | A box present doesn't prove it blocks our call | Message: "a box is open in OneNote, which may be why". |
+| F6 | Owner visibility and process; the picker's owner state | Owners that aren't visible, are enabled, or belong to another process don't count (pure `HasModalBox` tests); the picker's state is recorded by the probe's `box-facts` step. |
+| F7 | `ProcessProbe` didn't enumerate windows | Claim corrected above; the per-window walk and imports are new. |
+| F8 | The call may return during the check | The check runs before the worker is poisoned and the call's state is read again after it; a returned call keeps its result (tested). |
+| F9 | The close "still open" change was dead code | Fixed in the real (ambiguous) branch; tested on that path. |
+| F10 | Keep the advice neutral | No text mentions Cancel (tested). |
+| F11 | Say what the live check proves | Live check section above. |
+| F12 | Probe outside `lock(gate)`; the held-back error isn't `outcomeUnknown` | `ThrowIfWriteOutstanding` reads the count under the lock and asks the probe after it; `LockAndDeadline` asks the gateway outside any lock; both give `ModalDialogOpen`, retryable, not unknown (tested). |
+
+## Build notes (2026-12-10)
+
+- Build: `dotnet build OneNoteMcp.slnx -warnaserror`, 0 warnings.
+- Files: `src/OneNoteMcp.Core/ModalBox.cs` (new: texts and the two errors), `OneNoteException.CallHung`/`WasHung`, `IOneNoteGateway.IsShowingModalBox` (default null), `IProcessProbe.IsOneNoteShowingModalBox` and `ProcessProbe`'s window walk, `ComGateway` (hang branch, held-back check, `IsShowingModalBox`), `WritePipeline.IsAmbiguous`, `LockAndDeadline`, the rewraps and `Timeout` branches above; docs `plugin/skills/guide/references/errors.md` (and the regenerated `guide-plugin` copy), `site/src/content/docs/troubleshooting.md`.
+- Integration project: `ModalBoxProbe` (opt-in, not run by the build), `ProbeSession.CreateSideGateway` gains `publishSeconds`, `PinnedOneNoteProbe` passes the window check through.

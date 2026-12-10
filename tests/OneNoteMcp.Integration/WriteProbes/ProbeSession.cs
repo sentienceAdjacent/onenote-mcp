@@ -817,10 +817,12 @@ internal sealed class ProbeSession : IDisposable
     /// call that is meant to time out. Its timeout poisons only its own STA thread; the session's gateway and breaker
     /// carry on. Disposed with the session.
     /// </summary>
-    public ComGateway CreateSideGateway(int callSeconds)
+    /// <param name="publishSeconds">#340: its own <c>Publish</c> limit too, when given; else the 300 s default.</param>
+    public ComGateway CreateSideGateway(int callSeconds, int? publishSeconds = null)
     {
         var settings = Path.Combine(settingsDir, string.Create(CultureInfo.InvariantCulture, $"settings-side-{sideGateways.Count}.json"));
-        File.WriteAllText(settings, string.Create(CultureInfo.InvariantCulture, $$"""{ "schemaVersion": 1, "allowSilentActivation": false, "timeouts": { "callSeconds": {{callSeconds}}, "idleReleaseSeconds": 86400 } }"""));
+        var publish = publishSeconds is { } p ? string.Create(CultureInfo.InvariantCulture, $"\"publishSeconds\": {p}, ") : string.Empty;
+        File.WriteAllText(settings, string.Create(CultureInfo.InvariantCulture, $$"""{ "schemaVersion": 1, "allowSilentActivation": false, "timeouts": { "callSeconds": {{callSeconds}}, {{publish}}"idleReleaseSeconds": 86400 } }"""));
         var gateway = LivePendingWrites.Gateway(new PinnedOneNoteProbe(), new SettingsStore(settings));
         sideGateways.Add(gateway);
         sideLimits[gateway] = callSeconds;

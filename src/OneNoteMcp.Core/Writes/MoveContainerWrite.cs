@@ -241,7 +241,7 @@ public sealed class MoveContainerWrite : WriteOperation<MoveResult>
             var self = now.State.Self;
             var found = await PartialCopyReRead.FindingsAsync(
                 services.Gateway, services.ReadAccess.Protection(), "move", now.State.Source, now.State.Target, ObjectId, self.Kind, self.Name, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, WithNote($"{ex.Message} {found}"), ex.ComHResult, ex, outcomeUnknown: true, ex.UserAction, retryable: false);
+            throw new OneNoteException(ex.Code, WithNote($"{ex.Message} {found}"), ex.ComHResult, ex, outcomeUnknown: true, ex.UserAction, retryable: false, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
         catch (OneNoteException ex) when (ex.ComHResult == FolderMissingHResult && now.State.Self.Kind == HierarchyKind.SectionGroup)
         {
@@ -261,7 +261,7 @@ public sealed class MoveContainerWrite : WriteOperation<MoveResult>
             // The pipeline still decides outcomeUnknown (AD-9); the message names the journal entries (2.11 Q1). A cloud move
             // settles first, so the next write waits (3.12 Q4).
             await CloudSettle.QuietlyAsync(settle, now.TouchesCloud, ct).ConfigureAwait(false);
-            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable);
+            throw new OneNoteException(ex.Code, WithNote(ex.Message), ex.ComHResult, ex, ex.OutcomeUnknown, ex.UserAction, ex.Retryable, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
         }
 
         return new MoveResult(ObjectId, [.. warnings]);

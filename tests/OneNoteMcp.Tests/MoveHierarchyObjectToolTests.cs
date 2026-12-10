@@ -728,6 +728,18 @@ public sealed class MoveHierarchyObjectToolTests : IDisposable
     }
 
     [Fact]
+    public async Task APageMoveHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice()
+    {
+        Grant();
+        gateway.UpdateHierarchyFailure = HungBox.Write("UpdateHierarchy");
+
+        var error = Error(await Tool().MoveHierarchyObject(P2, PlansId, null, Basis(Lmt), Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Contains("journal entries", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AModalDialog_IsModalDialogOpen_Retryable()
     {
         Grant();

@@ -230,7 +230,9 @@ public sealed class CloseNotebookUseCase : IUseCase
                     $"{ex.Message} The close may still finish in OneNote: re-read the open notebooks before anything else; if it is still open, let it finish syncing, or ask the user to close it in OneNote.",
                     ex.ComHResult,
                     ex,
-                    userAction: CloseUserAction);
+                    outcomeUnknown: ex.OutcomeUnknown,
+                    userAction: ex.UserActionCoversUnknownOutcome ? ex.UserAction : CloseUserAction,
+                    userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome); // a hung close behind a box keeps the box advice (#340)
             }
             catch (OneNoteException ex)
             {

@@ -111,7 +111,7 @@ public sealed class AppStatePipeline
             }
             catch (OneNoteException ex) when (operation.OutcomeMayBeUnknown && WritePipeline.IsAmbiguous(ex))
             {
-                throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, outcomeUnknown: true, userAction: ex.UserAction);
+                throw new OneNoteException(ex.Code, ex.Message, ex.ComHResult, ex, outcomeUnknown: true, userAction: ex.UserAction, userActionCoversUnknownOutcome: ex.UserActionCoversUnknownOutcome);
             }
             catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
             {

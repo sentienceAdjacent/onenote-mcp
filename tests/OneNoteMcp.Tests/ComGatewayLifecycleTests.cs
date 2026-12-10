@@ -99,6 +99,287 @@ public sealed class ComGatewayLifecycleTests
         await WaitUntil(() => gateway.AbandonedWorkers == 0);
     }
 
+    // --- A modal box at the deadline (#340) ------------------------------------------------------------------------
+
+    private const string Date = "2026-11-11T10:20:30.000Z";
+
+    [Fact]
+    public async Task AHungWrite_WithAModalBoxUp_IsModalDialogOpen_OutcomeUnknown_AndStaysAnAbandonedWrite()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = c => c.Method == "UpdateHierarchy" && !gate.IsSet ? Hang(gate) : "<ok/>";
+        var probe = new TestProbe { ModalBox = true };
+        using var gateway = Gateway(app, Settings(callMs: 300), probe);
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdateHierarchyAsync("<one:Notebook/>", Ct));
+
+            Assert.Equal(ErrorCode.ModalDialogOpen, error.Code);
+            Assert.True(error.OutcomeUnknown);
+            Assert.True(error.CallHung);
+            Assert.True(error.UserActionCoversUnknownOutcome);
+            Assert.Equal(ModalBox.WriteUserAction, error.UserAction);
+            Assert.Null(error.ComHResult);
+            Assert.Equal("UpdateHierarchy did not return within 0.3 s; a box is open in OneNote, which may be why. The connection to OneNote was reset.", error.Message);
+            Assert.Equal(1, probe.ModalBoxChecks);
+            Assert.Equal(1, gateway.OutstandingWrites);
+            Assert.Equal(1, gateway.AbandonedWorkers);
+
+            // Phill's Q2: while the box is up, the next write is ModalDialogOpen, retryable, never outcomeUnknown, nothing
+            // sent; once no box shows, it is ComBusy as before.
+            var calls = app.Calls.Count;
+            var held = await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdatePageContentAsync("<one:Page/>", Date, Ct));
+            Assert.Equal(ErrorCode.ModalDialogOpen, held.Code);
+            Assert.False(held.OutcomeUnknown);
+            Assert.False(held.CallHung);
+            Assert.True(held.Retryable);
+            Assert.Equal(ModalBox.HeldBackUserAction, held.UserAction);
+            Assert.StartsWith("UpdatePageContent wasn't sent:", held.Message, StringComparison.Ordinal);
+            probe.ModalBox = false;
+            Assert.Equal(ErrorCode.ComBusy, (await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdatePageContentAsync("<one:Page/>", Date, Ct))).Code);
+            Assert.Equal(calls, app.Calls.Count);
+
+            var settled = gateway.WaitForAbandonedWritesAsync(Ct);
+            Assert.False(settled.IsCompleted);
+            gate.Set();
+            await settled.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Equal(0, gateway.OutstandingWrites);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task AHungWrite_WithNoBoxOrNoAnswer_StaysTimeout(bool? box)
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = c => c.Method == "UpdateHierarchy" && !gate.IsSet ? Hang(gate) : "<ok/>";
+        var probe = new TestProbe { ModalBox = box };
+        using var gateway = Gateway(app, Settings(callMs: 300), probe);
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdateHierarchyAsync("<one:Notebook/>", Ct));
+
+            Assert.Equal(ErrorCode.Timeout, error.Code);
+            Assert.True(error.CallHung);
+            Assert.False(error.OutcomeUnknown); // the pipeline marks it (AD-9), as before
+            Assert.Equal("UpdateHierarchy did not return within 0.3 s; the connection to OneNote was reset.", error.Message);
+            Assert.Equal(1, gateway.OutstandingWrites);
+
+            // Without a box the held-back write is ComBusy, as before.
+            Assert.Equal(ErrorCode.ComBusy, (await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdatePageContentAsync("<one:Page/>", Date, Ct))).Code);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task AModalBoxCheckThatThrows_CantTell_SoTheCallStaysTimeout()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = c => c.Method == "UpdateHierarchy" && !gate.IsSet ? Hang(gate) : "<ok/>";
+        var probe = new TestProbe { ModalBox = true, OnModalBoxCheck = () => throw new InvalidOperationException("no windows") };
+        using var gateway = Gateway(app, Settings(callMs: 300), probe);
+
+        try
+        {
+            Assert.Null(gateway.IsShowingModalBox());
+            Assert.Equal(ErrorCode.Timeout, (await Assert.ThrowsAsync<OneNoteException>(() => gateway.UpdateHierarchyAsync("<one:Notebook/>", Ct))).Code);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task AHungRead_WithAModalBoxUp_IsModalDialogOpen_NotOutcomeUnknown_AndNotAnAbandonedWrite()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = _ => gate.IsSet ? "<ok/>" : Hang(gate);
+        var probe = new TestProbe { ModalBox = true };
+        using var gateway = Gateway(app, Settings(callMs: 300), probe);
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+
+            Assert.Equal(ErrorCode.ModalDialogOpen, error.Code);
+            Assert.False(error.OutcomeUnknown);
+            Assert.True(error.CallHung);
+            Assert.False(error.UserActionCoversUnknownOutcome);
+            Assert.Null(error.Retryable); // ModalDialogOpen's own row: retryable (AD-9)
+            Assert.Equal(ModalBox.CallUserAction, error.UserAction);
+            Assert.Equal(0, gateway.OutstandingWrites);
+            Assert.Equal(1, gateway.AbandonedWorkers);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task AHungAppStateCall_WithAModalBoxUp_IsModalDialogOpen_LeavingOutcomeUnknownToItsPipeline()
+    {
+        // Fable F3: only a write is tracked as abandoned, and only it is marked outcomeUnknown here; an AppState pipeline
+        // decides for its own call (AD-7).
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = c => c.Method == "SyncHierarchy" && !gate.IsSet ? Hang(gate) : "<ok/>";
+        using var gateway = Gateway(app, Settings(callMs: 300), new TestProbe { ModalBox = true });
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => gateway.SyncHierarchyAsync("{n}", Ct));
+
+            Assert.Equal(ErrorCode.ModalDialogOpen, error.Code);
+            Assert.False(error.OutcomeUnknown);
+            Assert.True(error.CallHung);
+            Assert.Equal(0, gateway.OutstandingWrites);
+            Assert.Equal(0, gateway.AbandonedWritesTracked);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task AHungPublish_WithAModalBoxUp_IsModalDialogOpen_OutcomeUnknown()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = c => c.Method == "Publish" && !gate.IsSet ? Hang(gate) : "<ok/>";
+        using var gateway = Gateway(app, Settings(callMs: 300), new TestProbe { ModalBox = true });
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => gateway.PublishAsync("{s}", @"C:\exports\x.pdf", ExportFormat.Pdf, Ct));
+
+            Assert.Equal(ErrorCode.ModalDialogOpen, error.Code);
+            Assert.True(error.OutcomeUnknown);
+            Assert.StartsWith("Publish did not return within 0.3 s; a box is open in OneNote", error.Message, StringComparison.Ordinal);
+            Assert.Equal(1, gateway.OutstandingWrites);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task AHungConnect_WithAModalBoxUp_IsModalDialogOpen_Retryable_NotOutcomeUnknown()
+    {
+        // Fable F4: activation waits as a read, so a connect that hangs while a box is up is a plain, retryable ModalDialogOpen.
+        using var gate = new ManualResetEventSlim(false);
+        var app = new FakeApplication { OnCall = _ => "<ok/>" };
+        var first = true;
+        using var gateway = new ComGateway(new TestProbe { ModalBox = true }, () => Settings(activationMs: 300), () =>
+        {
+            if (first)
+            {
+                first = false;
+                gate.Wait();
+            }
+
+            return app;
+        });
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<OneNoteException>(() => gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+
+            Assert.Equal(ErrorCode.ModalDialogOpen, error.Code);
+            Assert.False(error.OutcomeUnknown);
+            Assert.Null(error.Retryable);
+            Assert.StartsWith("Connecting to OneNote did not return within 0.3 s; a box is open in OneNote, which may be why.", error.Message, StringComparison.Ordinal);
+            Assert.Equal(1, gateway.AbandonedWorkers);
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        await WaitUntil(() => gateway.AbandonedWorkers == 0);
+    }
+
+    [Fact]
+    public async Task ACallThatReturnsDuringTheModalBoxCheck_KeepsItsOwnResult_AndPoisonsNothing()
+    {
+        // Fable F8: the check runs before the worker is poisoned, and the call's state is read again after it.
+        using var gate = new ManualResetEventSlim(false);
+        using var returned = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = _ =>
+        {
+            gate.Wait();
+            returned.Set();
+            return "<late/>";
+        };
+        var probe = new TestProbe
+        {
+            ModalBox = true,
+            OnModalBoxCheck = () =>
+            {
+                gate.Set();
+                returned.Wait(TimeSpan.FromSeconds(5));
+                Thread.Sleep(200); // the STA thread completes the call's task just after the fake returns
+            },
+        };
+        using var gateway = Gateway(app, Settings(callMs: 300), probe);
+
+        Assert.Equal("<late/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+        Assert.Equal(1, probe.ModalBoxChecks);
+        Assert.Equal(0, gateway.AbandonedWorkers);
+        Assert.Equal("<late/>", await gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct));
+        Assert.Equal(1, app.Activations); // the same worker went on
+    }
+
+    [Fact]
+    public async Task OnlyTheStartedHungCall_AsksForAModalBox_NotTheCallsQueuedBehindIt()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
+        var app = new FakeApplication();
+        app.OnCall = _ =>
+        {
+            entered.Set();
+            gate.Wait();
+            return "<late/>";
+        };
+        var probe = new TestProbe { ModalBox = true };
+        using var gateway = Gateway(app, Settings(callMs: 400), probe);
+
+        try
+        {
+            var hung = gateway.GetHierarchyAsync(string.Empty, HierarchyScope.Notebooks, Ct);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct));
+            await Task.Delay(100, Ct);
+            var queued = gateway.GetHierarchyParentAsync("{p}", Ct);
+
+            Assert.Equal(ErrorCode.ModalDialogOpen, (await Assert.ThrowsAsync<OneNoteException>(() => hung)).Code);
+            Assert.Equal(ErrorCode.ComBusy, (await Assert.ThrowsAsync<OneNoteException>(() => queued)).Code);
+            Assert.Equal(1, probe.ModalBoxChecks);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
     // --- Abandoned bound ----------------------------------------------------------------------------------------
 
     [Fact]
@@ -2958,6 +3239,28 @@ public sealed class ComGatewayLifecycleTests
         {
             Interlocked.Increment(ref windowChecks);
             return HasWindow;
+        }
+
+        private int modalBoxChecks;
+        private volatile object? modalBox;
+
+        /// <summary>The modal-box check's answer (#340); null (can't tell) by default.</summary>
+        public bool? ModalBox
+        {
+            get => (bool?)modalBox;
+            set => modalBox = value;
+        }
+
+        /// <summary>Runs inside each modal-box check, before it answers.</summary>
+        public Action? OnModalBoxCheck { get; set; }
+
+        public int ModalBoxChecks => Volatile.Read(ref modalBoxChecks);
+
+        public bool? IsOneNoteShowingModalBox()
+        {
+            Interlocked.Increment(ref modalBoxChecks);
+            OnModalBoxCheck?.Invoke();
+            return ModalBox;
         }
 
         public IntegrityReport CheckIntegrity()

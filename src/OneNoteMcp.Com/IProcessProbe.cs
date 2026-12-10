@@ -41,6 +41,13 @@ public interface IProcessProbe
     /// </summary>
     bool HasOneNoteWindow() => true;
 
+    /// <summary>
+    /// Whether an <c>ONENOTE.EXE</c> in this session is showing a modal box (#340, AD-3): a visible top-level window owned by
+    /// a visible, disabled top-level window of the same process. True or false; null when it can't tell. Never reads a
+    /// window's text, never changes a window, never touches COM, never throws. The default can't tell.
+    /// </summary>
+    bool? IsOneNoteShowingModalBox() => null;
+
     /// <summary>Compares this process's integrity level with every <c>ONENOTE.EXE</c> in this session. Never touches COM.</summary>
     IntegrityReport CheckIntegrity();
 }
@@ -167,6 +174,94 @@ public sealed class ProcessProbe : IProcessProbe
         }
 
         return any && !canSeeWindows();
+    }
+
+    public bool? IsOneNoteShowingModalBox()
+    {
+        try
+        {
+            var oneNote = SessionProcessIds("ONENOTE");
+            if (oneNote.Count == 0)
+            {
+                return false;
+            }
+
+            var windows = OneNoteWindowFacts(oneNote);
+            return windows.Count == 0 && !CanSeeAnyWindow() ? null : HasModalBox(windows);
+        }
+#pragma warning disable CA1031 // A doubt is "can't tell": the caller then keeps its old answer.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return null;
+        }
+    }
+
+    /// <summary>One top-level window's facts for the modal-box check (#340): no text, no class name.</summary>
+    internal readonly record struct WindowFacts(IntPtr Handle, int ProcessId, bool Visible, bool Enabled, IntPtr Owner);
+
+    /// <summary>
+    /// True when a visible window is owned by a visible, disabled window of the same process: Windows disables a modal
+    /// box's owner while the box is up. An owner that isn't visible, or that belongs to another process, doesn't count
+    /// (Fable F6), and nor does an enabled owner (a box that isn't modal to it).
+    /// </summary>
+    internal static bool HasModalBox(IReadOnlyList<WindowFacts> windows)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        var byHandle = new Dictionary<IntPtr, WindowFacts>();
+        foreach (var window in windows)
+        {
+            byHandle.TryAdd(window.Handle, window);
+        }
+
+        foreach (var window in windows)
+        {
+            if (window.Visible && window.Owner != IntPtr.Zero && byHandle.TryGetValue(window.Owner, out var owner)
+                && owner.ProcessId == window.ProcessId && owner.Visible && !owner.Enabled)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The top-level windows on this thread's desktop that belong to <paramref name="processIds"/>.</summary>
+    internal static List<WindowFacts> OneNoteWindowFacts(IReadOnlyCollection<int> processIds)
+    {
+        ArgumentNullException.ThrowIfNull(processIds);
+        var wanted = processIds.ToHashSet();
+        var found = new List<WindowFacts>();
+        NativeMethods.EnumWindowsProc collect = (hwnd, _) =>
+        {
+            NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
+            if (wanted.Contains((int)pid))
+            {
+                found.Add(new WindowFacts(
+                    hwnd,
+                    (int)pid,
+                    NativeMethods.IsWindowVisible(hwnd),
+                    NativeMethods.IsWindowEnabled(hwnd),
+                    NativeMethods.GetWindow(hwnd, NativeMethods.GwOwner)));
+            }
+
+            return true;
+        };
+        NativeMethods.EnumWindows(collect, IntPtr.Zero);
+        GC.KeepAlive(collect);
+        return found;
+    }
+
+    /// <summary>
+    /// The modal-box check's facts as one line, for a live probe's record (#340): counts only, no handles, text or names.
+    /// </summary>
+    internal static string DescribeOneNoteWindows()
+    {
+        var windows = OneNoteWindowFacts(SessionProcessIds("ONENOTE"));
+        var visible = windows.Count(w => w.Visible);
+        var disabled = windows.Count(w => w.Visible && !w.Enabled);
+        var owned = windows.Count(w => w.Visible && w.Owner != IntPtr.Zero);
+        return string.Create(CultureInfo.InvariantCulture, $"windows={windows.Count} visible={visible} visibleDisabled={disabled} visibleOwned={owned} modalBox={HasModalBox(windows)}");
     }
 
     /// <summary>True when <c>EnumWindows</c> finds at least one top-level window, visible or not, on this thread's desktop.</summary>
@@ -433,6 +528,26 @@ public sealed class ProcessProbe : IProcessProbe
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
+
+        internal const uint GwOwner = 4;
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool IsWindowVisible(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool IsWindowEnabled(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern IntPtr GetWindow(IntPtr hwnd, uint command);
 
         /// <summary>Returns an NTSTATUS: 0 on success; <c>STATUS_INFO_LENGTH_MISMATCH</c> with the size needed for a short buffer.</summary>
         [DllImport("ntdll.dll")]

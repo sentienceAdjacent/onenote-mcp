@@ -282,7 +282,8 @@ public sealed class OpenPackageUseCase : IUseCase
                     ex,
                     ex.OutcomeUnknown,
                     ex.UserAction ?? "The package is unpacked in the output path's folder; the user can open it in OneNote (File > Open), or delete the folder and try again with a new destination.",
-                    ex.Retryable);
+                    ex.Retryable,
+                    userActionCoversUnknownOutcome: ex.UserAction is not null && ex.UserActionCoversUnknownOutcome);
             }
 
             openedId = id;

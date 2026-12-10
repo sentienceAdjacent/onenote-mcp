@@ -133,6 +133,25 @@ public sealed class NavigateToToolTests
     }
 
     [Fact]
+    public async Task ANavigateHungBehindAModalBox_IsModalDialogOpen_AsUnretryableAndAsUnknownAsAHungTimeout()
+    {
+        // #340, Fable F3: the AppState pipeline, not the gateway, decides outcomeUnknown; a hung call is ambiguous whatever its code.
+        async Task<JsonElement> ErrorOf(OneNoteException failure)
+        {
+            var result = await Tool(new FakeGateway { Failure = failure }).NavigateTo(PageContentToolTests.CloudPageId, cancellationToken: Ct);
+            Assert.True(result.IsError);
+            return result.StructuredContent!.Value.GetProperty("error");
+        }
+
+        var timeout = await ErrorOf(new OneNoteException(ErrorCode.Timeout, "NavigateTo did not return within 30 s; the connection to OneNote was reset.") { CallHung = true });
+        var hung = await ErrorOf(HungBox.Call("NavigateTo"));
+
+        Assert.Equal("ModalDialogOpen", hung.GetProperty("code").GetString());
+        Assert.False(hung.GetProperty("retryable").GetBoolean());
+        Assert.Equal(timeout.TryGetProperty("outcomeUnknown", out _), hung.TryGetProperty("outcomeUnknown", out _));
+    }
+
+    [Fact]
     public async Task ObjectDoesNotExist_GetsTheReReadUserAction_AndKeepsCodeAndMessage()
     {
         // Story 4.3 (spike 4.12 R1): no navigate repeated within 2 s failed, so the "wait two seconds" advice is gone (AD-9).

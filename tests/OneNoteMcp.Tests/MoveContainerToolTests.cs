@@ -347,6 +347,20 @@ public sealed class MoveContainerToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AMoveHungBehindAModalBox_IsModalDialogOpen_OutcomeUnknown_KeepingTheBoxAdvice_AndTheJournalNote()
+    {
+        // #340, Fable F1: the move's rewrap keeps the box advice that covers the unknown outcome.
+        Grant();
+        gateway.OnUpdateHierarchy = null;
+        gateway.UpdateHierarchyFailure = HungBox.Write("UpdateHierarchy");
+
+        var error = Error(await Tool().MoveHierarchyObject(IdeasId, ArchiveId, null, Basis(Lmt), Ct), "ModalDialogOpen");
+
+        HungBox.AssertWriteEnvelope(error);
+        Assert.Contains("journal entries", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnyOtherFailureOnACloudMove_SettlesToo_AndKeepsItsCode()
     {
         // 3.12 Q4: the next write waits whatever the failure.

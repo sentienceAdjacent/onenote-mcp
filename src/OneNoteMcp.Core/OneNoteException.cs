@@ -65,4 +65,26 @@ public class OneNoteException : Exception
     /// <c>request_permission</c>, waits for the user's answer and retries. Null on every other error.
     /// </summary>
     public string? PermissionRequestId { get; }
+
+    /// <summary>
+    /// True when the gateway gave up on this call while it was still running in OneNote: it outlived its deadline and its
+    /// worker was abandoned (AD-3). Its code is <see cref="ErrorCode.Timeout"/>, or <see cref="ErrorCode.ModalDialogOpen"/>
+    /// when OneNote showed a modal box at that moment (#340). A rewrap keeps this one as its inner exception, so test it with
+    /// <see cref="WasHung"/>.
+    /// </summary>
+    public bool CallHung { get; init; }
+
+    /// <summary>True when <paramref name="exception"/>, or a <see cref="OneNoteException"/> it wraps, is a hung call (<see cref="CallHung"/>).</summary>
+    public static bool WasHung(Exception? exception)
+    {
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is OneNoteException { CallHung: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

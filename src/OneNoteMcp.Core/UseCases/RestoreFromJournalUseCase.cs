@@ -612,7 +612,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
                     ex,
                     ex.OutcomeUnknown,
                     EmptyPageUserAction(pageId) + " " + (ex.UserAction ?? ToolErrors.UserAction(ex.Code)),
-                    ex.Retryable);
+                    ex.Retryable,
+                    userActionCoversUnknownOutcome: ex.UserAction is not null && ex.UserActionCoversUnknownOutcome);
             }
 
             written = sent;
