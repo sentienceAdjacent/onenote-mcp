@@ -42,13 +42,6 @@ public static class ToolWarnings
     public const string SettingsInvalid = "settingsInvalid";
 
     /// <summary>
-    /// Entry 15 (Phill, 2026-11-17, Q1): an <c>exportRoots</c> entry held a notebook of the user's, or sat inside one. No longer
-    /// emitted (#337, Phill, 2026-12-10): an export folder never protects a notebook, so there is nothing to warn about. Kept
-    /// so the name stays reserved.
-    /// </summary>
-    public const string ExportRootHoldsNotebooks = "exportRootHoldsNotebooks";
-
-    /// <summary>
     /// Story 3.8: <c>open_package</c> opened the copy, but no page was listed within the wait (spike 3.1 O1: an opened copy
     /// lists late). Expected for a package whose sections are all empty, locked or protected (O5).
     /// </summary>

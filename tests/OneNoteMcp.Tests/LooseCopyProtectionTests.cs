@@ -14,7 +14,7 @@ namespace OneNoteMcp.Tests;
 /// invalid-settings fallback (this run's last valid roots keep protecting; at startup the default root and the backups
 /// folder do, with a warning).
 /// </summary>
-public sealed class ExportRootGuardTests
+public sealed class LooseCopyProtectionTests
 {
     // --- The loose-copy rule --------------------------------------------------------------------------------------------
 
@@ -50,6 +50,62 @@ public sealed class ExportRootGuardTests
         // #337 (Phill, 2026-12-10, point 7): decided not to refuse; moving or renaming the copy out does the same.
         Assert.True(Rule().UnderRoot(@"C:\exports\Vault.one"));
         Assert.False(Rule(@"C:\exports").UnderRoot(@"C:\exports\Vault.one"));
+    }
+
+    [Fact]
+    public void ANotebookTocAboveTheExportFolder_DoesntUnprotectTheCopiesBelowIt()
+    {
+        // The Fable review of 8be02c8: the walk stops at the export folder it matched.
+        using var temp = new TempDirectory();
+        File.WriteAllText(temp.Combine("Open Notebook.onetoc2"), string.Empty);
+        var exports = Directory.CreateDirectory(temp.Combine("exports")).FullName;
+        var rule = new Protection([], exportRoots: [exports]);
+
+        Assert.True(rule.UnderRoot(Path.Combine(exports, "Vault.one")));
+        Assert.True(rule.UnderRoot(Path.Combine(exports, "sub", "Vault.one")));
+        Assert.True(NotebookFolders.InsideANotebookFolder(exports)); // the publish and approval refusals still walk all the way up
+    }
+
+    [Fact]
+    public void AMissingFolderOrAFile_CountsAsNoNotebook_SoTheCopyStaysProtected()
+    {
+        // The security review of 8be02c8: the per-folder test answers false when it can't list (a missing folder, a file).
+        using var temp = new TempDirectory();
+        File.WriteAllText(temp.Combine("not a folder"), "x");
+
+        Assert.False(NotebookFolders.HoldsANotebookToc(temp.Combine("missing")));
+        Assert.False(NotebookFolders.HoldsANotebookToc(temp.Combine("not a folder")));
+        Assert.True(new Protection([], exportRoots: [temp.Path]).UnderRoot(Path.Combine(temp.Path, "missing", "Vault.one")));
+    }
+
+    [Fact]
+    public void AWebAddressUnderAnExportFolder_IsProtected_UnlessItsLocalFileSitsInANotebookThere()
+    {
+        // The security review of 8be02c8: no local file found, protected (fails closed).
+        using var temp = new TempDirectory();
+        var oneDrive = Directory.CreateDirectory(temp.Combine("OneDrive")).FullName;
+        var exports = Directory.CreateDirectory(Path.Combine(oneDrive, "Documents", "Exports")).FullName;
+        var folders = new OneDriveFolders([new OneDriveAccount(oneDrive, "https://d.docs.live.net/0123456789abcdef/")]);
+        const string Url = "https://d.docs.live.net/0123456789abcdef/Documents/Exports/Work/Notes.one";
+        var rule = new Protection([], oneDrive: folders, exportRoots: [exports]);
+
+        Assert.True(rule.UnderRoot(Url));
+        var work = Directory.CreateDirectory(Path.Combine(exports, "Work")).FullName;
+        File.WriteAllText(Path.Combine(work, "Notes.one"), string.Empty);
+        Assert.True(new Protection([], oneDrive: folders, exportRoots: [exports]).UnderRoot(Url));
+        File.WriteAllText(Path.Combine(work, "Open Notebook.onetoc2"), string.Empty);
+        Assert.False(new Protection([], oneDrive: folders, exportRoots: [exports]).UnderRoot(Url));
+    }
+
+    [Theory]
+    [InlineData(@"C:\exports", @"C:\exports\inner\Vault.one", true)]
+    [InlineData(@"C:\exports\inner", @"C:\exports\inner\Vault.one", false)]
+    [InlineData(@"C:\exports", @"C:\exports\other\Vault.one", false)]
+    public void NestedExportFolders_TheWalkStopsAtTheDeepest(string tocFolder, string path, bool protectedCopy)
+    {
+        var rule = new Protection([], exportRoots: [@"C:\exports", @"C:\exports\inner\"], holdsNotebookToc: f => string.Equals(f, tocFolder, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(protectedCopy, rule.UnderRoot(path));
     }
 
     [Fact]

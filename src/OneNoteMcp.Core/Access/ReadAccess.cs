@@ -9,8 +9,8 @@ namespace OneNoteMcp.Core.Access;
 /// <summary>
 /// AD-21's one access check, run by every read use case before any content is returned and before the
 /// <c>SectionLocked</c> check, and by <c>read_result</c>. A section is protected when its <c>one:Section</c> has
-/// <c>encrypted</c> true, or its path lies under an export root or the journal's backups folder (<see cref="Protection"/>,
-/// entry 15), read live from <c>GetHierarchy</c> on every call and never cached. A read grant is keyed by
+/// <c>encrypted</c> true, or its path lies under the journal's backups folder or the opened-copies folder, or is a loose
+/// OneNote copy in an export folder (<see cref="Protection"/>, entry 15; #337), read live from <c>GetHierarchy</c> on every call and never cached. A read grant is keyed by
 /// <see cref="GrantKeys.SectionKey"/> of the section's live <c>path</c>. Stored grants are re-read from
 /// <c>settings.json</c> at every check (AD-10); an invalid or newer file's grants count as absent.
 /// <para>

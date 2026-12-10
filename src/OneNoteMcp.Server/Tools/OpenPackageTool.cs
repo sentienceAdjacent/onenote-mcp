@@ -6,7 +6,7 @@ using OneNoteMcp.Core.UseCases;
 namespace OneNoteMcp.Server.Tools;
 
 /// <summary>
-/// <c>open_package</c> (story 3.8): unpacks a OneNote package into a new folder under an export root and opens it as a
+/// <c>open_package</c> (story 3.8): unpacks a OneNote package into a new folder in the opened-copies folder and opens it as a
 /// separate notebook (AD-5 promoted task, AD-7 <c>ExternalWrite</c>). Thin (AD-5): the policy is in
 /// <see cref="OpenPackageUseCase"/> and the write pipeline; the envelope comes from <see cref="ToolRunner"/>, so the tool
 /// never throws. It raises no dialog and gives no grant.

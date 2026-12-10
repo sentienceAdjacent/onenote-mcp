@@ -405,8 +405,8 @@ public sealed class RestoreFromJournalUseCase : IUseCase
 
             if (!Protection.From(settings(), oneDrive()).IsProtected(section))
             {
-                // AD-9: retryable once the user protects the section again at the same path (entry 15: or it is under an
-                // export root or the backups folder again).
+                // AD-9: retryable once the user protects the section again at the same path (entry 15: or it is under the
+                // opened-copies or backups folder, or a loose copy in an export folder, again).
                 throw new OneNoteException(
                     ErrorCode.ObjectNotFound,
                     $"The section journal entry {entryId:D} came from is no longer protected (password-protected, or under the opened-copies folder or the backups folder, or a loose OneNote copy in an export folder), so nothing was restored.",

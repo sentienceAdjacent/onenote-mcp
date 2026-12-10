@@ -257,8 +257,8 @@ public sealed class OneDriveUrlProtectionTests : IDisposable
         var protection = await access.ProtectionAsync(Ct);
         Assert.True(protection.UnderRoot(Path.Combine(shallow, "Copy", "S.one")));
 
-        // #337: a loose copy reported by its address counts when its local file exists; a notebook's section never does.
-        Assert.False(protection.UnderRoot($"https://d.docs.live.net/{Cid}/Exports/Copy/S.one"));
+        // #337: a copy reported by its address is protected unless its local file sits inside a notebook there (fails closed).
+        Assert.True(protection.UnderRoot($"https://d.docs.live.net/{Cid}/Exports/Copy/S.one"));
         Directory.CreateDirectory(Path.Combine(shallow, "Copy"));
         File.WriteAllText(Path.Combine(shallow, "Copy", "S.one"), string.Empty);
         Assert.True(protection.UnderRoot($"https://d.docs.live.net/{Cid}/Exports/Copy/S.one"));

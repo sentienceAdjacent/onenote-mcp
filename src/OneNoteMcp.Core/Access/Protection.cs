@@ -15,14 +15,15 @@ namespace OneNoteMcp.Core.Access;
 /// #337 (Phill, 2026-12-10): an export folder (<see cref="ExportRoots"/>: every <c>exportRoots</c> entry, the default, and the
 /// folders approved from the chat and since revoked) protects only <b>loose</b> OneNote copies: a <c>.one</c> or <c>.onepkg</c>
 /// path under it, by the same prefix test as the roots (<see cref="PathUnder"/>: canonical and plain forms, segment
-/// boundary, ignoring case), whose folder is part of no notebook (neither it nor a folder above it holds a <c>.onetoc2</c>).
-/// A section of a real notebook, in a section group's subfolder too, is never protected by an export folder, and a
-/// notebook's own path never is. A web address
-/// counts only when it maps back to a local file (through the root's tail, or its OneDrive account) that exists and is loose.
+/// boundary, ignoring case), that isn't inside a notebook within that folder: no folder from the file's own up to the export
+/// folder (and no further) holds a <c>.onetoc2</c>; a folder that can't be listed counts as holding none. A section of a real
+/// notebook in the export folder, in a section group's subfolder too, is never protected by it, and a notebook's own path
+/// never is. A web address under an export folder's tail is protected unless it maps back to a local file that exists and
+/// sits inside a notebook there (fails closed).
 /// </para> Every check that decides "protected", for reads, writes and journal snapshots alike
 /// (Phill, 2026-11-17, 3.8 Q4), goes through this one value; the Xml layer takes <see cref="UnderRoot"/> as a required test.
 /// <see cref="Warnings"/> carries what the rule ran on, when the reader should know (an invalid <c>settings.json</c>, an
-/// export root that holds the user's notebooks).
+/// export folder too close to a OneDrive folder).
 /// <para>
 /// Backlog 13 (Phill, 2026-11-18): OneNote may report a notebook in OneDrive by web address, so a root also covers URLs.
 /// A root inside a known OneDrive folder (<see cref="OneDriveFolders"/>) has a <i>tail</i>, its path below that folder;
@@ -44,9 +45,8 @@ public sealed class Protection
     /// <param name="oneDrive">The OneDrive folders on this machine; null for <see cref="OneDriveFolders.None"/>.</param>
     /// <param name="exportRoots">The export folders, which protect loose OneNote copies only (#337); null for none.</param>
     /// <param name="holdsNotebookToc">
-    /// Whether a folder is part of a notebook: it, or a folder above it, holds a <c>.onetoc2</c> (so a section in a section
-    /// group's or the recycle bin's subfolder counts too); <see cref="NotebookFolders.InsideANotebookFolder"/> when null (a
-    /// seam for tests).
+    /// Whether one folder itself holds a <c>.onetoc2</c> (the walk up to the export folder is this class's);
+    /// <see cref="NotebookFolders.HoldsANotebookToc"/> when null, which answers false for a folder it can't list (a seam for tests).
     /// </param>
     /// <param name="fileExists">Whether a file exists, for a web address mapped back to a local copy; the file system when null.</param>
     public Protection(
@@ -62,7 +62,7 @@ public sealed class Protection
         ExportRoots = [.. (exportRoots ?? []).Where(r => !string.IsNullOrWhiteSpace(r))];
         Warnings = warnings ?? [];
         OneDrive = oneDrive ?? OneDriveFolders.None;
-        this.holdsNotebookToc = holdsNotebookToc ?? NotebookFolders.InsideANotebookFolder;
+        this.holdsNotebookToc = holdsNotebookToc ?? NotebookFolders.HoldsANotebookToc;
         this.fileExists = fileExists ?? File.Exists;
 
         // Made canonical once here, not once per section (a broad read tests every section of every notebook).
@@ -172,8 +172,12 @@ public sealed class Protection
         || LooseCopyInAnExportFolder(path);
 
     /// <summary>
-    /// #337: a <c>.one</c> or <c>.onepkg</c> path under an export folder whose folder is part of no notebook. A web address
-    /// is mapped back to its local file (by the export folder's tail, else its OneDrive account), which must exist.
+    /// #337: a <c>.one</c> or <c>.onepkg</c> path under an export folder that isn't inside a notebook within that folder: no
+    /// folder from the file's own up to the export folder it lies under (the deepest one, when they nest) holds a
+    /// <c>.onetoc2</c>. A <c>.onetoc2</c> above the export folder doesn't count, and a folder that can't be listed counts as
+    /// holding none, so the copy stays protected (the Fable and security reviews of 8be02c8). A web address whose tail matches
+    /// an export folder is protected unless the local file it maps back to (by the folder's tail, else its OneDrive account)
+    /// exists under an export folder and sits inside a notebook there: no local file found, protected (fails closed).
     /// </summary>
     public bool LooseCopyInAnExportFolder(string? path)
     {
@@ -184,7 +188,7 @@ public sealed class Protection
 
         if (PathUnder.IsUnderPrefixes(path, exportPrefixes))
         {
-            return Loose(path);
+            return !InANotebookWithinItsRoot(path);
         }
 
         if (exportTails.Count == 0 || !UrlPath.Readings(path).Any(segments => exportTails.Any(t => UrlPath.IndexOfTail(segments, t.Tail) >= 0)))
@@ -193,7 +197,7 @@ public sealed class Protection
         }
 
         var local = LocalPathOfUrl(path, exportTails) ?? OneDrive.LocalPathOf(path);
-        return local is not null && PathUnder.IsUnderPrefixes(local, exportPrefixes) && fileExists(local) && Loose(local);
+        return local is null || !PathUnder.IsUnderPrefixes(local, exportPrefixes) || !fileExists(local) || !InANotebookWithinItsRoot(local);
     }
 
     /// <summary>The file extensions of a OneNote copy an export folder protects: a section file and a package.</summary>
@@ -202,17 +206,42 @@ public sealed class Protection
         || path.TrimEnd('/', '\\').EndsWith(".onepkg", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// True when the local file <paramref name="path"/>'s folder is part of no notebook: neither it nor a folder above it holds a
-    /// <c>.onetoc2</c> (a section group's subfolder, or <c>OneNote_RecycleBin</c>, is still the notebook's). Each folder read
-    /// once per rule.
+    /// True when a folder from <paramref name="path"/>'s own up to the export folder it lies under (the deepest matching prefix;
+    /// that folder included) holds a <c>.onetoc2</c>, so the file is a notebook's section, a section group's subfolder and
+    /// <c>OneNote_RecycleBin</c> included. Never looks above the export folder. Each folder is read once per rule.
     /// </summary>
-    private bool Loose(string path)
+    private bool InANotebookWithinItsRoot(string path)
     {
-        if (Path.GetDirectoryName(path) is not { Length: > 0 } folder)
+        if (PathUnder.Full(path) is not { } full)
         {
-            return true;
+            return false;
         }
 
+        var root = exportPrefixes.Where(prefix => PathUnder.IsUnderPrefix(full, prefix)).MaxBy(prefix => prefix.Length);
+        if (root is null)
+        {
+            return false;
+        }
+
+        var stop = Path.TrimEndingDirectorySeparator(root);
+        for (var folder = Path.GetDirectoryName(full); folder is { Length: > 0 } && folder.Length >= stop.Length; folder = Path.GetDirectoryName(folder))
+        {
+            if (HoldsToc(folder))
+            {
+                return true;
+            }
+
+            if (string.Equals(Path.TrimEndingDirectorySeparator(folder), stop, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    private bool HoldsToc(string folder)
+    {
         lock (notebookFoldersGate)
         {
             if (!notebookFolders.TryGetValue(folder, out var notebook))
@@ -221,7 +250,7 @@ public sealed class Protection
                 notebookFolders[folder] = notebook;
             }
 
-            return !notebook;
+            return notebook;
         }
     }
 
