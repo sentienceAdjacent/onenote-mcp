@@ -50,6 +50,22 @@ public sealed class ToolRunnerLoggingTests
     }
 
     [Fact]
+    public async Task Snippets_AreNeverLogged()
+    {
+        // #323: snippet text is page content (AD-13).
+        var logger = new CapturingLogger();
+        var success = Core.Results.ToolSuccess.WithXml("<x/>", new Core.Results.ToolMeta("c", Snippets: [new Core.Results.PageSnippet("{p}", "Pack the tent by the lake")])) with
+        {
+            SearchCache = new PageTextCacheUse(Hits: 1, Misses: 0, Evicted: 0, Entries: 1, Bytes: 100),
+        };
+
+        await new ToolRunner(logger).RunAsync("find_pages", new ReadUseCase(), (_, _) => Task.FromResult(success), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(logger.Entries);
+        Assert.DoesNotContain("tent", string.Concat(logger.Entries.Select(e => e.Message)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task NoSearchCacheUse_LogsNoCacheLine()
     {
         var logger = new CapturingLogger();

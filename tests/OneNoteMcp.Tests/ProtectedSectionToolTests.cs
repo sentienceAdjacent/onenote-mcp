@@ -507,6 +507,7 @@ public abstract class ProtectedSectionToolTestsBase
         Assert.Equal([ToolWarnings.ReadNotGranted], Grants.WarningCodes(root));
         var filtered = root.GetProperty("meta").GetProperty("filtered").EnumerateArray().Select(f => f.GetProperty("pageId").GetString()).ToList();
         Assert.Equal([V.OpenPageId, V.DeletedPageId], filtered);
+        Assert.Equal(0, root.GetProperty("meta").GetProperty("snippets").GetArrayLength()); // #323: withheld pages get none
         Assert.DoesNotContain(h.Gateway.ContentCalls, c => c.Contains("{SV", StringComparison.Ordinal));
         Assert.Equal(1, cache.Count);
 
@@ -573,6 +574,10 @@ public abstract class ProtectedSectionToolTestsBase
 
         Assert.Equal([V.VaultPageId, V.VaultPage2Id], XDocument.Parse(Grants.Xml(root)).Descendants(One + "Page").Select(p => (string)p.Attribute("ID")!));
         Assert.Equal([V.GroupVaultId], Grants.Withheld(root));
+
+        // #323: read and matched under the grant, but a protected page never gets a snippet.
+        Assert.Equal(0, root.GetProperty("meta").GetProperty("snippets").GetArrayLength());
+        Assert.DoesNotContain("SECRET", root.GetRawText(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -42,6 +42,11 @@ namespace OneNoteMcp.Core.Results;
 /// <c>update_page_elements</c> (#295) reports <see cref="NewObjectIds"/> (one entry per inserting edit, in edit order; null for one not
 /// found in the read-back) and <see cref="ReplacedObjectIds"/> (elements OneNote re-created under a new ID at the same position, old
 /// to new; spine AD-7 Element edits) beside <see cref="Basis"/> and <see cref="JournalEntryId"/>.
+/// A full-text <c>find_pages</c> (#323) reports <see cref="Snippets"/>: one excerpt per kept page whose text the server had for the
+/// match (read or cached), in document order, an empty list when none; never for a page kept on its title alone or in a
+/// password-protected section, and null on a <c>titleOnly</c> search and on <c>find_meta</c>. A list too long for the text block
+/// moves to a stored result as <see cref="SnippetsCount"/> and <see cref="SnippetsResultId"/> (AD-20), a JSON array of the same
+/// items, after <see cref="Filtered"/> and <see cref="Withheld"/>.
 /// They are null, and so omitted on the wire, on every other result.
 /// </summary>
 public sealed record ToolMeta(
@@ -77,7 +82,10 @@ public sealed record ToolMeta(
     string? PageDatesResultId = null,
     PermissionRequestView? PermissionRequest = null,
     IReadOnlyList<NewObjectIdEntry?>? NewObjectIds = null,
-    IReadOnlyDictionary<string, string>? ReplacedObjectIds = null);
+    IReadOnlyDictionary<string, string>? ReplacedObjectIds = null,
+    IReadOnlyList<PageSnippet>? Snippets = null,
+    int? SnippetsCount = null,
+    string? SnippetsResultId = null);
 
 /// <summary>
 /// A permission request as the in-chat form's tools show it (AD-6 Form route). <c>request_permission</c>, on the model's

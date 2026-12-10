@@ -15,3 +15,13 @@ A result too large to return whole (over the server's `results.inlineMaxChars`, 
 - Read only what the user needs: use the labels to pick the parts, rather than reading everything.
 - A page part's `meta.basis` has the page's date and the hashes of the Outlines, OEs and page-level images, ink, files and media files wholly inside it. To write such a page, merge the `elementHashes` of the parts you read from one `resultId` into one basis that covers every Outline and page-level image, ink, file or media file you send (see `references/page-writes.md`).
 - A result expires 30 minutes after its last read (by default) and is gone when the server restarts. `ResultExpired` means: repeat the original call to get a new `resultId`.
+
+## Moved lists
+
+A search's lists can be long even when its XML is short. Each one that won't fit comes as a count and a result ID instead, and `mcp__plugin_onenote-com-mcp_desktop__read_result` on that ID, `ref` `/`, from `offset` 0, returns it as JSON:
+
+- `meta.filtered` as `meta.filteredCount` and `meta.filteredResultId`: the same `{pageId, reason}` list.
+- `meta.withheld` as `meta.withheldCount` and `meta.withheldResultId`, also from `mcp__plugin_onenote-com-mcp_desktop__get_hierarchy`: an array of the section IDs. The count alone is enough to say how many sections were skipped.
+- `meta.snippets` as `meta.snippetsCount` and `meta.snippetsResultId`: the same `{pageId, text}` list.
+
+Read one only if you need it.

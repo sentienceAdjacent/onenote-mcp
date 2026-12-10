@@ -70,6 +70,24 @@ public sealed class FindPagesCacheTests
         }
     }
 
+    // --- Snippets (#323) --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task CacheHit_GivesTheSameSnippet_AsARead()
+    {
+        var gateway = Notebook(("a", T1, "Pack the tent"), ("b", T1, "stove"), ("c", T1, "tent poles"));
+        var (useCase, _) = WithCache(gateway);
+
+        var first = await Search(useCase, "tent");
+        gateway.Reads.Clear();
+        var hit = await Search(useCase, "tent");
+
+        Assert.Empty(gateway.Reads);
+        Assert.Equal([new PageSnippet("a", "Pack the tent"), new PageSnippet("c", "tent poles")], hit.Meta.Snippets!);
+        Assert.Equal(first.Meta.Snippets, hit.Meta.Snippets);
+        AssertSameResult(await Cold(gateway, "tent"), hit);
+    }
+
     // --- Page edited between searches -------------------------------------------------------------------------------
 
     [Fact]
@@ -455,6 +473,7 @@ public sealed class FindPagesCacheTests
         Assert.Equal(expected.Xml, actual.Xml);
         Assert.Equal(expected.Meta.Filtered, actual.Meta.Filtered);
         Assert.Equal(expected.Meta.PossiblyIncomplete, actual.Meta.PossiblyIncomplete);
+        Assert.Equal(expected.Meta.Snippets, actual.Meta.Snippets);
         Assert.True(actual.Meta.PossiblyIncomplete);
         Assert.Equal(expected.Warnings, actual.Warnings);
     }

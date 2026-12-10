@@ -6,6 +6,13 @@ namespace OneNoteMcp.Core.Results;
 /// </summary>
 public sealed record FilteredPage(string PageId, string Reason);
 
+/// <summary>
+/// One kept page's excerpt in <c>find_pages</c>' <c>meta.snippets</c> (#323): at most 200 characters of the page's text
+/// (<c>PageText.Snippet</c>), centred on the first match. It is page content: never logged (AD-13), never in a warning or an
+/// error message, and never made for a page in a password-protected section, granted or not.
+/// </summary>
+public sealed record PageSnippet(string PageId, string Text);
+
 /// <summary>Why a search removed a page, in AD-12's order: recycle bin first, then the metadata or text check.</summary>
 public static class FilterReasons
 {

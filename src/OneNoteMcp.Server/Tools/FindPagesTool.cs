@@ -22,12 +22,13 @@ public sealed class FindPagesTool(ToolRunner runner, FindPagesUseCase useCase)
     [McpMeta(ToolMetaKeys.MaxResultSizeChars, ToolMetaKeys.MaxResultSizeCharsValue)]
     [Description(
         "Read-only. "
-        + "Searches page text: a page matches when every term of query appears, ignoring case, in its title or text; unindexed pages included. "
-        + "Its XML returns only the matching pages and the notebooks, section groups and sections they're in; removed pages are in meta.filtered. "
-        + "titleOnly: true matches titles only instead, reading no page: fast. "
+        + "Full-text search: every query term must be in a page's title or text, ignoring case, unindexed pages too. "
+        + "Its XML returns only the matching pages and the notebooks, section groups and sections they're in; meta.filtered: removed pages. "
+        + "meta.snippets: up to 200 characters around the match per page read; none for title matches or protected sections. "
+        + "titleOnly: true matches titles only, reading no page: fast. "
         + "Give exactly one of startNodeId or fromRoot: true. "
-        + "Results may be incomplete (a syncing notebook can lack pages): say so. "
-        + "Sections without the user's read grant aren't searched: their IDs are in meta.withheld, with a readNotGranted warning.")]
+        + "Results may be incomplete: say so. "
+        + "Protected sections without a read grant aren't searched: meta.withheld, readNotGranted.")]
     public Task<CallToolResult> FindPages(
         [Description("The words to search for, separated by spaces. Every word must appear on a page for it to match.")] string query,
         [Description("OneNote ID of the notebook, section group or section to search under. Leave empty only with fromRoot: true.")] string startNodeId = "",

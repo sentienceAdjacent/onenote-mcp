@@ -212,7 +212,7 @@ internal sealed class ResultResponses(ITextBlockMeasure measure)
 
     /// <summary>
     /// Every index of a result whose <c>meta.filtered</c> moved to a second stored result carries its count and resultId
-    /// (backlog 15; Phill, 2026-11-19, Q1 a), and likewise a moved <c>meta.withheld</c> (D189), so each list stays findable
+    /// (backlog 15; Phill, 2026-11-19, Q1 a), and likewise a moved <c>meta.withheld</c> (D189) and <c>meta.snippets</c> (#323), so each list stays findable
     /// from any page of the index.
     /// </summary>
     private static ToolMeta WithMovedList(ToolMeta meta, StoredResult entry)
@@ -226,6 +226,11 @@ internal sealed class ResultResponses(ITextBlockMeasure measure)
         if (original.WithheldResultId is { } withheldId)
         {
             meta = meta with { WithheldCount = original.WithheldCount, WithheldResultId = withheldId };
+        }
+
+        if (original.SnippetsResultId is { } snippetsId)
+        {
+            meta = meta with { SnippetsCount = original.SnippetsCount, SnippetsResultId = snippetsId };
         }
 
         return meta;
