@@ -39,6 +39,9 @@
     <EmbeddedResource Include="..\..\plugin\skills\guide\**\*.md" LogicalName="OneNoteMcp.Server.Guide/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="OneNoteMcp.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\OneNoteMcp.Core\OneNoteMcp.Core.csproj" />
     <!-- Server composes Com (spine diagram); it never uses the interop types, which are internal. -->
     <ProjectReference Include="..\OneNoteMcp.Com\OneNoteMcp.Com.csproj" />

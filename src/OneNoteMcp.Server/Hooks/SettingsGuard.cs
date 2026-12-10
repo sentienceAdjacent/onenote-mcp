@@ -49,6 +49,14 @@ public static partial class SettingsGuard
         "Only the MCP client starts OneNoteMcp (AD-6). Don't run it from a shell, in any form, not even to try a build or print its "
         + "version: a copy started by hand could pose as another client. Tell the user what you wanted to run instead.";
 
+    /// <summary>
+    /// How long one of the guard's built-up patterns may take to match: a second, unless a test sets a shorter one for its own
+    /// calls, to make a check time out on purpose (#348).
+    /// </summary>
+    internal static readonly AsyncLocal<TimeSpan?> TestMatchTimeout = new();
+
+    private static TimeSpan MatchTimeout => TestMatchTimeout.Value ?? TimeSpan.FromSeconds(1);
+
     private static readonly HashSet<string> FileTools = new(StringComparer.Ordinal) { "Edit", "Write", "MultiEdit", "NotebookEdit" };
     private static readonly HashSet<string> ShellTools = new(StringComparer.Ordinal) { "Bash", "PowerShell" };
 
@@ -176,22 +184,18 @@ public static partial class SettingsGuard
 
         folders ??= GuardFolders.ForThisUser();
         var settingsFolders = SettingsFolders(settingsPath, folders);
-        if (Names(command))
-        {
-            return true;
-        }
-
-        string[] readings;
         try
         {
-            readings = CommandText.Plain(command, folders);
+            return Names(command)
+                || (CommandText.Plain(command, folders) is var readings
+                    && (readings.Any(Names) || NamesSharedFolderRelatively(command, readings, folders, cwd)));
         }
         catch (RegexMatchTimeoutException)
         {
-            return true; // Not checked in time, so denied.
+            // Not checked in time, so denied. Every check here can time out, not only the rewrite: a loaded machine made a
+            // long command's folder match time out, and the hook allowed the command it couldn't decide (#348).
+            return true;
         }
-
-        return readings.Any(Names) || NamesSharedFolderRelatively(command, readings, folders, cwd);
 
         bool Names(string text) =>
             text.Contains(Full(settingsPath), StringComparison.OrdinalIgnoreCase)
@@ -261,7 +265,7 @@ public static partial class SettingsGuard
     private static bool NamesBareFolder(string text, string folder)
     {
         var pattern = string.Join(@"[\\/]+", folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"[\\/]*(?=$|[\s;|&()<>,""'])";
-        return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout);
     }
 
     /// <summary>
@@ -327,7 +331,7 @@ public static partial class SettingsGuard
         var parts = folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
         var first = parts.Length > 0 && parts[0] is [var drive, ':'] ? $@"(?:{drive}:|(?<![\w.])/(?:mnt/|cygdrive/)?{drive})" : Regex.Escape(parts.FirstOrDefault() ?? string.Empty);
         var pattern = string.Join(@"[\\/]+", parts.Skip(1).Select(Regex.Escape).Prepend(first)) + @"(?![\w.-])";
-        return Regex.IsMatch(command, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        return Regex.IsMatch(command, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout);
     }
 
     /// <summary>
