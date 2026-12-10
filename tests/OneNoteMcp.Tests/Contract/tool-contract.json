@@ -1,5 +1,5 @@
 {
-  "contractVersion": "0.14",
+  "contractVersion": "1.0",
   "roles": {
     "elicitation": [
       "close_notebook",
