@@ -6,7 +6,8 @@ namespace OneNoteMcp.Core.Settings;
 
 /// <summary>
 /// The write side of <c>settings.json</c> (AD-10), for grant writers only: elicitation and the CLI, for read grants
-/// (<c>protectedSections{}</c>, AD-21) and write grants (<c>notebooks{}</c>, AD-6). Every change
+/// (<c>protectedSections{}</c>, AD-21) and write grants (<c>notebooks{}</c>, AD-6), and the export-folder approval for
+/// <c>exportRoots</c> and <c>exportRootsAdded{}</c> (#337). Every change
 /// is one read-modify-write inside the named mutex <c>Local\OneNoteMcp.Settings</c>: re-read, change, write a temporary
 /// file beside it, then <c>File.Replace</c>. Members it doesn't know are kept as they were. Inside the same write it
 /// drops <c>protectedSections{}</c> entries whose <c>expiresAt</c> has passed, the one automatic pruning AD-10 allows. The
@@ -223,12 +224,98 @@ public sealed class SettingsWriter
         return revoked;
     }
 
+    /// <summary>
+    /// #337 (AD-6, AD-11): adds <paramref name="folder"/>, canonical, to the end of <c>exportRoots</c> (so the first root, where
+    /// relative names land, never changes) and records the approval in <c>exportRootsAdded{}</c>, replacing any record of the
+    /// same folder, a revoked one included (Fable F8: re-approval clears <c>revokedAt</c>). When the file has no
+    /// <c>exportRoots</c>, it gets one holding only this folder and <c>exportRootsIncludeDefault: true</c>: the default root
+    /// stays implicit, and first (Fable F10). Inside the lock,
+    /// on the file as it is now, <paramref name="recheck"/> runs first; whatever it throws refuses the change and nothing is
+    /// written (Fable F5). Same failures as <see cref="SaveReadGrant"/>.
+    /// </summary>
+    public void AddExportRoot(string folder, DateTimeOffset grantedAt, string? prompt, Action<SettingsSnapshot> recheck)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(recheck);
+        Change((snapshot, root) =>
+        {
+            recheck(snapshot);
+            if (root[ExportRootsArea] is not JsonArray roots)
+            {
+                // No roots written: the default is the user's, so it keeps counting first, never written (Fable F10).
+                roots = [];
+                root[ExportRootsArea] = roots;
+                root[SettingsJson.ExportRootsIncludeDefault] = true;
+            }
+
+            if (!roots.Any(r => r is JsonValue value && value.TryGetValue<string>(out var path) && Access.ExportFolders.SameFolder(path, folder)))
+            {
+                roots.Add(folder);
+            }
+
+            var added = Area(root, ExportRootsAddedArea);
+            foreach (var same in added.Select(p => p.Key).Where(k => Access.ExportFolders.SameFolder(k, folder)).ToList())
+            {
+                added.Remove(same);
+            }
+
+            var entry = new JsonObject
+            {
+                ["grantedAt"] = Format(grantedAt),
+                ["grantedVia"] = Access.GrantedVia.Elicitation,
+            };
+            if (prompt is not null)
+            {
+                entry["prompt"] = prompt;
+            }
+
+            added[folder] = entry;
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// #337 (AD-6 Removing a permission): takes the folder approved from the chat, <paramref name="folder"/>, out of
+    /// <c>exportRoots</c> (every entry that is the same folder, ignoring case) and marks its <c>exportRootsAdded{}</c> record
+    /// <c>revokedAt</c>, so it keeps protecting (Fable F1). A folder with no record there is left alone: the user removes the
+    /// roots they wrote by hand. Returns how many <c>exportRoots</c> entries it removed. Same failures as <see cref="SaveReadGrant"/>.
+    /// </summary>
+    public int RevokeExportRoot(string folder, DateTimeOffset revokedAt)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        var removed = 0;
+        Change((_, root) =>
+        {
+            removed = 0;
+            if (root[ExportRootsAddedArea] is not JsonObject added
+                || added.FirstOrDefault(p => Access.ExportFolders.SameFolder(p.Key, folder)).Value is not JsonObject record)
+            {
+                return false;
+            }
+
+            if (root[ExportRootsArea] is JsonArray roots)
+            {
+                foreach (var same in roots.Where(r => r is JsonValue value && value.TryGetValue<string>(out var path) && Access.ExportFolders.SameFolder(path, folder)).ToList())
+                {
+                    roots.Remove(same);
+                    removed++;
+                }
+            }
+
+            record["revokedAt"] = Format(revokedAt);
+            return true;
+        });
+        return removed;
+    }
+
     /// <summary>True when <paramref name="entry"/>'s <paramref name="member"/> is the JSON <c>true</c>.</summary>
     private static bool IsTrue(JsonObject entry, string member) =>
         entry[member] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
     private const string ProtectedSectionsArea = "protectedSections";
     private const string NotebooksArea = "notebooks";
+    private const string ExportRootsArea = "exportRoots";
+    private const string ExportRootsAddedArea = "exportRootsAdded";
 
     /// <summary>The root's <paramref name="name"/> object, added when absent.</summary>
     private static JsonObject Area(JsonObject root, string name)
@@ -258,7 +345,10 @@ public sealed class SettingsWriter
     }
 
     /// <summary>A grant change: a strict read-modify-write, refused on any file that isn't valid (or absent).</summary>
-    private void Change(Func<JsonObject, bool> change) => RunLocked(() =>
+    private void Change(Func<JsonObject, bool> change) => Change((_, root) => change(root));
+
+    /// <summary><see cref="Change(Func{JsonObject, bool})"/>, given the file as read inside the lock too.</summary>
+    private void Change(Func<SettingsSnapshot, JsonObject, bool> change) => RunLocked(() =>
     {
         // Re-read inside the lock, so a change another process made since is never lost.
         var snapshot = store.Read();
@@ -287,7 +377,7 @@ public sealed class SettingsWriter
         }
 
         var root = snapshot.Status == SettingsStatus.Absent ? new JsonObject { ["schemaVersion"] = SettingsSnapshot.KnownSchemaVersion } : Load();
-        var changed = change(root);
+        var changed = change(snapshot, root);
         if (root[ProtectedSectionsArea] is JsonObject sections)
         {
             changed |= PruneExpired(sections);

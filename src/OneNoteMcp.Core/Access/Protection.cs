@@ -83,13 +83,14 @@ public sealed class Protection
     public Protection WithWarnings(IReadOnlyList<ToolWarning> warnings) => new(Roots, warnings, OneDrive);
 
     /// <summary>
-    /// The roots <paramref name="settings"/> names: its export roots, its journal's <c>backups</c> folder, and the opened-copies
-    /// folder (story 3.8 Q3); then the old locations kept after the move (AD-10, AD-21; <see cref="LegacyRoots"/>).
+    /// The roots <paramref name="settings"/> names: its export roots, the export folders approved from the chat and since
+    /// revoked or removed (#337, Fable F1: they keep protecting the copies already there), its journal's <c>backups</c> folder,
+    /// and the opened-copies folder (story 3.8 Q3); then the old locations kept after the move (AD-10, AD-21; <see cref="LegacyRoots"/>).
     /// </summary>
     public static IReadOnlyList<string> RootsOf(SettingsSnapshot settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return [.. settings.ExportRoots.Paths, Path.Combine(settings.Journal.Path, JournalFiles.BackupsFolderName), settings.OpenedCopies, .. LegacyRoots(settings)];
+        return [.. settings.ExportRoots.Paths, .. settings.ExportRoots.RetiredFolders, Path.Combine(settings.Journal.Path, JournalFiles.BackupsFolderName), settings.OpenedCopies, .. LegacyRoots(settings)];
     }
 
     /// <summary>

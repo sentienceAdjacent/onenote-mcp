@@ -13,7 +13,8 @@ namespace OneNoteMcp.Core.UseCases;
 /// listed), and every process's live <c>once</c> grants from the in-chat form (AD-6 Form route); and AD-6's write grants, one row per <c>notebooks{}</c> entry with <c>write: true</c> (kind
 /// <c>writeNotebook</c>, <c>notebookKey</c> its own key, lifetime <c>untilRevoked</c>); and the permanent-delete grants, one
 /// row per such entry that also holds <c>permanentDelete: true</c> (kind <c>permanentDeleteNotebook</c>, otherwise like its
-/// write row; story 5.6). A stored read grant is
+/// write row; story 5.6); and the export folders approved from the chat and still export roots (kind <c>exportFolder</c>,
+/// lifetime <c>untilRevoked</c>, status <c>active</c>; #337). A stored read grant is
 /// <c>active</c> (an open section has its key), <c>sectionNotOpen</c> or <c>expired</c>; a write grant is <c>active</c>
 /// (an open notebook has its key) or <c>notebookNotOpen</c>. With no stored grants it makes no COM call; otherwise one
 /// <c>GetHierarchy</c> of every open notebook at <c>sections</c> level. Reads continue on an invalid or newer
@@ -29,6 +30,9 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
 
     /// <summary>The kind of a permanent-delete grant's row (Phill, 2026-11-13, 5.6 plan Q2).</summary>
     public const string PermanentDeleteNotebookKind = "permanentDeleteNotebook";
+
+    /// <summary>The kind of an export folder's row (#337): every export root, with how it came to be one.</summary>
+    public const string ExportFolderKind = PermissionRequests.ExportFolderKind;
 
     public OperationClass Class => OperationClass.Read;
 
@@ -99,6 +103,11 @@ public sealed class ListGrantsUseCase(IOneNoteGateway gateway, Func<SettingsSnap
             GrantedVia.Cli,
             ReadGrantLifetimes.UntilRevoked,
             openNotebooks.Contains(g.Key) ? "active" : "notebookNotOpen")));
+
+        // Export folders approved from the chat (#337): the ones a revoke takes. The roots the user wrote in settings.json, and
+        // the default, are the user's own and aren't listed; a folder approved and then removed isn't either: it takes no export.
+        listed.AddRange(snapshot.ExportRoots.ChatFolders.OrderBy(r => r.Folder, StringComparer.OrdinalIgnoreCase).Select(chat =>
+            new GrantListing(ExportFolderKind, chat.Folder, string.Empty, string.Empty, string.Empty, SettingsWriter.Format(chat.GrantedAt), chat.GrantedVia, ReadGrantLifetimes.UntilRevoked, "active", Prompt: chat.Prompt)));
         IReadOnlyList<ToolWarning> warnings = invalid
             ?
             [

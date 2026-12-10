@@ -149,7 +149,28 @@ public interface IGrantPrompt
     /// the default.
     /// </summary>
     Task<GrantPromptResult> AskPermanentDeleteAsync(PermanentDeleteQuestion question, CancellationToken ct) => Task.FromResult(GrantPromptResult.Unsupported);
+
+    /// <summary>
+    /// Asks the user whether exports may go to a folder outside the export roots, adding it to them (#337; AD-6, AD-11): one
+    /// click. <see cref="GrantPromptStatus.Accepted"/> means Allow; the caller stores the root. A prompt that can't ask returns
+    /// <see cref="GrantPromptStatus.Unsupported"/>, the default.
+    /// </summary>
+    Task<GrantPromptResult> AskExportFolderAsync(ExportFolderQuestion question, CancellationToken ct) => Task.FromResult(GrantPromptResult.Unsupported);
+
+    /// <summary>
+    /// True when <see cref="AskExportFolderAsync"/> can ask at all (#337), checked before the folder's checks read OneNote, so
+    /// a client that can't ask gets today's refusal. False, the default, for a prompt that doesn't ask it.
+    /// </summary>
+    bool CanAskExportFolder => false;
 }
+
+/// <summary>
+/// What the export-folder question shows the user (#337): <see cref="Folder"/>, canonical, in full (the checks refuse any
+/// folder that can't be shown exactly); <see cref="KnownName"/> ("Downloads", "Desktop" or "Documents") only when it is exactly
+/// that folder; and whether it syncs to OneDrive or is on a removable drive. <see cref="PlainFolder"/> is for the form's
+/// re-check, never shown. The path goes to the user's client only, never into a tool result or a log (AD-9, AD-13).
+/// </summary>
+public sealed record ExportFolderQuestion(string Folder, string PlainFolder, string? KnownName, bool Synced, bool Removable);
 
 /// <summary>
 /// What the permanent-delete confirmation shows the user (5.6 plan Q1 c): what will go, by its kind (<c>page</c>,

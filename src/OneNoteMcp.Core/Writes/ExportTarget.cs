@@ -63,6 +63,25 @@ public static class ExportTarget
     /// </summary>
     public static string Resolve(string raw, ExportRoots roots, ExportFormat format)
     {
+        var located = Classify(raw, roots, format);
+        if (!located.InsideRoots)
+        {
+            throw NotAllowed(raw, $"it isn't inside {ExportRootPlace.Inside}", Exported, ExportRootPlace.NotAllowedUserAction);
+        }
+
+        return located.Target;
+    }
+
+    /// <summary>
+    /// #337: where <paramref name="raw"/> leads, checked as <see cref="Resolve"/> checks it up to the roots, but a target
+    /// outside every root is returned (<see cref="ExportTargetLocation.InsideRoots"/> false) instead of refused, so the user can
+    /// be asked to approve its folder. Such a target is returned before anything at it is looked at (Fable F6): whether a
+    /// file exists outside the roots is never probed, and <see cref="ErrorCode.FileExists"/> comes only from
+    /// <see cref="Resolve"/>, after the folder is approved. Every other refusal throws, as in <see cref="Resolve"/>. A target
+    /// inside a root is checked in full (<see cref="ErrorCode.FileExists"/> included).
+    /// </summary>
+    public static ExportTargetLocation Classify(string raw, ExportRoots roots, ExportFormat format)
+    {
         ArgumentNullException.ThrowIfNull(roots);
         var extensions = Extensions(format);
         if (string.IsNullOrWhiteSpace(raw))
@@ -75,7 +94,22 @@ public static class ExportTarget
             throw Invalid($"The path {raw} doesn't end in {string.Join(" or ", extensions)}, the extension of its format, so nothing was exported.");
         }
 
-        var target = UnderARoot(raw, roots, Exported, extensions);
+        var located = Locate(raw, roots, Exported, extensions, ExportRootPlace);
+        return located.InsideRoots ? located with { Target = Finish(located.Target, format, located.Plain) } : located;
+    }
+
+    /// <summary>The checks of a target inside a root: nothing at it (and, for HTML, at its images folder).</summary>
+    private static string Finish(string target, ExportFormat format, string plain)
+    {
+        if (Exists(plain) || Exists(target))
+        {
+            throw new OneNoteException(
+                ErrorCode.FileExists,
+                $"Something already exists at {target}, so {Exported}.",
+                userAction: ExistsUserAction,
+                retryable: false);
+        }
+
         if (format == ExportFormat.Html && FilesFolder(target) is var folder && Exists(folder))
         {
             throw new OneNoteException(
@@ -137,10 +171,33 @@ public static class ExportTarget
 
     private static readonly Place OpenedCopiesPlace = new("the opened-copies folder", "the opened-copies folder", OpenedNotAllowedUserAction);
 
-    /// <summary>The checks <see cref="Resolve"/> and <see cref="ResolveFolder"/> share, in the class summary's order.</summary>
-    private static string UnderARoot(string raw, ExportRoots roots, string nothing, IReadOnlyList<string>? extensions, Place? place = null)
+    /// <summary>The checks <see cref="ResolveFolder"/> makes, in the class summary's order: <see cref="Locate"/>, inside a root, and nothing there.</summary>
+    private static string UnderARoot(string raw, ExportRoots roots, string nothing, IReadOnlyList<string>? extensions, Place place)
     {
-        place ??= ExportRootPlace;
+        var located = Locate(raw, roots, nothing, extensions, place);
+        if (!located.InsideRoots)
+        {
+            throw NotAllowed(raw, $"it isn't inside {place.Inside}", nothing, place.NotAllowedUserAction);
+        }
+
+        if (Exists(located.Plain) || Exists(located.Target))
+        {
+            throw new OneNoteException(
+                ErrorCode.FileExists,
+                $"Something already exists at {located.Target}, so {nothing}.",
+                userAction: extensions is null ? "Nothing is opened into an existing folder: choose a new folder name, or leave destination out." : ExistsUserAction,
+                retryable: false);
+        }
+
+        return located.Target;
+    }
+
+    /// <summary>
+    /// The checks every target takes, up to and including whether it is inside a root, with no look at what is at the
+    /// target itself (#337, Fable F6): the full path, the ':' rule, the canonical form, the extension after links.
+    /// </summary>
+    private static ExportTargetLocation Locate(string raw, ExportRoots roots, string nothing, IReadOnlyList<string>? extensions, Place place)
+    {
         var full = raw;
         if (!Path.IsPathRooted(raw))
         {
@@ -175,21 +232,7 @@ public static class ExportTarget
             throw NotAllowed(raw, extensions is null ? "it leads somewhere that isn't a plain local path" : $"it leads to a file that doesn't end in {string.Join(" or ", extensions)}", nothing, place.NotAllowedUserAction);
         }
 
-        if (!roots.Paths.Any(root => Contains(root, target)))
-        {
-            throw NotAllowed(raw, $"it isn't inside {place.Inside}", nothing, place.NotAllowedUserAction);
-        }
-
-        if (Exists(full) || Exists(target))
-        {
-            throw new OneNoteException(
-                ErrorCode.FileExists,
-                $"Something already exists at {target}, so {nothing}.",
-                userAction: extensions is null ? "Nothing is opened into an existing folder: choose a new folder name, or leave destination out." : ExistsUserAction,
-                retryable: false);
-        }
-
-        return target;
+        return new ExportTargetLocation(target, PathUnder.Full(full) ?? full, roots.Paths.Any(root => Contains(root, target)));
     }
 
     /// <summary>The folder beside an HTML export where its images may land: <c>&lt;stem&gt;_files</c> (3.13 plan Q3).</summary>
@@ -233,4 +276,18 @@ public static class ExportTarget
 
     private static OneNoteException NotAllowed(string raw, string why, string nothing = Exported, string userAction = NotAllowedUserAction) =>
         new(ErrorCode.ExportPathNotAllowed, $"The path {raw} isn't allowed: {why}, so {nothing}.", userAction: userAction, retryable: false);
+}
+
+/// <summary>
+/// Where an export's path leads (#337): <see cref="Target"/>, canonical (links followed); <see cref="Plain"/>, its full path as
+/// written; and whether it is inside an export root. Outside every root, <see cref="Folder"/> and <see cref="PlainFolder"/>
+/// are the folders the user may be asked to approve.
+/// </summary>
+public sealed record ExportTargetLocation(string Target, string Plain, bool InsideRoots)
+{
+    /// <summary>The target's folder, canonical.</summary>
+    public string Folder => Path.GetDirectoryName(Target) ?? Target;
+
+    /// <summary>The target's folder as written (its full path, links not followed).</summary>
+    public string PlainFolder => Path.GetDirectoryName(Plain) ?? Plain;
 }

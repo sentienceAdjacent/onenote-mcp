@@ -2,7 +2,7 @@ namespace OneNoteMcp.Core.Access;
 
 /// <summary>
 /// The <see cref="IGrantPrompt"/> of an asker connection (AD-6 Form route): instead of a dialog, it gets or makes the
-/// pending permission request (a write or read grant, a permanent-delete confirmation, new file paths), and the dialogs
+/// pending permission request (a write or read grant, a permanent-delete confirmation, new file paths, an export folder), and the dialogs
 /// turn that into a refusal carrying its <c>permissionRequestId</c>; or it uses the user's one-call approval from the
 /// form. <paramref name="tool"/> is the calling tool's name, recorded for the form's words and matched for a delete.
 /// </summary>
@@ -19,6 +19,11 @@ public sealed class FormGrantPrompt(PermissionRequests requests, string tool) : 
 
     public Task<GrantPromptResult> AskPermanentDeleteAsync(PermanentDeleteQuestion question, CancellationToken ct) =>
         Task.FromResult(requests.AskDelete(question, tool));
+
+    public Task<GrantPromptResult> AskExportFolderAsync(ExportFolderQuestion question, CancellationToken ct) =>
+        Task.FromResult(requests.AskExportFolder(question, tool));
+
+    public bool CanAskExportFolder => true;
 }
 
 /// <summary>

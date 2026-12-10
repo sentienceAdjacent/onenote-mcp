@@ -3,14 +3,14 @@ title: 'Approve a new export folder from the chat'
 type: 'feature'
 ticket: '337'
 created: '2026-12-10'
-status: 'draft'
+status: 'built'
 route: 'full'
 hitl: true
 context:
   - '{project-root}/_bmad-output/initiative-onenote-mcp-v1/architecture-onenote-mcp/architecture-onenote-mcp.md'
 ---
 
-# Story #337: approve a new export folder from the chat (plan only)
+# Story #337: approve a new export folder from the chat
 
 ## Intent
 
@@ -46,7 +46,7 @@ Under the lock (`Validate`), `ExportTarget.Resolve` runs again against a fresh `
 ### 1.2 What is approved
 
 - **The target's own folder**, canonical (links followed), which **must already exist**. "Save it in Downloads" approves `%USERPROFILE%\Downloads`; once approved, its subfolders are inside it too (`PathUnder`). A target in a folder that doesn't exist yet is `ExportPathNotAllowed` with a `userAction` to export into an existing folder (open decision D3).
-- It is appended to the end of `exportRoots`, so the first root, where relative names land, never changes. When `exportRoots` is absent from the file, the writer first writes the default root, then the new one, so the default isn't lost.
+- It is appended to the end of `exportRoots`, so the first root, where relative names land, never changes. When `exportRoots` is absent from the file, the writer writes only the new folder plus `exportRootsIncludeDefault: true`, and readers put the computed default first (as built, Fable F10 and the build review).
 - A record of the approval goes in a new top-level member, `exportRootsAdded{<canonical folder>: {grantedAt, grantedVia: "elicitation", prompt?: "form"}}`. Older readers ignore unknown members (AD-10), and `exportRoots` stays an array of strings, so a released server reads the file unchanged and simply sees one more root. The record tells `list_grants` and the revoke which roots came from the chat.
 
 ### 1.3 What the user sees
@@ -91,7 +91,7 @@ The refusal is `ExportPathNotAllowed`, not retryable; its message names the reas
 
 - `list_grants` adds rows of kind `exportFolder`: one per `exportRoots` entry, with `grantedVia` from `exportRootsAdded` (`elicitation`, with `prompt: form` when it came from the form) or `settings` for a root the user wrote by hand (including the default). The path is in the row, as notebook paths already are.
 - `request_permission` with `kind: revoke` accepts `grantKind: exportFolder` **only for roots recorded in `exportRootsAdded`** (D5). The form names the folder; Allow removes it from `exportRoots` and marks its record `revokedAt`. Roots the user wrote by hand are removed by hand.
-- A revoked folder **keeps protecting by path** (D5): `Protection.RootsOf` adds every `exportRootsAdded` entry with `revokedAt`, so a plaintext `.one` exported there earlier stays guarded if it is reopened (epic 3 Q11). Such a folder is no longer an export target. The guard checks it like a root (a notebook later opened from there warns and blocks writes, the same fail-closed state as today), so the revoke form says plainly: "Files already saved there stay, and OneNote copies there stay protected."
+- A revoked folder **keeps protecting by path** (D5): `Protection.RootsOf` adds every `exportRootsAdded` entry with `revokedAt`, so a plaintext `.one` exported there earlier stays guarded if it is reopened (epic 3 Q11). Such a folder is no longer an export target, and the write-blocking guard no longer checks it (as built, Fable F1), so the revoke form says plainly: "Files already saved there stay, and OneNote copies there stay protected."
 
 ## 2. Strongest case against
 
@@ -155,10 +155,29 @@ Build and tests: `dotnet build OneNoteMcp.slnx -warnaserror`, `dotnet test tests
 
 - Unit: every test above green; `dotnet build OneNoteMcp.slnx -warnaserror` clean.
 - **Live, desktop app (from the issue), with Phill:** with this build registered, ask "Save my Trip plans section as a PDF in my Downloads folder". Expect: the permission form appears titled "Allow exports to your Downloads folder?" with the full path; Allow; Claude retries once; the PDF is in Downloads; `settings.json` `exportRoots` ends with the Downloads folder and the default is still first.
-- Live follow-ups, same sitting, one run each: a second export to Downloads asks nothing; "Remove Downloads from my export folders" shows the revoke form and Allow removes it; an export asked for in `C:\Windows` (or the drive root) is refused with no form; Claude Code (elicitation) shows the dialog for a Desktop export and the file lands.
+- Live follow-ups, same sitting, one run each: a second export to Downloads asks nothing; "Remove Downloads from my export folders" shows the revoke form and Allow removes it; an export asked for in `C:\Windows` (or the drive root) is refused with no form; Claude Code (elicitation) shows the dialog for an export into an existing folder that is neither in OneDrive's top level nor holds a notebook (for example a new empty folder inside Downloads or on another drive), and the file lands. Desktop and Documents are not used here: with Known Folder Move they are `OneDrive\Desktop` and `OneDrive\Documents`, top-level OneDrive folders, which are refused (Fable F4), and Documents usually holds the `OneNote Notebooks` folder, which the notebook scan refuses.
 - Record each result, dated, in the spine's Deferred/verification rows.
 
-## 5. Open decisions for Phill
+## 5. Decisions (Phill, 2026-12-10)
+
+Phill approved the plan on 2026-12-10 with:
+
+- **D1 to D7 accepted as recommended**: D1 (b) deeper OneDrive folders approvable with the synced line; D2 (a) lasting only; D3 (a) the target's existing folder; D4 (a) `ExportPathNotAllowed`, retryable with a request ID or after a decline; D5 (a) chat-added roots only, a revoked one keeps protecting; D6 (a) no CLI; D7 (a) for now, `knownFolder` only if the live check shows the model can't find Downloads.
+- **Removable drives are allowed**, with a line in the dialog and form saying the folder is on a removable drive (like the synced line).
+- **All ten Fable review findings fixed**, as built:
+  1. A revoked root stays a protected root but is not checked by the write-blocking guard; a live chat root's guard `userAction` names the revoke. Tested: revoke, open a notebook there, writes still work.
+  2. 8.3 short names: each form's long name (`GetLongPathName`) must be the same folder, else refused; the rules run on that one name. One test per alias.
+  3. A bounded downward scan for `*.onetoc2` (4 levels, 2,000 folders); a limit or an unreadable folder fails closed; reason "holds one of the user's notebooks".
+  4. Known Folder Move: `OneDrive\Desktop` and `OneDrive\Documents` are top-level OneDrive folders and refused, reason "a top-level OneDrive folder; pick a folder inside it"; tested; the Verify step changed.
+  5. The open notebooks are read with a direct `GetHierarchy` before the settings lock (a failure refuses); a pure check runs on that XML inside the lock; the guard's cache is never used for approval.
+  6. A target outside the roots is classified before any existence probe; `FileExists` comes only after approval's re-resolve. Tested both.
+  7. `ExportFolderUnapproved`, a `WritePipeline` catch branch with `PausedAsync` and an asked-once flag; step 1 runs again on a fresh `settings()`; a decline is a retryable `ExportPathNotAllowed`; class comments updated.
+  8. A record counts only while its folder is in `exportRoots`; one missing there reads as revoked; re-approval replaces the record and clears `revokedAt`. Each state tested.
+  9. Anything under the profiles folder outside the current user's profile (Public, Default, other users) is refused.
+  10. The default root stays implicit: readers put the computed default first when every root the file names is a live chat approval; it is never written.
+- **Built differently from section 1.6**: `list_grants` lists only the export folders approved from the chat (the revocable ones), not every root. Listing the hand-written roots and the default added a row to every listing, named the user's profile path to the model, and gave no action the model could take.
+
+## 5a. Open decisions as planned (now decided)
 
 **D1. Folders that sync to OneDrive (deeper than one level).**
 (a) never approvable from the chat; (b) approvable, the form adds "This folder is synced to OneDrive, so files saved here are uploaded"; (c) no special treatment.

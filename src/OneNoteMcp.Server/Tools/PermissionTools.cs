@@ -40,7 +40,7 @@ public sealed class PermissionTools(
     public Task<CallToolResult> RequestPermission(
         [Description("The permissionRequestId from the failed call's error. Leave it out with kind revoke.")] string? permissionRequestId = null,
         [Description("Only to remove a permission: revoke. Then pass grantKind and grantKey, and no permissionRequestId.")] string? kind = null,
-        [Description("With kind revoke: the list_grants row's kind (writeNotebook, permanentDeleteNotebook or readSection).")] string? grantKind = null,
+        [Description("With kind revoke: the list_grants row's kind (writeNotebook, permanentDeleteNotebook, readSection, or exportFolder for a folder approved in the chat).")] string? grantKind = null,
         [Description("With kind revoke: the list_grants row's key.")] string? grantKey = null,
         CancellationToken cancellationToken = default,
         McpServer? server = null) =>

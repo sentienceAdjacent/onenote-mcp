@@ -7,6 +7,13 @@ namespace OneNoteMcp.Core.Settings;
 internal static class SettingsJson
 {
     /// <summary>
+    /// #337 (Fable F10, and the review after it): true when the computed default export root counts first, ahead of the roots
+    /// <c>exportRoots</c> names. The first approval from the chat into a file with no <c>exportRoots</c> writes it, so the
+    /// default stays implicit and a root the user adds later can't push it out.
+    /// </summary>
+    internal const string ExportRootsIncludeDefault = "exportRootsIncludeDefault";
+
+    /// <summary>
     /// The parse options. The store reads with <paramref name="allowDuplicateProperties"/> true: an exact duplicate key
     /// is allowed, a lookup gets the last one, and inside <c>notebooks{}</c> or <c>protectedSections{}</c> it counts like
     /// two keys that differ only in case, which makes the file invalid (AD-6). A writer's save loads with false: it refuses

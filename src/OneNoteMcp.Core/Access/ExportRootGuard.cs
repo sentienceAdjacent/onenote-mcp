@@ -24,7 +24,7 @@ public sealed class ExportRootGuard
     private readonly Func<string, bool> fileExists;
     private readonly Func<OneDriveFolders> oneDrive;
     private readonly Lock gate = new();
-    private (string Key, DateTimeOffset At, string? Problem)? last;
+    private (string Key, DateTimeOffset At, GuardProblem? Problem)? last;
 
     /// <param name="gateway">Reads the open notebooks.</param>
     /// <param name="clock">The clock the cache runs on; the system clock when null.</param>
@@ -47,12 +47,16 @@ public sealed class ExportRootGuard
     /// <paramref name="oneDrive"/> or else through the root's tail, holds the marker; and one whose folder, mapped back
     /// through its account, holds a root is a problem too.
     /// </summary>
-    public static string? Problem(IReadOnlyList<string> exportRoots, string notebooksXml, Func<string, bool> fileExists, OneDriveFolders? oneDrive = null)
+    public static string? Problem(IReadOnlyList<string> exportRoots, string notebooksXml, Func<string, bool> fileExists, OneDriveFolders? oneDrive = null) =>
+        Find(exportRoots, notebooksXml, fileExists, oneDrive)?.Message;
+
+    /// <summary><see cref="Problem"/> with the root it names (#337: a root approved from the chat gets a revoke's advice).</summary>
+    public static GuardProblem? Find(IReadOnlyList<string> exportRoots, string notebooksXml, Func<string, bool> fileExists, OneDriveFolders? oneDrive = null)
     {
         ArgumentNullException.ThrowIfNull(exportRoots);
         ArgumentNullException.ThrowIfNull(fileExists);
         oneDrive ??= OneDriveFolders.None;
-        if (ShallowProblem(exportRoots, oneDrive) is { } shallow)
+        if (FindShallow(exportRoots, oneDrive) is { } shallow)
         {
             return shallow;
         }
@@ -79,7 +83,7 @@ public sealed class ExportRootGuard
                         var mapped = local is { } exact && PathUnder.IsUnder(exact, [fullRoot]) ? exact : byRoot.LocalPathOfUrl(path);
                         if (mapped is null || !fileExists(Path.Combine(mapped, MarkerFileName)))
                         {
-                            return Holds(root);
+                            return new(root, Holds(root));
                         }
 
                         continue;
@@ -93,13 +97,13 @@ public sealed class ExportRootGuard
 
                 if (PathUnder.IsUnder(local, [fullRoot]) && !fileExists(Path.Combine(local, MarkerFileName)))
                 {
-                    return Holds(root);
+                    return new(root, Holds(root));
                 }
 
                 if (string.Equals(Trim(fullRoot), Trim(local), StringComparison.OrdinalIgnoreCase) || PathUnder.IsUnder(fullRoot, [local]))
                 {
-                    return $"The export root {root} is inside a notebook's folder, so that notebook's sections count as password-protected. "
-                        + "Change exportRoots in settings.json to a folder outside every notebook.";
+                    return new(root, $"The export root {root} is inside a notebook's folder, so that notebook's sections count as password-protected. "
+                        + "Change exportRoots in settings.json to a folder outside every notebook.");
                 }
             }
         }
@@ -117,20 +121,27 @@ public sealed class ExportRootGuard
     /// protecting (its tail is empty or one segment, so it protects broadly: fails closed); reads warn
     /// <c>settingsInvalid</c> and writes fail with <c>SettingsInvalid</c> until the user changes it. Reads no OneNote.
     /// </summary>
-    public static string? ShallowProblem(IReadOnlyList<string> exportRoots, OneDriveFolders oneDrive)
+    public static string? ShallowProblem(IReadOnlyList<string> exportRoots, OneDriveFolders oneDrive) =>
+        FindShallow(exportRoots, oneDrive)?.Message;
+
+    private static GuardProblem? FindShallow(IReadOnlyList<string> exportRoots, OneDriveFolders oneDrive)
     {
         ArgumentNullException.ThrowIfNull(exportRoots);
         ArgumentNullException.ThrowIfNull(oneDrive);
         return exportRoots.FirstOrDefault(r => oneDrive.ShallowRoot(r) is not null) is { } root
-            ? $"The export root {root} {OneDriveFolders.ShallowRootReason}"
+            ? new(root, $"The export root {root} {OneDriveFolders.ShallowRootReason}")
             : null;
     }
 
     /// <summary>The problem with <paramref name="exportRoots"/> now, or null; one <c>GetHierarchy</c> per <see cref="CacheFor"/>.</summary>
-    public async Task<string?> ProblemAsync(IReadOnlyList<string> exportRoots, CancellationToken ct)
+    public async Task<string?> ProblemAsync(IReadOnlyList<string> exportRoots, CancellationToken ct) =>
+        (await FindAsync(exportRoots, ct).ConfigureAwait(false))?.Message;
+
+    /// <summary><see cref="ProblemAsync"/> with the root it names.</summary>
+    public async Task<GuardProblem?> FindAsync(IReadOnlyList<string> exportRoots, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(exportRoots);
-        if (ShallowProblem(exportRoots, oneDrive()) is { } shallow)
+        if (FindShallow(exportRoots, oneDrive()) is { } shallow)
         {
             return shallow;
         }
@@ -155,10 +166,10 @@ public sealed class ExportRootGuard
             return null;
         }
 
-        string? problem;
+        GuardProblem? problem;
         try
         {
-            problem = Problem(exportRoots, xml, fileExists, oneDrive());
+            problem = Find(exportRoots, xml, fileExists, oneDrive());
         }
         catch (OneNoteXmlException)
         {
@@ -175,3 +186,6 @@ public sealed class ExportRootGuard
 
     private static string Trim(string path) => path.TrimEnd(Path.DirectorySeparatorChar);
 }
+
+/// <summary>A problem the export-root guard found: the root it names, and the sentence saying why.</summary>
+public sealed record GuardProblem(string Root, string Message);

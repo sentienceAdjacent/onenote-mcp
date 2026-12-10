@@ -153,8 +153,8 @@ public sealed class PermissionFormTests
         Assert.Equal("WHAT[kind] || \"the change\"", Regex.Match(PermissionForm.Script, @"var what = (?<w>[^;]+);").Groups["w"].Value);
         var map = Regex.Match(PermissionForm.Script, @"var WHAT = \{(?<m>[^}]+)\};").Groups["m"].Value;
         var entries = map.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(6, entries.Length);
-        Assert.All(entries, e => Assert.Matches("^\"?[a-z]+\"?: \"[a-z' ]+\"$", e));
+        Assert.Equal(7, entries.Length);
+        Assert.All(entries, e => Assert.Matches("^\"?[a-zA-Z]+\"?: \"[a-z' ]+\"$", e));
         Assert.Contains("+ what +", line, StringComparison.Ordinal);
     }
 

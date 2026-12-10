@@ -256,6 +256,52 @@ public sealed class ElicitationGrantPrompt(McpServer server) : IGrantPrompt
     /// <summary>The file-path dialog's outcome: accept confirms every path; decline, cancel or anything else doesn't. Public for tests.</summary>
     public static GrantPromptResult ReadFilePaths(ElicitResult result) => ReadAllowOrDeny(result);
 
+    // --- The export-folder question (#337; AD-6, AD-11) ---------------------------------------------------------------
+
+    public bool CanAskExportFolder => server.ClientCapabilities?.Elicitation is not null;
+
+    public async Task<GrantPromptResult> AskExportFolderAsync(ExportFolderQuestion question, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        if (server.ClientCapabilities?.Elicitation is null)
+        {
+            return GrantPromptResult.Unsupported;
+        }
+
+        ElicitResult result;
+        try
+        {
+            result = await server.ElicitAsync(ExportFolderRequest(question), ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            return GrantPromptResult.Unsupported;
+        }
+        catch (McpException)
+        {
+            return new GrantPromptResult(GrantPromptStatus.Cancelled);
+        }
+
+        return ReadAllowOrDeny(result);
+    }
+
+    /// <summary>
+    /// The export-folder dialog (#337): its title, then <see cref="PermissionWords.ExportFolder"/>, with no field: Accept or
+    /// Decline. Public for tests, which have no in-process MCP client.
+    /// </summary>
+    public static ElicitRequestParams ExportFolderRequest(ExportFolderQuestion question)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        return new ElicitRequestParams
+        {
+            Message = PermissionWords.ExportFolderTitle(question) + " " + PermissionWords.ExportFolder(question),
+            RequestedSchema = new ElicitRequestParams.RequestSchema
+            {
+                Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>(),
+            },
+        };
+    }
+
     /// <summary>A one-click dialog's outcome (the write grant's, the file paths', the permanent delete's): accept, decline, or anything else as a cancel. Public for tests.</summary>
     public static GrantPromptResult ReadAllowOrDeny(ElicitResult result)
     {

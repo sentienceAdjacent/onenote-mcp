@@ -112,6 +112,12 @@ public static class ServerSetup
         // settings file in use (AD-10); and the requests' lifecycle, bound to this process's ID and start time.
         services.AddSingleton<FormConnection>();
         services.AddSingleton(sp => ApprovalsStore.For(sp.GetRequiredService<SettingsWriter>(), TimeProvider.System));
+        // #337: a folder outside the export roots, approved from the chat (the dialog or the form), becomes a new root.
+        services.AddSingleton(sp => new ExportFolderApproval(
+            sp.GetRequiredService<IOneNoteGateway>(),
+            sp.GetRequiredService<SettingsWriter>(),
+            TimeProvider.System,
+            sp.GetRequiredService<OneDriveAccounts>().Current));
         services.AddSingleton(sp =>
         {
             var liveness = new ProcessLiveness();
@@ -122,7 +128,8 @@ public static class ServerSetup
                 sp.GetRequiredService<IOneNoteGateway>(),
                 sp.GetRequiredService<SettingsWriter>(),
                 sp.GetRequiredService<FormConnection>(),
-                FolderCheck(sp));
+                FolderCheck(sp),
+                sp.GetRequiredService<ExportFolderApproval>());
         });
         services.AddSingleton<RequestPermissionUseCase>();
         services.AddSingleton<GetPermissionRequestUseCase>();
@@ -361,7 +368,8 @@ public static class ServerSetup
             sp.GetRequiredService<ReadAccess>(),
             sp.GetRequiredService<SettingsStore>().Read,
             sp.GetRequiredService<WritePipeline>(),
-            TimeProvider.System));
+            TimeProvider.System,
+            exportFolders: sp.GetRequiredService<ExportFolderApproval>()));
 
         // Story 3.8: open_package (AD-7 ExternalWrite): unpack a package into the opened-copies folder, outside OneDrive
         // (Phill's Q3 (a)), open it, wait for its pages.
