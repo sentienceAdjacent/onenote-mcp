@@ -264,7 +264,7 @@ Recommended: (b), only if the live Verify shows the model can't find Downloads o
 
 ### After the Fable and security reviews of 8be02c8 (2026-12-10)
 
-Fixed as asked, except #1, which waits on a live measurement:
+Fixed as asked, except #1, which waited on a live measurement. That measurement (2026-12-10) showed #1 doesn't hold for a double-click open; it is recorded in "Strongest case against" below.
 
 - **The protection walk is bounded.** It goes from the file's folder up to the export folder it matched (the deepest, when export folders nest), that folder included, and no further. A `.onetoc2` above the export folder no longer unprotects the copies below it. The `publish` and approval refusals keep the full upward walk.
 - **A folder that can't be listed counts as no notebook.** `NotebookFolders.HoldsANotebookToc` answers false, so the copy stays protected.
@@ -1087,6 +1087,7 @@ Recommended: (b), only if the live Verify shows the model can't find Downloads o
 | A notebook unpacked by hand from a `.onepkg` into an export folder | No longer protected. `open_package` always unpacks into the opened-copies folder, which stays folder-level. A hand unpack is the user's own copy. H1 keeps password-protected sections encrypted inside a notebook package, so only sections protected by location alone are plaintext there. |
 | A cloud copy reported by web address | It counts only when its local file exists in the mapped OneDrive folder and is loose. If OneDrive dehydrates the file or it isn't synced locally, it stops counting. That is unmeasured; see E5 and the deferred row. |
 | A shell-style path the model guesses | Refused, never expanded (decision 4). |
+| OneNote itself writes a `.onetoc2` beside a loose copy when it opens one, which would unprotect it (Fable finding #1 on 8be02c8) | **Does not hold for a double-click open.** Measured 2026-12-10 by Phill, one run: he double-clicked an exported `Seed.one` in an export folder (a test folder on D:). OneNote opened it under Open Sections, and he closed it. Afterwards the folder held only `Seed.one` (modified by OneNote) and `Seed.pdf`; no `.onetoc2` was written. The copy stays loose, so it stays protected. Not measured: opening the copy's folder as a notebook (File > Open or `open_notebook`), which spine AD-7's O6 says writes a `.onetoc2` into any folder OneNote opens; that is the user making the folder a notebook. |
 
 ### Verify
 
