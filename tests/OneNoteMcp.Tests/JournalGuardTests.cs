@@ -269,6 +269,22 @@ public sealed class JournalGuardTests : IDisposable
         }
     }
 
+    /// <summary>The CPU time, kernel and user, the calling thread has used so far.</summary>
+    private static TimeSpan ThreadCpuTime()
+    {
+        Assert.True(GetThreadTimes(GetCurrentThread(), out _, out _, out var kernel, out var user));
+        return TimeSpan.FromTicks(kernel + user);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    private static extern IntPtr GetCurrentThread();
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetThreadTimes(IntPtr thread, out long creation, out long exit, out long kernel, out long user);
+
     [Theory]
     [InlineData("a")]
     [InlineData("/a")]
@@ -304,9 +320,13 @@ public sealed class JournalGuardTests : IDisposable
         var text = string.Concat(Enumerable.Repeat(unit, 250_000 / unit.Length));
         foreach (var command in new[] { text, "~/x " + text + " y", string.Concat(Enumerable.Repeat("/a", 40_000)) + string.Concat(Enumerable.Repeat("/..", 40_000)) })
         {
-            var watch = Stopwatch.StartNew();
+            // CPU time on this thread, not wall-clock time: a loaded machine makes the thread wait for a core and for
+            // other tests' garbage collections, which stretched a 0.7 s decision past 5 s of wall time (#348). What the
+            // test guards against, work that grows faster than the text, costs CPU time however busy the machine is.
+            var before = ThreadCpuTime();
             Shell("Bash", command);
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+            var cpu = ThreadCpuTime() - before;
+            Assert.True(cpu < TimeSpan.FromSeconds(5), $"{cpu} of CPU time for {command.Length} characters");
         }
     }
 

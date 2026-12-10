@@ -15,6 +15,25 @@ public sealed class SettingsGuardTests
     private static string Input(string tool, object toolInput) =>
         JsonSerializer.Serialize(new { session_id = "s", hook_event_name = "PreToolUse", tool_name = tool, tool_input = toolInput });
 
+    /// <summary>
+    /// A settings check that runs out of time denies, as the journal and server-start checks do (#348). It used to throw, and
+    /// the hook, which never fails a tool call, then allowed the command; a loaded machine made a long command time out.
+    /// </summary>
+    [Fact]
+    public void ASettingsCheckThatTimesOut_IsDenied()
+    {
+        var command = "echo " + string.Concat(Enumerable.Repeat("C:/x ", 50_000));
+        SettingsGuard.TestMatchTimeout.Value = TimeSpan.FromTicks(1);
+        try
+        {
+            Assert.Equal(SettingsGuard.Reason, SettingsGuard.Decide(Input("Bash", new { command }), SettingsPath));
+        }
+        finally
+        {
+            SettingsGuard.TestMatchTimeout.Value = null;
+        }
+    }
+
     public static TheoryData<string, string> DeniedWrites() => new()
     {
         { "Edit", SettingsPath },
