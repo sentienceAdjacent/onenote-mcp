@@ -167,7 +167,12 @@ public sealed class SoftDeleteIntegrationTests(ITestOutputHelper output) : IDisp
     {
         await using var run = await StartAsync(cloud);
         var vault = await HandMadeAsync(run, run.NotebookId, HandVaultName, "Section");
-        Assert.SkipWhen(vault is null, $"PHILL: in {(cloud ? TestNotebook.CloudNotebookName : TestNotebook.NotebookName)}, make a password-protected section named \"{HandVaultName}\" holding nothing real, unlock it, then run L4 again.");
+        var notebook = cloud ? TestNotebook.CloudNotebookName : TestNotebook.NotebookName;
+        Assert.SkipWhen(vault is null, $"PHILL: in {notebook}, make a password-protected section named \"{HandVaultName}\" holding nothing real, unlock it, then run L4 again.");
+        // A locked vault refuses CreateNewPage with 0x8004201B, so skip like the siblings do (backlog 342).
+        Assert.SkipWhen(
+            await HandMadeLockedAsync(run, run.NotebookId, vault!),
+            $"PHILL: in {notebook}, unlock the password-protected section \"{HandVaultName}\", then run L4 again.");
         var page = await NewPageAsync(run, vault!, title: null);
 
         var refused = await DeleteAsync(run, page, null);
@@ -541,6 +546,14 @@ public sealed class SoftDeleteIntegrationTests(ITestOutputHelper output) : IDisp
         }
 
         return match;
+    }
+
+    /// <summary>Whether the hand-made section <paramref name="id"/> reads as locked in its notebook's hierarchy (the same pages-scope read <see cref="HandMadeAsync"/> uses).</summary>
+    private static async Task<bool> HandMadeLockedAsync(Run run, string notebookId, string id)
+    {
+        var tree = XDocument.Parse(await run.Gateway.GetHierarchyAsync(notebookId, CoreScope.Pages, Ct)).Root!;
+        var section = tree.Descendants(One + "Section").FirstOrDefault(e => (string?)e.Attribute("ID") == id);
+        return (string?)section?.Attribute("locked") is "true" or "1";
     }
 
     // --- Deletes -------------------------------------------------------------------------------------------------------
