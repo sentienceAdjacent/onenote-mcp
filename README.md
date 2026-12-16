@@ -1,9 +1,9 @@
 # OneNote MCP
 
-[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/pmcormier) [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/sentienceadjacent)
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/sentienceAdjacent) [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/sentienceadjacent)
 
 > [!TIP]
-> **OneNote MCP is free, and built and tested in spare time.** If it saves you time, please [sponsor it on GitHub](https://github.com/sponsors/pmcormier) or [buy a coffee on Ko-fi](https://ko-fi.com/sentienceadjacent). It pays for fixes and for testing against each new OneNote and Claude release.
+> **OneNote MCP is free, and built and tested in spare time.** If it saves you time, please [sponsor it on GitHub](https://github.com/sponsors/sentienceAdjacent) or [buy a coffee on Ko-fi](https://ko-fi.com/sentienceadjacent). It pays for fixes and for testing against each new OneNote and Claude release.
 
 A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the Claude desktop app and other MCP clients read and manage the notebooks in your **OneNote desktop app** on Windows. It talks to OneNote through its COM automation API on your own machine. No cloud account, Microsoft Graph or sign-in is involved.
 
@@ -11,7 +11,7 @@ A local [MCP](https://modelcontextprotocol.io) server that lets Claude Code, the
 
 ## Support this project
 
-OneNote MCP is free and open source, and it is built and tested in spare time. Donations pay for time on fixes and on testing against new OneNote and Claude releases. If it saves you time, you can support it through [GitHub Sponsors](https://github.com/sponsors/pmcormier) or [Ko-fi](https://ko-fi.com/sentienceadjacent). Bug reports and sharing the project help just as much.
+OneNote MCP is free and open source, and it is built and tested in spare time. Donations pay for time on fixes and on testing against new OneNote and Claude releases. If it saves you time, you can support it through [GitHub Sponsors](https://github.com/sponsors/sentienceAdjacent) or [Ko-fi](https://ko-fi.com/sentienceadjacent). Bug reports and sharing the project help just as much.
 
 ## What it does
 
@@ -554,4 +554,4 @@ Free to use, change and share for any noncommercial purpose, and inside any orga
 
 The exact terms are the [PolyForm Noncommercial License 1.0.0 plus an internal-use permission](LICENSE.md). Third-party components keep their own licenses ([notices](THIRD-PARTY-NOTICES.md)).
 
-If this saves you time, you can [support the project](https://github.com/sponsors/pmcormier) or [Ko-fi](https://ko-fi.com/sentienceadjacent).
+If this saves you time, you can [support the project](https://github.com/sponsors/sentienceAdjacent) or [Ko-fi](https://ko-fi.com/sentienceadjacent).
